@@ -373,21 +373,38 @@ pub async fn ensure(tools_dir: &Path, on_status: impl Fn(&str)) -> Result<PathBu
         return Ok(exe);
     }
     on_status("Première fois : téléchargement de yt-dlp (environ 18 Mo)…");
+    refresh(tools_dir).await?;
+    ensure_deno(tools_dir);
+    Ok(exe)
+}
+
+/// Met yt-dlp à la dernière version officielle : compare l'empreinte du
+/// fichier installé à celle publiée et, si elle diffère, télécharge le
+/// nouveau (vérifié) à sa place. Plus sûr que `yt-dlp -U`, que yt-dlp
+/// déconseille désormais pour les anciennes versions, et dont l'échec
+/// passait inaperçu : yt-dlp restait vieux et YouTube finissait par le
+/// refuser.
+pub async fn refresh(tools_dir: &Path) -> Result<(), String> {
+    let exe = tools_dir.join(EXE);
     let sums = fetch(&format!("{RELEASE}SHA2-256SUMS"), 64 * 1024).await?;
     let expected = expected_hash(&String::from_utf8_lossy(&sums), EXE)
         .ok_or("empreinte de yt-dlp introuvable")?;
-    let data = fetch(&format!("{RELEASE}{EXE}"), MAX_EXE).await?;
-    if hex(&Sha256::digest(&data)) != expected {
-        return Err("le fichier yt-dlp téléchargé ne correspond pas à son empreinte officielle ; réessaie dans quelques minutes".into());
+    let current = fs::read(&exe).ok().map(|d| hex(&Sha256::digest(&d)));
+    if current.as_deref() != Some(expected.as_str()) {
+        let data = fetch(&format!("{RELEASE}{EXE}"), MAX_EXE).await?;
+        if hex(&Sha256::digest(&data)) != expected {
+            return Err("le fichier yt-dlp téléchargé ne correspond pas à son empreinte officielle ; réessaie dans quelques minutes".into());
+        }
+        fs::create_dir_all(tools_dir).map_err(|e| e.to_string())?;
+        let tmp = tools_dir.join("yt-dlp.download");
+        fs::write(&tmp, &data).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
+        if current.is_some() {
+            crate::journal::write("yt-dlp mis à jour");
+        }
     }
-    fs::create_dir_all(tools_dir).map_err(|e| e.to_string())?;
-    let tmp = tools_dir.join("yt-dlp.download");
-    fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
-    // L'installation vaut vérification du jour.
     let _ = fs::write(tools_dir.join("last-update"), b"");
-    ensure_deno(tools_dir);
-    Ok(exe)
+    Ok(())
 }
 
 fn command(exe: &Path) -> Command {
@@ -464,18 +481,42 @@ pub fn update_if_stale(exe: &Path) {
     if fresh {
         return;
     }
-    let _ = command(exe).arg("-U").output();
-    let _ = fs::write(&stamp, b"");
+    if let Err(e) = tauri::async_runtime::block_on(refresh(dir)) {
+        crate::journal::write(&format!("yt-dlp non mis à jour ({e})"));
+        // Pas de nouvel essai à chaque son : demain.
+        let _ = fs::write(&stamp, b"");
+    }
+}
+
+/// Erreur inattendue de `download_audio` (format refusé, yt-dlp trop
+/// vieux…) : un nouvel essai, yt-dlp à jour et formats élargis, peut passer.
+pub fn worth_retry(err: &str) -> bool {
+    err.starts_with("YouTube : ")
 }
 
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
-pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>, String), String> {
+///
+/// Sans ffmpeg, seule une piste M4A (AAC) convient, car l'appli la lit
+/// telle quelle. Avec ffmpeg (nouvel essai), n'importe quelle piste est
+/// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
+pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
     if !is_youtube(url) {
         return Err("ce n'est pas un lien YouTube".into());
     }
     let _ = fs::remove_dir_all(work_dir);
     fs::create_dir_all(work_dir).map_err(|e| e.to_string())?;
-    let output = command(exe)
+    let mut cmd = command(exe);
+    match ffmpeg {
+        Some(dir) => {
+            cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best[height<=480]/best"])
+                .args(["-x", "--audio-format", "m4a", "--ffmpeg-location"])
+                .arg(dir);
+        }
+        None => {
+            cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"]);
+        }
+    }
+    let output = cmd
         .args([
             "--no-playlist",
             "--no-warnings",
@@ -483,8 +524,6 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>
             "--no-simulate",
             "--print",
             "title",
-            "-f",
-            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]",
             "--max-filesize",
             "60M",
             "--match-filter",
@@ -501,6 +540,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>
         let err = String::from_utf8_lossy(&output.stderr);
         let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
         let line = line.trim().trim_start_matches("ERROR: ");
+        crate::journal::write(&format!("yt-dlp (son) : {line}"));
         if line.contains("does not pass filter") {
             return Err(format!("vidéo ignorée : plus de {} minutes", MAX_DURATION_S / 60));
         }
