@@ -2791,6 +2791,9 @@ async fn import_backup(app: AppHandle, path: Option<String>) -> Result<Option<Sn
     state.waveforms.lock_ok().clear();
     journal::write("Sauvegarde restaurée");
     replay::configure(settings.replay_enabled, settings.duck_enabled, settings.duck_level);
+    // « Lancer avec Windows » de la sauvegarde : appliqué à Windows aussi
+    // (la case était cochée sans que l'appli démarre, ou l'inverse).
+    apply_autostart(&app, settings.launch_at_startup);
     apply_audio(&state, settings);
     register_hotkeys(&app);
     apply_phone(&app);

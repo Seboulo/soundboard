@@ -396,9 +396,19 @@ pub async fn refresh(tools_dir: &Path) -> Result<(), String> {
             return Err("le fichier yt-dlp téléchargé ne correspond pas à son empreinte officielle ; réessaie dans quelques minutes".into());
         }
         fs::create_dir_all(tools_dir).map_err(|e| e.to_string())?;
-        let tmp = tools_dir.join("yt-dlp.download");
+        // Nom propre à chaque mise à jour : deux mises à jour en même temps
+        // (deux liens collés, recherche d'extraits) n'écrivent pas dans le
+        // même fichier, qui pouvait être mis en place à moitié écrit.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = tools_dir.join(format!("yt-dlp-{n}.download"));
         fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::rename(&tmp, &exe) {
+            // yt-dlp en cours d'utilisation (Windows refuse de le remplacer) :
+            // on ne laisse pas traîner 18 Mo dans le dossier.
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
         if current.is_some() {
             crate::journal::write("yt-dlp mis à jour");
         }
