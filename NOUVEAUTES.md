@@ -1,6 +1,11 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.5.0 :
+- Reels Instagram : colle le lien d'un reel dans « Ajouter par lien » (ou Ctrl+V dans la fenêtre) pour en faire un son, comme avec YouTube. Seuls les reels publics marchent.
+- YouTube plus fiable : l'outil yt-dlp se met vraiment à jour tout seul, et si YouTube refuse une vidéo, l'appli le met à jour tout de suite et réessaie avec d'autres formats.
+- Corrigé : restaurer une sauvegarde applique aussi « Lancer avec Windows » ; deux mises à jour de yt-dlp en même temps ne s'abîment plus.
+
 Nouveautés de la 3.4.0 :
 - Éditeur de son : « ✂ Enlever un passage » retire un ou plusieurs morceaux au milieu d'un son. Règle-les avec les poignées rouges, double-clic dessus pour les remettre. Ton fichier n'est pas modifié, et tes potes à jour l'entendent pareil (salon, partage, packs). Un son joint à une photo ou un GIF part aussi sans ces passages.
 - Éditeur de son revu : l'onde en grand sur toute la largeur, un clic dedans pour écouter à partir de là, « Écouter » toujours en bas de la fiche, le volume rangé avec les effets. Le zoom de l'onde marche à nouveau.
