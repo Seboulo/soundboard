@@ -35,6 +35,32 @@ pub fn is_youtube(url: &str) -> bool {
     matches!(host, "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be")
 }
 
+/// Vrai pour un reel ou une publication Instagram (vidéo publique).
+pub fn is_instagram(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let path = parsed.path();
+    (matches!(host, "instagram.com" | "m.instagram.com") && ["/reel/", "/reels/", "/p/", "/tv/"].iter().any(|p| path.contains(p)))
+        || host == "instagr.am"
+}
+
+/// Site d'un lien dont on peut prendre le son (YouTube ou reel Instagram).
+pub fn sound_site(url: &str) -> Option<&'static str> {
+    if is_youtube(url) {
+        Some("YouTube")
+    } else if is_instagram(url) {
+        Some("Instagram")
+    } else {
+        None
+    }
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("Soundboard/", env!("CARGO_PKG_VERSION")))
@@ -501,7 +527,7 @@ pub fn update_if_stale(exe: &Path) {
 /// Erreur inattendue de `download_audio` (format refusé, yt-dlp trop
 /// vieux…) : un nouvel essai, yt-dlp à jour et formats élargis, peut passer.
 pub fn worth_retry(err: &str) -> bool {
-    err.starts_with("YouTube : ")
+    err.starts_with("YouTube : ") || err.starts_with("Instagram : ")
 }
 
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
@@ -510,9 +536,9 @@ pub fn worth_retry(err: &str) -> bool {
 /// telle quelle. Avec ffmpeg (nouvel essai), n'importe quelle piste est
 /// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
 pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
-    if !is_youtube(url) {
-        return Err("ce n'est pas un lien YouTube".into());
-    }
+    let Some(site) = sound_site(url) else {
+        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+    };
     let _ = fs::remove_dir_all(work_dir);
     fs::create_dir_all(work_dir).map_err(|e| e.to_string())?;
     let mut cmd = command(exe);
@@ -558,7 +584,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
             return Err(why);
         }
         let short: String = line.chars().take(200).collect();
-        return Err(format!("YouTube : {short}"));
+        return Err(format!("{site} : {short}"));
     }
     let file = fs::read_dir(work_dir)
         .map_err(|e| e.to_string())?
@@ -867,6 +893,14 @@ mod tests {
         assert!(!is_youtube("https://youtube.com.evil.com/watch"));
         assert!(!is_youtube("file:///C:/youtube.com"));
         assert!(!is_youtube("--exec calc"));
+        assert!(is_instagram("https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=abc"));
+        assert!(is_instagram("https://instagram.com/reels/C1a2B3c4D5e/"));
+        assert!(is_instagram("https://www.instagram.com/p/C1a2B3c4D5e/"));
+        assert!(!is_instagram("https://www.instagram.com/someone/"));
+        assert!(!is_instagram("https://instagram.com.evil.com/reel/x/"));
+        assert_eq!(sound_site("https://youtu.be/x"), Some("YouTube"));
+        assert_eq!(sound_site("https://www.instagram.com/reel/x/"), Some("Instagram"));
+        assert_eq!(sound_site("https://tiktok.com/@a/video/1"), None);
         assert!(is_web_link("https://www.tiktok.com/@a/video/1"));
         assert!(!is_web_link("--exec calc"));
         assert!(!is_web_link("file:///C:/x.mp4"));

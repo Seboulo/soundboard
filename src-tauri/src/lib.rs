@@ -2224,7 +2224,7 @@ async fn spotify_query(url: String) -> Result<String, String> {
 async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, String> {
     let state = app.state::<AppState>();
     if state.youtube_busy.swap(true, Ordering::SeqCst) {
-        return Err("un téléchargement YouTube est déjà en cours".into());
+        return Err("un son est déjà en train d'être récupéré : attends qu'il arrive".into());
     }
     let res = youtube_import(&app, url.trim().to_string()).await;
     state.youtube_busy.store(false, Ordering::SeqCst);
@@ -2232,9 +2232,9 @@ async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, Str
 }
 
 async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, String> {
-    if !youtube::is_youtube(&url) {
-        return Err("ce n'est pas un lien YouTube".into());
-    }
+    let Some(site) = youtube::sound_site(&url) else {
+        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+    };
     let state = app.state::<AppState>();
     let data_dir = state.data_dir();
     let tools_dir = data_dir.join("tools");
@@ -2242,7 +2242,7 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
         let _ = app.emit("youtube-status", msg);
     };
     let exe = youtube::ensure(&tools_dir, status).await?;
-    status("Récupération du son sur YouTube…");
+    status(&format!("Récupération du son sur {site}…"));
     let work_dir = data_dir.join("youtube-tmp");
     let attempt = |ffmpeg: Option<PathBuf>| {
         let (exe, url, work_dir) = (exe.clone(), url.clone(), work_dir.clone());
@@ -2261,7 +2261,7 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
                 crate::journal::write(&format!("yt-dlp non mis à jour ({err})"));
             }
             let ffmpeg = youtube::ensure_ffmpeg(&tools_dir, status).await.ok();
-            status("Récupération du son sur YouTube…");
+            status(&format!("Récupération du son sur {site}…"));
             attempt(ffmpeg).await.map_err(|e| e.to_string())??
         }
         other => other?,

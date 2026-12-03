@@ -3378,12 +3378,15 @@ sizeInput.addEventListener("input", () => {
 const LINK_RE = /^https?:\/\/\S+$/i;
 
 const YOUTUBE_RE = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\//i;
+// Reel (ou vidéo) Instagram public : son récupéré comme pour YouTube.
+const INSTAGRAM_RE = /^https?:\/\/((www|m)\.)?instagram\.com\/(reels?|p|tv)\/|^https?:\/\/instagr\.am\//i;
 // Le son de Spotify est protégé : on lit le titre et l'artiste du morceau,
 // et on le cherche sur YouTube.
 const SPOTIFY_RE = /^https?:\/\/(open\.spotify\.com|([a-z0-9-]+\.)?spotify\.link|spotify\.app\.link)\//i;
 
 async function addFromLink(url) {
   if (YOUTUBE_RE.test(url)) return addFromYoutube(url);
+  if (INSTAGRAM_RE.test(url)) return addFromYoutube(url, "Instagram");
   if (SPOTIFY_RE.test(url)) return addFromSpotify(url);
   toast("Téléchargement du son…");
   const res = await call("add_from_url", { url });
@@ -3392,8 +3395,8 @@ async function addFromLink(url) {
 }
 
 // Les vidéos sont longues : on ouvre la découpe juste après l'ajout.
-async function addFromYoutube(url) {
-  toast("Récupération du son sur YouTube…");
+async function addFromYoutube(url, site = "YouTube") {
+  toast(`Récupération du son sur ${site}…`);
   const res = await call("add_from_youtube", { url });
   if (!res) return false;
   render(res.snapshot);
