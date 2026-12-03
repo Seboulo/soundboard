@@ -563,7 +563,10 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
             "--max-filesize",
             "60M",
             "--match-filter",
-            &format!("duration <= {MAX_DURATION_S}"),
+            // « <=? » : une vidéo dont le site ne donne pas la durée (souvent
+            // les reels Instagram) passe ; avec « <= », yt-dlp l'ignorait sans
+            // erreur et rien n'était téléchargé. La taille reste plafonnée.
+            &format!("duration <=? {MAX_DURATION_S}"),
             "-o",
         ])
         .arg(work_dir.join("audio.%(ext)s"))
@@ -589,10 +592,15 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
     let file = fs::read_dir(work_dir)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .find(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4"))
-        .ok_or_else(|| {
-            format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60)
-        })?;
+        .find(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4"));
+    let Some(file) = file else {
+        // Sans ffmpeg, rien d'utilisable : le nouvel essai (ffmpeg, toute
+        // piste audio convertie) a sa chance.
+        if ffmpeg.is_none() {
+            return Err(format!("{site} : pas de piste audio M4A"));
+        }
+        return Err(format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60));
+    };
     let title = String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").trim().to_string();
     let data = fs::read(&file).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(work_dir);
