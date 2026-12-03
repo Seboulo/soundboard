@@ -35,6 +35,32 @@ pub fn is_youtube(url: &str) -> bool {
     matches!(host, "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be")
 }
 
+/// Vrai pour un reel ou une publication Instagram (vidéo publique).
+pub fn is_instagram(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let path = parsed.path();
+    (matches!(host, "instagram.com" | "m.instagram.com") && ["/reel/", "/reels/", "/p/", "/tv/"].iter().any(|p| path.contains(p)))
+        || host == "instagr.am"
+}
+
+/// Site d'un lien dont on peut prendre le son (YouTube ou reel Instagram).
+pub fn sound_site(url: &str) -> Option<&'static str> {
+    if is_youtube(url) {
+        Some("YouTube")
+    } else if is_instagram(url) {
+        Some("Instagram")
+    } else {
+        None
+    }
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("Soundboard/", env!("CARGO_PKG_VERSION")))
@@ -373,21 +399,48 @@ pub async fn ensure(tools_dir: &Path, on_status: impl Fn(&str)) -> Result<PathBu
         return Ok(exe);
     }
     on_status("Première fois : téléchargement de yt-dlp (environ 18 Mo)…");
+    refresh(tools_dir).await?;
+    ensure_deno(tools_dir);
+    Ok(exe)
+}
+
+/// Met yt-dlp à la dernière version officielle : compare l'empreinte du
+/// fichier installé à celle publiée et, si elle diffère, télécharge le
+/// nouveau (vérifié) à sa place. Plus sûr que `yt-dlp -U`, que yt-dlp
+/// déconseille désormais pour les anciennes versions, et dont l'échec
+/// passait inaperçu : yt-dlp restait vieux et YouTube finissait par le
+/// refuser.
+pub async fn refresh(tools_dir: &Path) -> Result<(), String> {
+    let exe = tools_dir.join(EXE);
     let sums = fetch(&format!("{RELEASE}SHA2-256SUMS"), 64 * 1024).await?;
     let expected = expected_hash(&String::from_utf8_lossy(&sums), EXE)
         .ok_or("empreinte de yt-dlp introuvable")?;
-    let data = fetch(&format!("{RELEASE}{EXE}"), MAX_EXE).await?;
-    if hex(&Sha256::digest(&data)) != expected {
-        return Err("le fichier yt-dlp téléchargé ne correspond pas à son empreinte officielle ; réessaie dans quelques minutes".into());
+    let current = fs::read(&exe).ok().map(|d| hex(&Sha256::digest(&d)));
+    if current.as_deref() != Some(expected.as_str()) {
+        let data = fetch(&format!("{RELEASE}{EXE}"), MAX_EXE).await?;
+        if hex(&Sha256::digest(&data)) != expected {
+            return Err("le fichier yt-dlp téléchargé ne correspond pas à son empreinte officielle ; réessaie dans quelques minutes".into());
+        }
+        fs::create_dir_all(tools_dir).map_err(|e| e.to_string())?;
+        // Nom propre à chaque mise à jour : deux mises à jour en même temps
+        // (deux liens collés, recherche d'extraits) n'écrivent pas dans le
+        // même fichier, qui pouvait être mis en place à moitié écrit.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = tools_dir.join(format!("yt-dlp-{n}.download"));
+        fs::write(&tmp, &data).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::rename(&tmp, &exe) {
+            // yt-dlp en cours d'utilisation (Windows refuse de le remplacer) :
+            // on ne laisse pas traîner 18 Mo dans le dossier.
+            let _ = fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+        if current.is_some() {
+            crate::journal::write("yt-dlp mis à jour");
+        }
     }
-    fs::create_dir_all(tools_dir).map_err(|e| e.to_string())?;
-    let tmp = tools_dir.join("yt-dlp.download");
-    fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &exe).map_err(|e| e.to_string())?;
-    // L'installation vaut vérification du jour.
     let _ = fs::write(tools_dir.join("last-update"), b"");
-    ensure_deno(tools_dir);
-    Ok(exe)
+    Ok(())
 }
 
 fn command(exe: &Path) -> Command {
@@ -464,18 +517,42 @@ pub fn update_if_stale(exe: &Path) {
     if fresh {
         return;
     }
-    let _ = command(exe).arg("-U").output();
-    let _ = fs::write(&stamp, b"");
+    if let Err(e) = tauri::async_runtime::block_on(refresh(dir)) {
+        crate::journal::write(&format!("yt-dlp non mis à jour ({e})"));
+        // Pas de nouvel essai à chaque son : demain.
+        let _ = fs::write(&stamp, b"");
+    }
+}
+
+/// Erreur inattendue de `download_audio` (format refusé, yt-dlp trop
+/// vieux…) : un nouvel essai, yt-dlp à jour et formats élargis, peut passer.
+pub fn worth_retry(err: &str) -> bool {
+    err.starts_with("YouTube : ") || err.starts_with("Instagram : ")
 }
 
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
-pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>, String), String> {
-    if !is_youtube(url) {
-        return Err("ce n'est pas un lien YouTube".into());
-    }
+///
+/// Sans ffmpeg, seule une piste M4A (AAC) convient, car l'appli la lit
+/// telle quelle. Avec ffmpeg (nouvel essai), n'importe quelle piste est
+/// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
+pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
+    let Some(site) = sound_site(url) else {
+        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+    };
     let _ = fs::remove_dir_all(work_dir);
     fs::create_dir_all(work_dir).map_err(|e| e.to_string())?;
-    let output = command(exe)
+    let mut cmd = command(exe);
+    match ffmpeg {
+        Some(dir) => {
+            cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best[height<=480]/best"])
+                .args(["-x", "--audio-format", "m4a", "--ffmpeg-location"])
+                .arg(dir);
+        }
+        None => {
+            cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"]);
+        }
+    }
+    let output = cmd
         .args([
             "--no-playlist",
             "--no-warnings",
@@ -483,8 +560,6 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>
             "--no-simulate",
             "--print",
             "title",
-            "-f",
-            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]",
             "--max-filesize",
             "60M",
             "--match-filter",
@@ -501,6 +576,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>
         let err = String::from_utf8_lossy(&output.stderr);
         let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
         let line = line.trim().trim_start_matches("ERROR: ");
+        crate::journal::write(&format!("yt-dlp (son) : {line}"));
         if line.contains("does not pass filter") {
             return Err(format!("vidéo ignorée : plus de {} minutes", MAX_DURATION_S / 60));
         }
@@ -508,7 +584,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path) -> Result<(Vec<u8>
             return Err(why);
         }
         let short: String = line.chars().take(200).collect();
-        return Err(format!("YouTube : {short}"));
+        return Err(format!("{site} : {short}"));
     }
     let file = fs::read_dir(work_dir)
         .map_err(|e| e.to_string())?
@@ -817,6 +893,14 @@ mod tests {
         assert!(!is_youtube("https://youtube.com.evil.com/watch"));
         assert!(!is_youtube("file:///C:/youtube.com"));
         assert!(!is_youtube("--exec calc"));
+        assert!(is_instagram("https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=abc"));
+        assert!(is_instagram("https://instagram.com/reels/C1a2B3c4D5e/"));
+        assert!(is_instagram("https://www.instagram.com/p/C1a2B3c4D5e/"));
+        assert!(!is_instagram("https://www.instagram.com/someone/"));
+        assert!(!is_instagram("https://instagram.com.evil.com/reel/x/"));
+        assert_eq!(sound_site("https://youtu.be/x"), Some("YouTube"));
+        assert_eq!(sound_site("https://www.instagram.com/reel/x/"), Some("Instagram"));
+        assert_eq!(sound_site("https://tiktok.com/@a/video/1"), None);
         assert!(is_web_link("https://www.tiktok.com/@a/video/1"));
         assert!(!is_web_link("--exec calc"));
         assert!(!is_web_link("file:///C:/x.mp4"));

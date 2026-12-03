@@ -2224,7 +2224,7 @@ async fn spotify_query(url: String) -> Result<String, String> {
 async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, String> {
     let state = app.state::<AppState>();
     if state.youtube_busy.swap(true, Ordering::SeqCst) {
-        return Err("un téléchargement YouTube est déjà en cours".into());
+        return Err("un son est déjà en train d'être récupéré : attends qu'il arrive".into());
     }
     let res = youtube_import(&app, url.trim().to_string()).await;
     state.youtube_busy.store(false, Ordering::SeqCst);
@@ -2232,9 +2232,9 @@ async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, Str
 }
 
 async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, String> {
-    if !youtube::is_youtube(&url) {
-        return Err("ce n'est pas un lien YouTube".into());
-    }
+    let Some(site) = youtube::sound_site(&url) else {
+        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+    };
     let state = app.state::<AppState>();
     let data_dir = state.data_dir();
     let tools_dir = data_dir.join("tools");
@@ -2242,14 +2242,30 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
         let _ = app.emit("youtube-status", msg);
     };
     let exe = youtube::ensure(&tools_dir, status).await?;
-    status("Récupération du son sur YouTube…");
+    status(&format!("Récupération du son sur {site}…"));
     let work_dir = data_dir.join("youtube-tmp");
-    let (data, title) = tauri::async_runtime::spawn_blocking(move || {
-        youtube::update_if_stale(&exe);
-        youtube::download_audio(&exe, &url, &work_dir)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let attempt = |ffmpeg: Option<PathBuf>| {
+        let (exe, url, work_dir) = (exe.clone(), url.clone(), work_dir.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            youtube::update_if_stale(&exe);
+            youtube::download_audio(&exe, &url, &work_dir, ffmpeg.as_deref())
+        })
+    };
+    let first = attempt(None).await.map_err(|e| e.to_string())?;
+    let (data, title) = match first {
+        Err(e) if youtube::worth_retry(&e) => {
+            // Refus inattendu : yt-dlp à jour tout de suite (sans attendre le
+            // jour suivant) et toute piste audio acceptée, convertie par ffmpeg.
+            status("Nouvel essai : mise à jour de yt-dlp…");
+            if let Err(err) = youtube::refresh(&tools_dir).await {
+                crate::journal::write(&format!("yt-dlp non mis à jour ({err})"));
+            }
+            let ffmpeg = youtube::ensure_ffmpeg(&tools_dir, status).await.ok();
+            status(&format!("Récupération du son sur {site}…"));
+            attempt(ffmpeg).await.map_err(|e| e.to_string())??
+        }
+        other => other?,
+    };
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
     let sound = tauri::async_runtime::spawn_blocking(move || store_sound(&data, "m4a", title, &sounds_dir, index))
@@ -2775,6 +2791,9 @@ async fn import_backup(app: AppHandle, path: Option<String>) -> Result<Option<Sn
     state.waveforms.lock_ok().clear();
     journal::write("Sauvegarde restaurée");
     replay::configure(settings.replay_enabled, settings.duck_enabled, settings.duck_level);
+    // « Lancer avec Windows » de la sauvegarde : appliqué à Windows aussi
+    // (la case était cochée sans que l'appli démarre, ou l'inverse).
+    apply_autostart(&app, settings.launch_at_startup);
     apply_audio(&state, settings);
     register_hotkeys(&app);
     apply_phone(&app);
