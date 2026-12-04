@@ -3380,6 +3380,9 @@ const LINK_RE = /^https?:\/\/\S+$/i;
 const YOUTUBE_RE = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\//i;
 // Reel (ou vidéo) Instagram public : son récupéré comme pour YouTube.
 const INSTAGRAM_RE = /^https?:\/\/((www|m)\.)?instagram\.com\/(reels?|p|tv)\/|^https?:\/\/instagr\.am\//i;
+// Vidéo TikTok (lien complet ou court) et message X avec une vidéo : pareil.
+const TIKTOK_RE = /^https?:\/\/(((www|m)\.)?tiktok\.com\/(@[^/]+\/video|t)\/|(vm|vt)\.tiktok\.com\/)/i;
+const X_RE = /^https?:\/\/((www|mobile)\.)?(x|twitter)\.com\/[^/]+\/status\//i;
 // Le son de Spotify est protégé : on lit le titre et l'artiste du morceau,
 // et on le cherche sur YouTube.
 const SPOTIFY_RE = /^https?:\/\/(open\.spotify\.com|([a-z0-9-]+\.)?spotify\.link|spotify\.app\.link)\//i;
@@ -3387,6 +3390,8 @@ const SPOTIFY_RE = /^https?:\/\/(open\.spotify\.com|([a-z0-9-]+\.)?spotify\.link
 async function addFromLink(url) {
   if (YOUTUBE_RE.test(url)) return addFromYoutube(url);
   if (INSTAGRAM_RE.test(url)) return addFromYoutube(url, "Instagram");
+  if (TIKTOK_RE.test(url)) return addFromYoutube(url, "TikTok");
+  if (X_RE.test(url)) return addFromYoutube(url, "X");
   if (SPOTIFY_RE.test(url)) return addFromSpotify(url);
   toast("Téléchargement du son…");
   const res = await call("add_from_url", { url });

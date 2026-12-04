@@ -50,15 +50,63 @@ pub fn is_instagram(url: &str) -> bool {
         || host == "instagr.am"
 }
 
-/// Site d'un lien dont on peut prendre le son (YouTube ou reel Instagram).
+/// Vrai pour une vidéo TikTok (lien complet ou lien court de partage).
+pub fn is_tiktok(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    let path = parsed.path();
+    match host.as_str() {
+        "vm.tiktok.com" | "vt.tiktok.com" => path.len() > 1,
+        "tiktok.com" | "www.tiktok.com" | "m.tiktok.com" => path.contains("/video/") || path.starts_with("/t/"),
+        _ => false,
+    }
+}
+
+/// Vrai pour un message X (Twitter) : la vidéo qu'il contient.
+pub fn is_x_post(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    let host = host.strip_prefix("www.").or_else(|| host.strip_prefix("mobile.")).unwrap_or(&host);
+    matches!(host, "x.com" | "twitter.com") && parsed.path().contains("/status/")
+}
+
+/// Site d'un lien dont on peut prendre le son (YouTube, Instagram, TikTok, X).
 pub fn sound_site(url: &str) -> Option<&'static str> {
     if is_youtube(url) {
         Some("YouTube")
     } else if is_instagram(url) {
         Some("Instagram")
+    } else if is_tiktok(url) {
+        Some("TikTok")
+    } else if is_x_post(url) {
+        Some("X")
     } else {
         None
     }
+}
+
+/// Erreur de yt-dlp sur Instagram qui veut dire « il faut être connecté ».
+fn instagram_needs_login(line: &str) -> bool {
+    let l = line.to_lowercase();
+    ["login", "log in", "unreachable", "cookies", "rate-limit", "private", "not available"].iter().any(|k| l.contains(k))
+}
+
+/// Nom du son : la première ligne non vide de ce que yt-dlp a affiché
+/// (légende du reel pour Instagram, titre ailleurs), 60 caractères au plus.
+fn sound_title(printed: &str, site: &str) -> String {
+    let line = printed.lines().map(str::trim).find(|l| !l.is_empty() && *l != "NA").unwrap_or("");
+    let title: String = line.chars().take(60).collect::<String>().trim().to_string();
+    if title.is_empty() { format!("Son {site}") } else { title }
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -527,7 +575,7 @@ pub fn update_if_stale(exe: &Path) {
 /// Erreur inattendue de `download_audio` (format refusé, yt-dlp trop
 /// vieux…) : un nouvel essai, yt-dlp à jour et formats élargis, peut passer.
 pub fn worth_retry(err: &str) -> bool {
-    err.starts_with("YouTube : ") || err.starts_with("Instagram : ")
+    ["YouTube", "Instagram", "TikTok", "X"].iter().any(|site| err.starts_with(&format!("{site} : ")))
 }
 
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
@@ -537,7 +585,7 @@ pub fn worth_retry(err: &str) -> bool {
 /// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
 pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
     let Some(site) = sound_site(url) else {
-        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+        return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
     let _ = fs::remove_dir_all(work_dir);
     fs::create_dir_all(work_dir).map_err(|e| e.to_string())?;
@@ -559,7 +607,9 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
             "--quiet",
             "--no-simulate",
             "--print",
-            "title",
+            // Instagram : « Video by compte » comme titre ; la légende du
+            // reel donne un nom bien plus parlant.
+            if site == "Instagram" { "%(description,title)s" } else { "title" },
             "--max-filesize",
             "60M",
             "--match-filter",
@@ -583,6 +633,9 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
         if line.contains("does not pass filter") {
             return Err(format!("vidéo ignorée : plus de {} minutes", MAX_DURATION_S / 60));
         }
+        if site == "Instagram" && instagram_needs_login(line) {
+            return Err("ce reel est privé ou réservé à ceux qui sont connectés à Instagram : l'appli ne peut prendre que les reels publics".into());
+        }
         if let Some(why) = explain(line) {
             return Err(why);
         }
@@ -601,11 +654,10 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
         }
         return Err(format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60));
     };
-    let title = String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").trim().to_string();
+    let title = sound_title(&String::from_utf8_lossy(&output.stdout), site);
     let data = fs::read(&file).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(work_dir);
-    let title: String = title.chars().take(60).collect();
-    Ok((data, if title.is_empty() { "Son YouTube".into() } else { title }))
+    Ok((data, title))
 }
 
 /// Vrai pour un lien web qu'on peut donner à yt-dlp (YouTube, TikTok, X…).
@@ -908,7 +960,13 @@ mod tests {
         assert!(!is_instagram("https://instagram.com.evil.com/reel/x/"));
         assert_eq!(sound_site("https://youtu.be/x"), Some("YouTube"));
         assert_eq!(sound_site("https://www.instagram.com/reel/x/"), Some("Instagram"));
-        assert_eq!(sound_site("https://tiktok.com/@a/video/1"), None);
+        assert_eq!(sound_site("https://www.tiktok.com/@a.b/video/7301234567890"), Some("TikTok"));
+        assert_eq!(sound_site("https://vm.tiktok.com/ZMabc123/"), Some("TikTok"));
+        assert_eq!(sound_site("https://www.tiktok.com/@someone"), None);
+        assert_eq!(sound_site("https://x.com/user/status/1790000000000000000"), Some("X"));
+        assert_eq!(sound_site("https://mobile.twitter.com/user/status/1"), Some("X"));
+        assert_eq!(sound_site("https://x.com/user"), None);
+        assert_eq!(sound_site("https://x.com.evil.com/a/status/1"), None);
         assert!(is_web_link("https://www.tiktok.com/@a/video/1"));
         assert!(!is_web_link("--exec calc"));
         assert!(!is_web_link("file:///C:/x.mp4"));
@@ -977,6 +1035,17 @@ mod tests {
         assert_eq!(f[0].duration_s, Some(212));
         assert_eq!(f[1].duration_s, None);
         assert_eq!(f[1].title, "Sans durée");
+    }
+
+    #[test]
+    fn names_the_sound() {
+        assert_eq!(sound_title("\n  Quand le prof dit « pas de devoirs » 😂 #fun\nligne 2\n", "Instagram"), "Quand le prof dit « pas de devoirs » 😂 #fun");
+        assert_eq!(sound_title("NA\n", "Instagram"), "Son Instagram");
+        assert_eq!(sound_title("", "TikTok"), "Son TikTok");
+        assert_eq!(sound_title(&"a".repeat(100), "X").chars().count(), 60);
+        assert!(instagram_needs_login("[Instagram] abc: Main webpage is locked behind the login page"));
+        assert!(instagram_needs_login("[Instagram] abc: This content is unreachable"));
+        assert!(!instagram_needs_login("[Instagram] abc: Unable to download webpage: timed out"));
     }
 
     #[test]
