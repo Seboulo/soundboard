@@ -4761,7 +4761,7 @@ dependencies = [
 
 [[package]]
 name = "soundboard"
-version = "3.6.0"
+version = "3.6.1"
 dependencies = [
  "deep_filter",
  "local-ip-address",

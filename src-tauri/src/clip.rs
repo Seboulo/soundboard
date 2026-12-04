@@ -658,7 +658,7 @@ fn video_end(start_ms: u64, end_s: Option<f64>) -> Option<u64> {
 }
 
 /// Le son d'une vidéo prête à l'envoi : à part (« <nom>-son.m4a ») ou dans la vidéo.
-fn video_sound(dir: &Path, media: &Path) -> PathBuf {
+pub(crate) fn video_sound(dir: &Path, media: &Path) -> PathBuf {
     let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
     ["m4a", "mp3", "aac"].iter().map(|e| dir.join(format!("{stem}-son.{e}"))).find(|p| p.exists()).unwrap_or_else(|| media.to_path_buf())
 }
@@ -2111,6 +2111,18 @@ mod tests {
         let frame = dir.join("image.jpg");
         youtube::run_ffmpeg(ff, youtube::frame_args(&mute, 1.0, &frame), &frame).unwrap();
         assert!(probe(&frame, "stream=width").contains("width=320"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn video_sound_finds_the_separate_track() {
+        let dir = std::env::temp_dir().join(format!("sb-vsound-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("abc.mp4");
+        fs::write(&video, b"v").unwrap();
+        assert_eq!(video_sound(&dir, &video), video);
+        fs::write(dir.join("abc-son.m4a"), b"a").unwrap();
+        assert_eq!(video_sound(&dir, &video), dir.join("abc-son.m4a"));
         let _ = fs::remove_dir_all(&dir);
     }
 
