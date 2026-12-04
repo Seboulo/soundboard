@@ -358,7 +358,11 @@ pub fn run_ffmpeg(ffmpeg_dir: &Path, args: Vec<std::ffi::OsString>, out: &Path) 
     let size = fs::metadata(out).map(|m| m.len()).unwrap_or(0);
     if !res.status.success() || size < 2048 {
         let _ = fs::remove_file(out);
-        let why = String::from_utf8_lossy(&res.stderr).lines().last().unwrap_or("").to_string();
+        let err = String::from_utf8_lossy(&res.stderr);
+        if err.contains("matches no streams") {
+            return Err("cette vidéo n'a pas de son".into());
+        }
+        let why = err.lines().last().unwrap_or("").to_string();
         return Err(format!("conversion impossible ({why})"));
     }
     Ok(())

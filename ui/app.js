@@ -5280,6 +5280,37 @@ sendBtn.addEventListener("click", () => {
     style: formClip.title.value.trim() ? clipStyle() : "",
   });
 });
+// Le son du passage choisi devient un son de la soundboard, puis la fiche
+// du son s'ouvre pour le nommer ou l'ajuster.
+const toSoundBtn = $('[data-action="to-sound"]', dlgClip);
+toSoundBtn.addEventListener("click", async () => {
+  if (clipMedia?.kind !== "video" || toSoundBtn.disabled) return;
+  toSoundBtn.disabled = true;
+  toSoundBtn.textContent = "Récupération du son…";
+  setSendStatus("Récupération du son de la vidéo…", "busy");
+  try {
+    const res = await invoke("clip_to_sound", {
+      media: clipMedia.path,
+      startS: Number(formClip.start.value) || 0,
+      endS: Number(formClip.end.value) || 0,
+      name: formClip.title.value.trim() || clipMedia.title || "",
+    });
+    render(res.snapshot);
+    setSendStatus("✓ Son ajouté à ta soundboard", "ok");
+    const sound = state.config.sounds.find((s) => s.id === res.id);
+    if (sound) {
+      openTab(null);
+      openSoundDialog(sound);
+    }
+    toast("🔊 Son ajouté : donne-lui un nom et un emoji si tu veux");
+  } catch (err) {
+    setSendStatus(`✗ ${err}`, "err");
+    toast(String(err), true);
+  } finally {
+    toSoundBtn.disabled = false;
+    toSoundBtn.textContent = "🔊 En faire un son";
+  }
+});
 // Envoie l'extrait décrit par `clip` (celui de l'étape 2, ou un extrait
 // gardé renvoyé tel quel) à la personne choisie en bas.
 async function sendClip(clip) {

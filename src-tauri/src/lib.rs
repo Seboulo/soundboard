@@ -2283,6 +2283,52 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
     })
 }
 
+/// Onglet « Envoyer » : le son du passage choisi d'une vidéo devient un son
+/// de la soundboard (ffmpeg, installé la première fois si besoin).
+#[tauri::command]
+async fn clip_to_sound(app: AppHandle, media: String, start_s: f64, end_s: f64, name: String) -> Result<AddedSound, String> {
+    let src = PathBuf::from(&media);
+    if !src.is_file() {
+        return Err("vidéo introuvable : choisis-la à nouveau".into());
+    }
+    let state = app.state::<AppState>();
+    let data_dir = state.data_dir();
+    let status = |msg: &str| {
+        let _ = app.emit("youtube-status", msg);
+    };
+    let ff = youtube::ensure_ffmpeg(&data_dir.join("tools"), status).await?;
+    let work_dir = data_dir.join("youtube-tmp");
+    fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
+    let out = work_dir.join(format!("{}.m4a", uuid::Uuid::new_v4()));
+    let start = start_s.max(0.0);
+    let dur = if end_s > start { end_s - start } else { 30.0 };
+    let index = state.config.lock_ok().sounds.len();
+    let sounds_dir = state.sounds_dir.clone();
+    let name = match name.trim() {
+        "" => "Son de vidéo".to_string(),
+        n => n.chars().take(60).collect(),
+    };
+    let sound = tauri::async_runtime::spawn_blocking(move || {
+        let res = youtube::run_ffmpeg(&ff, youtube::cut_sound_args(&src, start, dur, &out), &out)
+            .and_then(|()| fs::read(&out).map_err(|e| e.to_string()))
+            .and_then(|data| store_sound(&data, "m4a", name, &sounds_dir, index));
+        let _ = fs::remove_file(&out);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let id = sound.id.clone();
+    {
+        let mut config = state.config.lock_ok();
+        config.sounds.push(sound);
+        state.save(&config)?;
+    }
+    Ok(AddedSound {
+        id,
+        snapshot: state.snapshot(),
+    })
+}
+
 #[derive(Serialize)]
 struct PhoneInfo {
     url: String,
@@ -3083,6 +3129,7 @@ pub fn run() {
             rename_tab,
             add_from_url,
             add_from_youtube,
+            clip_to_sound,
             spotify_query,
             play_random,
             set_surprise,
