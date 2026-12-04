@@ -2283,15 +2283,45 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
     })
 }
 
+#[derive(Serialize)]
+struct ClipSound {
+    id: String,
+    /// Un son existait déjà pour ce passage : rien n'a été ajouté.
+    existed: bool,
+    snapshot: Snapshot,
+}
+
+/// Vidéo et passage (au dixième de seconde) d'un son tiré d'un extrait.
+fn clip_origin(media: &str, start_s: f64, end_s: f64) -> String {
+    format!("{media}#{:.1}-{:.1}", start_s.max(0.0), end_s.max(0.0))
+}
+
 /// Onglet « Envoyer » : le son du passage choisi d'une vidéo devient un son
-/// de la soundboard (ffmpeg, installé la première fois si besoin).
+/// de la soundboard (ffmpeg, installé la première fois si besoin), avec une
+/// image du passage sur sa tuile. Sans `force`, un son déjà tiré du même
+/// passage est renvoyé tel quel (`existed`).
 #[tauri::command]
-async fn clip_to_sound(app: AppHandle, media: String, start_s: f64, end_s: f64, name: String) -> Result<AddedSound, String> {
+async fn clip_to_sound(
+    app: AppHandle,
+    media: String,
+    start_s: f64,
+    end_s: f64,
+    name: String,
+    category: Option<String>,
+    force: bool,
+) -> Result<ClipSound, String> {
     let src = PathBuf::from(&media);
     if !src.is_file() {
         return Err("vidéo introuvable : choisis-la à nouveau".into());
     }
     let state = app.state::<AppState>();
+    let origin = clip_origin(&media, start_s, end_s);
+    if !force {
+        let found = state.config.lock_ok().sounds.iter().find(|s| s.clip_origin.as_deref() == Some(origin.as_str())).map(|s| s.id.clone());
+        if let Some(id) = found {
+            return Ok(ClipSound { id, existed: true, snapshot: state.snapshot() });
+        }
+    }
     let data_dir = state.data_dir();
     let status = |msg: &str| {
         let _ = app.emit("youtube-status", msg);
@@ -2299,7 +2329,8 @@ async fn clip_to_sound(app: AppHandle, media: String, start_s: f64, end_s: f64, 
     let ff = youtube::ensure_ffmpeg(&data_dir.join("tools"), status).await?;
     let work_dir = data_dir.join("youtube-tmp");
     fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
-    let out = work_dir.join(format!("{}.m4a", uuid::Uuid::new_v4()));
+    let stamp = uuid::Uuid::new_v4().simple().to_string();
+    let (out, frame) = (work_dir.join(format!("{stamp}.m4a")), work_dir.join(format!("{stamp}.jpg")));
     let start = start_s.max(0.0);
     let dur = if end_s > start { end_s - start } else { 30.0 };
     let index = state.config.lock_ok().sounds.len();
@@ -2308,25 +2339,38 @@ async fn clip_to_sound(app: AppHandle, media: String, start_s: f64, end_s: f64, 
         "" => "Son de vidéo".to_string(),
         n => n.chars().take(60).collect(),
     };
-    let sound = tauri::async_runtime::spawn_blocking(move || {
+    let (sound, image) = tauri::async_runtime::spawn_blocking(move || {
         let res = youtube::run_ffmpeg(&ff, youtube::cut_sound_args(&src, start, dur, &out), &out)
             .and_then(|()| fs::read(&out).map_err(|e| e.to_string()))
             .and_then(|data| store_sound(&data, "m4a", name, &sounds_dir, index));
         let _ = fs::remove_file(&out);
-        res
+        // L'image de la tuile : une image du début du passage (facultatif).
+        let image = res.is_ok().then(|| {
+            let at = start + (dur / 2.0).min(1.0);
+            youtube::run_ffmpeg(&ff, youtube::frame_args(&src, at, &frame), &frame).ok().and_then(|()| fs::read(&frame).ok())
+        });
+        let _ = fs::remove_file(&frame);
+        res.map(|s| (s, image.flatten()))
     })
     .await
     .map_err(|e| e.to_string())??;
     let id = sound.id.clone();
     {
         let mut config = state.config.lock_ok();
-        config.sounds.push(sound);
+        config.sounds.push(Sound {
+            category: clean_category(category),
+            clip_origin: Some(origin),
+            ..sound
+        });
         state.save(&config)?;
     }
-    Ok(AddedSound {
-        id,
-        snapshot: state.snapshot(),
-    })
+    if let Some(jpg) = image {
+        if let Err(e) = store_image(&state, &id, (jpg, "jpg"), None) {
+            journal::write(&format!("Son tiré d'un extrait : image non gardée ({e})"));
+        }
+    }
+    register_hotkeys(&app);
+    Ok(ClipSound { id, existed: false, snapshot: state.snapshot() })
 }
 
 #[derive(Serialize)]

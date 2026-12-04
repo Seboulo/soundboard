@@ -70,6 +70,10 @@ pub struct Sound {
     /// Empreinte du fichier, pour le reconnaître dans le pack.
     #[serde(default)]
     pub pack_key: Option<String>,
+    /// Son tiré d'une vidéo de l'onglet « Envoyer » : vidéo et passage,
+    /// pour ne pas en refaire un deuxième sans le dire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_origin: Option<String>,
 }
 
 impl Sound {
@@ -102,6 +106,7 @@ impl Sound {
             segment: None,
             pack_link: None,
             pack_key: None,
+            clip_origin: None,
         }
     }
 }

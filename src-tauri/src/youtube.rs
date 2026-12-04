@@ -345,6 +345,18 @@ pub fn cut_sound_args(src: &Path, start_s: f64, dur_s: f64, out: &Path) -> Vec<s
     a
 }
 
+/// Une image de la vidéo à `at_s`, en JPEG de 320 px de large (tuile d'un son).
+pub fn frame_args(src: &Path, at_s: f64, out: &Path) -> Vec<std::ffi::OsString> {
+    let at = format!("{:.3}", at_s.max(0.0));
+    let mut a: Vec<std::ffi::OsString> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", &at, "-i"].iter().map(Into::into).collect();
+    a.push(src.into());
+    for x in ["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", "-f", "image2"] {
+        a.push(x.into());
+    }
+    a.push(out.into());
+    a
+}
+
 /// Lance ffmpeg ; `out` doit exister et ne pas être vide ensuite.
 pub fn run_ffmpeg(ffmpeg_dir: &Path, args: Vec<std::ffi::OsString>, out: &Path) -> Result<(), String> {
     let exe = ffmpeg_dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
