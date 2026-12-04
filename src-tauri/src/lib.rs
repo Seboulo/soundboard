@@ -2233,7 +2233,7 @@ async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, Str
 
 async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, String> {
     let Some(site) = youtube::sound_site(&url) else {
-        return Err("ce n'est pas un lien YouTube ou Instagram".into());
+        return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
     let state = app.state::<AppState>();
     let data_dir = state.data_dir();
