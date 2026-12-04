@@ -1,6 +1,10 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.5.1 :
+- Reels Instagram : corrigé, le son est bien récupéré (avant : « pas de piste audio compatible »). Le son prend le nom de la légende du reel, et un reel privé le dit clairement.
+- Vidéos TikTok et X (Twitter) : colle leur lien dans « Ajouter par lien » (ou Ctrl+V) pour en faire un son.
+
 Nouveautés de la 3.5.0 :
 - Reels Instagram : colle le lien d'un reel dans « Ajouter par lien » (ou Ctrl+V dans la fenêtre) pour en faire un son, comme avec YouTube. Seuls les reels publics marchent.
 - YouTube plus fiable : l'outil yt-dlp se met vraiment à jour tout seul, et si YouTube refuse une vidéo, l'appli le met à jour tout de suite et réessaie avec d'autres formats.
