@@ -1,6 +1,11 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.6.0 :
+- Envoyer : une vidéo devient un son de ta soundboard. Choisis-la (recherche, lien, fichier du PC ou historique), règle le passage, puis « 🔊 En faire un son ». Le son garde une image de la vidéo sur sa tuile, arrive dans l'onglet où tu étais, et sa fiche s'ouvre pour le nommer.
+- Clic droit sur une vidéo de l'historique, des récents ou de « Mes extraits » → « En faire un son », directement.
+- Déjà fait un son avec ce passage ? L'appli te le dit et te propose de l'ouvrir.
+
 Nouveautés de la 3.5.1 :
 - Reels Instagram : corrigé, le son est bien récupéré (avant : « pas de piste audio compatible »). Le son prend le nom de la légende du reel, et un reel privé le dit clairement.
 - Vidéos TikTok et X (Twitter) : colle leur lien dans « Ajouter par lien » (ou Ctrl+V) pour en faire un son.

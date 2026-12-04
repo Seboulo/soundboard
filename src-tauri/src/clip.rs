@@ -2097,6 +2097,20 @@ mod tests {
         let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
         assert!((d - 4.0).abs() < 0.2, "{d}");
         assert!(fs::metadata(&cut).unwrap().len() * 10 < fs::metadata(&song).unwrap().len());
+        // Vidéo sans piste son : « En faire un son » le dit clairement.
+        let mute = dir.join("muette.mp4");
+        let ok = std::process::Command::new(bin)
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2"])
+            .arg(&mute)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let none = dir.join("rien.m4a");
+        assert_eq!(youtube::run_ffmpeg(ff, youtube::cut_sound_args(&mute, 0.0, 2.0, &none), &none).unwrap_err(), "cette vidéo n'a pas de son");
+        // L'image de la tuile d'un son tiré d'une vidéo : 320 px de large.
+        let frame = dir.join("image.jpg");
+        youtube::run_ffmpeg(ff, youtube::frame_args(&mute, 1.0, &frame), &frame).unwrap();
+        assert!(probe(&frame, "stream=width").contains("width=320"));
         let _ = fs::remove_dir_all(&dir);
     }
 

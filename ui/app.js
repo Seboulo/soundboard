@@ -4386,6 +4386,17 @@ function clipTile(r, caption) {
     name.textContent = caption || r.title;
     b.append(name);
   }
+  // Clic droit sur une vidéo : en faire un son sans passer par l'étape 2.
+  if (r.kind === "video") {
+    b.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showCtxMenu([
+        ctxItem("volume", "En faire un son", () => clipToSound({ media: r.path, startS: r.start_s || 0, endS: r.end_s ?? 0, name: r.title || "" })),
+        ctxItem("pencil", "Ouvrir pour l'ajuster", () => b.click()),
+      ], e.clientX, e.clientY);
+    });
+  }
   b.addEventListener("click", () => {
     clipTrimEnd = r.kind === "video" ? r.end_s ?? null : null;
     setMemeStyle(r.style);
@@ -5278,6 +5289,54 @@ sendBtn.addEventListener("click", () => {
     endS: clipMedia.kind === "video" ? Number(formClip.end.value) || null : null,
     volume: clipMedia.kind === "video" ? Number(formClip.cvol.value) : null,
     style: formClip.title.value.trim() ? clipStyle() : "",
+  });
+});
+// Le son d'un passage de vidéo devient un son de la soundboard (rangé dans
+// l'onglet ouvert avant « Envoyer »), puis sa fiche s'ouvre pour le nommer
+// ou l'ajuster. Un passage déjà transformé n'est pas refait sans le dire.
+const toSoundBtn = $('[data-action="to-sound"]', dlgClip);
+let toSoundBusy = false;
+async function clipToSound({ media, startS, endS, name }) {
+  if (toSoundBusy) return toast("Un son est déjà en train d'être récupéré, patiente un instant", true);
+  toSoundBusy = true;
+  toSoundBtn.disabled = true;
+  toSoundBtn.textContent = "Récupération du son…";
+  setSendStatus("Récupération du son de la vidéo…", "busy");
+  const args = { media, startS, endS, name, category: tabCategory() };
+  try {
+    let res = await invoke("clip_to_sound", { ...args, force: false });
+    if (res.existed) {
+      const old = res.snapshot.config.sounds.find((s) => s.id === res.id);
+      const v = await ask("Tu as déjà un son avec ce passage", old ? `C'est « ${old.name} ».` : "", [
+        { label: "Ouvrir ce son", value: "open" },
+        { label: "En faire un autre quand même", value: "again" },
+      ]);
+      if (v === "again") res = await invoke("clip_to_sound", { ...args, force: true });
+    }
+    render(res.snapshot);
+    setSendStatus(res.existed ? "" : "✓ Son ajouté à ta soundboard", res.existed ? "" : "ok");
+    const sound = state.config.sounds.find((s) => s.id === res.id);
+    if (sound) {
+      openTab(currentTab);
+      openSoundDialog(sound);
+    }
+    if (!res.existed) toast("🔊 Son ajouté : donne-lui un nom et un emoji si tu veux");
+  } catch (err) {
+    setSendStatus(`✗ ${err}`, "err");
+    toast(String(err), true);
+  } finally {
+    toSoundBusy = false;
+    toSoundBtn.disabled = false;
+    toSoundBtn.textContent = "🔊 En faire un son";
+  }
+}
+toSoundBtn.addEventListener("click", () => {
+  if (clipMedia?.kind !== "video") return;
+  clipToSound({
+    media: clipMedia.path,
+    startS: Number(formClip.start.value) || 0,
+    endS: Number(formClip.end.value) || 0,
+    name: formClip.title.value.trim() || clipMedia.title || "",
   });
 });
 // Envoie l'extrait décrit par `clip` (celui de l'étape 2, ou un extrait
