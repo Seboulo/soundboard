@@ -44,6 +44,8 @@
       <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17M3.5 15h17M8 5v4M16 5v4M8 15v4M16 15v4"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
       <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13.5 6.5 6h11l2.5 7.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13.5h4.5l1.5 2h4l1.5-2H20"/></symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.5V6.5a3 3 0 0 0-5.6-1.5M9 9v2.5a3 3 0 0 0 4.6 2.5M5.5 11.5a6.5 6.5 0 0 0 10.6 5M18.5 11.5a6.5 6.5 0 0 1-.4 2.2M12 18v2.5M4 4l16 16"/></symbol>
+      <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3 9h18M12 9v11M12 9c-1.5-3-5-4.5-5-2s3 2 5 2zM12 9c1.5-3 5-4.5 5-2s-3 2-5 2z"/></symbol>
       <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.2A4.8 4.8 0 0 1 21 19"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
     </defs>
@@ -75,7 +77,7 @@
     <button id="surprise-toggle" type="button" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
     <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Stop</span></button>
     <div class="spacer"></div>
-    <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Rechercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
+    <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
     <button id="btn-online" type="button" title="Chercher des sons sur internet"><svg class="ico"><use href="#i-globe"/></svg><span class="lbl">En ligne</span></button>
     <button id="btn-add" type="button" class="primary" title="Ajouter des fichiers audio (Ctrl+O)"><svg class="ico"><use href="#i-plus"/></svg><span class="lbl">Ajouter</span></button>
     <span class="tb-sep" aria-hidden="true"></span>
@@ -408,7 +410,8 @@
       </label>
             <p class="hint">Astuce : le pavé numérique (Num 1, Num 2…) ou F13–F24 évitent les conflits avec les jeux. Retour arrière pour effacer.</p>
             <label class="set-row"><span class="txt"><b>Jouer en boucle</b><small>Avec un fondu au début et à la fin. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="looping" type="checkbox" class="switch"></label>
-            <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Pratique pour une musique de fond.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
+            <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Les autres sons se jouent par-dessus.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
+            <label class="set-row"><span class="txt"><b>Musique de fond</b><small>Plus bas que les autres sons, en boucle, et encore plus bas quand tu parles. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="background" type="checkbox" class="switch"></label>
           </div>
         </div>
         <div class="sheet-col">
@@ -532,6 +535,12 @@
           <label class="set-row"><span class="txt"><b>Garder les 30 dernières secondes</b><small>Pour « Rejouer » : fait un son de ce qui vient de se dire (ta voix, tes sons et tes potes). Rien n'est enregistré tant que tu ne le demandes pas.</small></span><input name="replay_enabled" type="checkbox" class="switch"></label>
           <p class="hint" id="discord-status"></p>
           </div>
+          <h3>En arrivant dans Discord</h3>
+          <div class="set-card">
+          <label class="set-row"><span class="txt"><b>Son d'arrivée</b><small>Part tout seul quand tu rejoins un salon vocal Discord : tout le monde l'entend. Aussi dans le menu « ⋯ » de chaque son.</small></span>
+            <select name="arrival_sound"></select>
+          </label>
+          </div>
         </section>
         <section data-pane="mic" hidden>
           <h3>Ta voix</h3>
@@ -605,13 +614,14 @@
           <label class="set-row"><span class="txt"><b>Couper / rallumer mon micro</b><small>Les sons passent toujours.</small></span><input name="mute_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Son au hasard</b></span><input name="random_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Rejouer les 30 dernières secondes</b><small>Crée un son de ce qui vient de se dire.</small></span><input name="replay_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
+          <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
           <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (clic droit ou ✎ sur le son). Retour arrière efface un raccourci.</p>
         </section>
         <section data-pane="friends" hidden>
           <h3>Salon entre potes</h3>
           <div class="set-card">
-            <p class="hint">Avec le même code, tes potes peuvent jouer un de leurs sons chez toi (il part dans Discord par ton micro), et toi chez eux. Choisis chez qui jouer avec le bouton « 👥 » en haut.</p>
+            <p class="hint">Avec le même code, tes potes peuvent jouer un de leurs sons chez toi (il part dans Discord par ton micro), et toi chez eux. Choisis chez qui jouer avec le bouton « Salon » en bas à gauche.</p>
             <label class="set-field">Code du salon
               <span class="room-code-row"><input name="room_code" autocomplete="off" spellcheck="false" placeholder="Pas encore de code"><button type="button" data-action="room-new">Créer un code</button><button type="button" data-action="room-copy">Copier</button></span>
             </label>

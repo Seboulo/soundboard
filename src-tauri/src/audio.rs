@@ -17,7 +17,7 @@ use crate::sound_fx::{self, Rendered, RenderedSource, SoundFx};
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{self, SampleFormat};
 use crate::decoder::AudioFile;
-use crate::mixer::{Bus, Voice};
+use crate::mixer::{Bus, Ducker, Voice};
 use rodio::{OutputStream, Source};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -60,6 +60,8 @@ pub struct PlayRequest {
     pub fx: SoundFx,
     /// Fondu de sortie à la fin du passage (ms) ; 0 : le petit anti-clic.
     pub end_fade_ms: u32,
+    /// Musique de fond : plus bas, et baissée quand tu parles.
+    pub background: bool,
 }
 
 /// Durée des fondus des sons en boucle.
@@ -109,6 +111,8 @@ enum Command {
     MuteMonitor(String, bool),
     StopPreview,
     SetMicMuted(bool),
+    /// Bip de censure : vrai à l'appui de la touche, faux au relâchement.
+    Bleep(bool),
     /// Fait entendre dans le casque ce qui sort du câble (ce que Discord reçoit).
     ListenCable(bool, Reply),
     /// Fait entendre ta voix traitée (antibruit, porte, volume) dans le casque.
@@ -152,6 +156,11 @@ impl AudioHandle {
     /// Coupe ou rallume le micro ; les sons passent toujours.
     pub fn set_mic_muted(&self, muted: bool) {
         let _ = self.send(Command::SetMicMuted(muted));
+    }
+
+    /// Bip de censure : ta voix est remplacée par un bip jusqu'à `bleep(false)`.
+    pub fn bleep(&self, on: bool) {
+        let _ = self.send(Command::Bleep(on));
     }
 
     /// Active l'envoi du niveau du micro (indicateur des réglages).
@@ -467,6 +476,8 @@ struct Engine {
     mic_name: Option<String>,
     mic_voice: Option<Voice>,
     mic_muted: bool,
+    /// Bip de censure en cours : le drapeau arrête le bip (en fondu).
+    bleep: Option<Arc<AtomicBool>>,
     meter: Arc<MicMeter>,
     playing: Vec<Playing>,
     /// Écoute du câble en cours : les sons ne passent plus directement par
@@ -624,12 +635,48 @@ impl Engine {
         }
     }
 
-    /// Volume de ta voix (coupée par le raccourci = silence).
+    /// Volume de ta voix (coupée par le raccourci ou le bip = silence).
     fn mic_level(&self) -> f32 {
-        if self.mic_muted {
-            0.0
-        } else {
-            self.settings.mic_volume
+        let level = if self.mic_muted || self.bleep.is_some() { 0.0 } else { self.settings.mic_volume };
+        // Voix coupée : personne ne l'entend, la musique de fond n'a pas à baisser.
+        MIC_SILENT.store(level <= 0.0, Ordering::Relaxed);
+        level
+    }
+
+    fn apply_mic_level(&self) {
+        for voice in [&self.mic_voice, &self.hear_voice].into_iter().flatten() {
+            voice.set_volume(self.mic_level());
+        }
+    }
+
+    /// Bip de censure : dans Discord (et un peu dans le casque), à la place
+    /// de ta voix tant que la touche est tenue.
+    fn bleep(&mut self, on: bool) {
+        if !on {
+            if let Some(release) = self.bleep.take() {
+                release.store(true, Ordering::Relaxed);
+                self.apply_mic_level();
+            }
+            return;
+        }
+        if self.bleep.is_some() {
+            return;
+        }
+        let release = Arc::new(AtomicBool::new(false));
+        let targets = [
+            (&self.virt, BLEEP_LEVEL * self.settings.master_volume.max(0.3)),
+            (&self.monitor, BLEEP_LEVEL * 0.5 * self.settings.monitor_volume),
+        ];
+        let mut any = false;
+        for (output, volume) in targets {
+            if let Some(output) = output {
+                output.bus.add(Box::new(Beep::new(output.rate(), release.clone())), volume);
+                any = true;
+            }
+        }
+        if any {
+            self.bleep = Some(release);
+            self.apply_mic_level();
         }
     }
 
@@ -745,10 +792,22 @@ impl Engine {
             .name("micro".into())
             .spawn(move || {
                 raise_thread_priority();
+                // Les musiques de fond baissent quand tu parles (pas quand
+                // ta voix est coupée : personne ne l'entend).
+                let mut music_duck = Ducker::default();
+                let mut silence = Vec::new();
                 // S'arrête tout seul quand le micro est fermé (raw_tx lâché).
                 while let Ok(chunk) = raw_rx.recv() {
                     let mut cleaned = Vec::with_capacity(chunk.len());
                     processor.process(chunk.into_iter(), &mut cleaned);
+                    let heard = if MIC_SILENT.load(Ordering::Relaxed) {
+                        silence.resize(cleaned.len(), 0.0);
+                        &silence
+                    } else {
+                        &cleaned
+                    };
+                    let g = music_duck.feed(heard, denoise::RATE, crate::mixer::BACKGROUND_UNDER_VOICE);
+                    crate::mixer::VOICE_DUCK.store(g.to_bits(), Ordering::Relaxed);
                     if tap_on2.load(Ordering::Relaxed) {
                         push(&tap2, cleaned.clone(), max_len);
                     }
@@ -774,6 +833,7 @@ impl Engine {
                         }
                     }
                 }
+                crate::mixer::VOICE_DUCK.store(1.0f32.to_bits(), Ordering::Relaxed);
             })
             .map_err(|e| e.to_string())?;
         let filter: CaptureFilter = Box::new(move |samples| {
@@ -872,10 +932,9 @@ impl Engine {
             }
             Command::SetMicMuted(muted) => {
                 self.mic_muted = muted;
-                for voice in [&self.mic_voice, &self.hear_voice].into_iter().flatten() {
-                    voice.set_volume(self.mic_level());
-                }
+                self.apply_mic_level();
             }
+            Command::Bleep(on) => self.bleep(on),
         }
     }
 
@@ -926,6 +985,7 @@ impl Engine {
         // ont un fondu très court, pour ne pas claquer quand on les coupe.
         let fade = if req.looping { FADE } else { STOP_FADE };
         let fade_target = Some(Arc::new(AtomicU32::new(1.0f32.to_bits())));
+        let level = if req.background { crate::mixer::BACKGROUND_LEVEL } else { 1.0 };
         let mut voices = Vec::new();
         let mut monitor_voice = None;
         for (output, out_volume, to_discord) in targets {
@@ -956,7 +1016,11 @@ impl Engine {
             if !to_discord {
                 monitor_voice = Some(voices.len());
             }
-            voices.push(output.bus.add_sound(source, out_volume));
+            voices.push(if req.background {
+                output.bus.add_music(source, out_volume * level)
+            } else {
+                output.bus.add_sound(source, out_volume)
+            });
         }
         if voices.is_empty() {
             return Err("aucune sortie audio configurée".into());
@@ -1472,6 +1536,68 @@ impl<S: Source<Item = f32>> Source for EndFade<S> {
     }
     fn total_duration(&self) -> Option<Duration> {
         self.inner.total_duration()
+    }
+}
+
+/// Ta voix est coupée en ce moment (raccourci, bip ou volume à zéro).
+static MIC_SILENT: AtomicBool = AtomicBool::new(false);
+
+/// Volume du bip de censure (-12 dBFS) : net, sans couvrir les sons.
+const BLEEP_LEVEL: f32 = 0.25;
+/// Le bip s'arrête tout seul au bout de 15 s (touche restée « tenue » si
+/// le relâchement n'a pas été vu).
+const BLEEP_MAX: Duration = Duration::from_secs(15);
+
+/// Bip de censure : 1 kHz, fondu de 5 ms à l'appui et au relâchement (pas
+/// de clic), jusqu'à ce que `release` soit levé.
+struct Beep {
+    rate: u32,
+    n: u64,
+    gain: f32,
+    step: f32,
+    release: Arc<AtomicBool>,
+}
+
+impl Beep {
+    fn new(rate: u32, release: Arc<AtomicBool>) -> Self {
+        let rate = rate.max(8000);
+        Self { rate, n: 0, gain: 0.0, step: 1.0 / (rate as f32 * 0.005), release }
+    }
+}
+
+impl Iterator for Beep {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let stop = self.release.load(Ordering::Relaxed) || self.n > BLEEP_MAX.as_secs() * self.rate as u64;
+        if stop {
+            self.gain -= self.step;
+            if self.gain <= 0.0 {
+                return None;
+            }
+        } else {
+            self.gain = (self.gain + self.step).min(1.0);
+        }
+        // 1 kHz : un nombre rond de périodes par seconde, on repart de 0
+        // chaque seconde sans saut (et sans perdre en précision).
+        let t = (self.n % self.rate as u64) as f32 / self.rate as f32;
+        self.n += 1;
+        Some((t * 1000.0 * std::f32::consts::TAU).sin() * self.gain)
+    }
+}
+
+impl Source for Beep {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        1
+    }
+    fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
     }
 }
 

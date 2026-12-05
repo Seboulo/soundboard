@@ -1087,8 +1087,8 @@ main { padding-bottom: 40px; }
   background: color-mix(in srgb, var(--pad-base) 70%, transparent);
   border: 1px solid color-mix(in srgb, var(--c) 25%, var(--border));
 }
-.pad .edit, .pad .fav { width: 28px; height: 28px; background: var(--pad-base); box-shadow: var(--shadow); color: var(--text); }
-.pad .edit .ico, .pad .fav .ico { width: 15px; height: 15px; }
+.pad .edit, .pad .fav { width: 24px; height: 24px; background: var(--pad-base); box-shadow: var(--shadow); color: var(--text); }
+.pad .edit .ico, .pad .fav .ico { width: 14px; height: 14px; }
 .pad .fav.on { color: #f5a524; box-shadow: none; }
 .pad .fav.on .ico { fill: currentColor; }
 .pad .eq i { background: var(--c); }
@@ -1803,6 +1803,9 @@ body { background: var(--bg); }
 .side-head { font-size: 11px; font-weight: 600; color: var(--muted); padding: 14px 10px 4px; }
 .side-foot { margin-top: auto; padding: 10px 2px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
 .side-foot .pill, .side-foot #room-pill { width: 100%; max-width: 100%; justify-content: flex-start; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.side-foot .pill .ico { width: 15px; height: 15px; }
+.side-foot .pill .pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot .pill .pill-text .ico { width: 13px; height: 13px; margin: 0 2px; vertical-align: -2px; }
 .side-foot .room-wrap { display: flex; }
 .side-foot .room-wrap[hidden] { display: none; }
 /* Le menu du salon reste dans la barre latérale (elle le couperait). */
@@ -1862,14 +1865,14 @@ main { padding: 4px 20px 16px; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .icon.note .ico { width: 24px; height: 24px; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .label { display: block; width: 100%; min-width: 0; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .name {
-  display: block;
   font-size: 13.5px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.2;
   letter-spacing: 0;
+  hyphens: auto;
 }
+/* Mot très long (« Applaudissements ») : plus petit plutôt que coupé en deux. */
+:root:not([data-tiles="classiques"]) .grid:not(.list) .pad .name.long-word { font-size: 12px; letter-spacing: -.2px; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .key { position: static; justify-content: flex-start; min-height: 17px; font-size: 11.5px; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .eq { top: auto; bottom: 13px; left: auto; right: 12px; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad:hover { transform: translateY(-1px); }
@@ -1941,6 +1944,10 @@ dialog.sheet { width: min(940px, calc(100vw - 24px)); background: var(--sheet-bg
   :root { --side-w: 176px; }
   .topbar .search-box { flex-basis: 150px; }
 }
+/* Champ de recherche trop étroit pour son texte d'aide : la loupe suffit,
+   plutôt qu'un « Reche » coupé. */
+.topbar .search-box { container-type: inline-size; }
+@container (max-width: 117px) { .topbar .search-box #search::placeholder { color: transparent; } }
 body.send-mode .tabbar > .view-title { visibility: visible !important; }
 .send-bar { left: var(--side-w); }
 .sidebar #tab-send { color: var(--text); background: none; border: 0; }
@@ -1949,6 +1956,8 @@ body.send-mode .tabbar > .view-title { visibility: visible !important; }
 .grp details.fx > summary { pointer-events: none; padding: 0; }
 .grp details.fx > summary .label { display: none; }
 .grp details.fx > summary .fx-state::before { content: "Effet en cours : "; color: var(--muted); font-weight: 400; }
+/* Le bouton actif le dit déjà : la ligne ne reste que pour des réglages perso. */
+.grp details.fx > summary:has(.fx-state:empty) { display: none; }
 .grp-wrap { display: flex; flex-direction: column; gap: 6px; }
 .grp-wrap:has(.trim[hidden]) { display: none; }
 .grp .trim-head .label { font-size: 0; }
@@ -1962,6 +1971,9 @@ body.send-mode .tabbar > .view-title { visibility: visible !important; }
   .sidebar .tab { justify-content: center; padding: 0; }
   .side-foot .pill, .side-foot #room-pill { font-size: 0; padding: 6px 0; justify-content: center; text-align: center; }
   .side-foot .pill::before { content: "●"; font-size: 12px; }
+  /* Micro, Salon, Ne pas déranger : leur icône plutôt que le même rond. */
+  .side-foot .pill:has(> .ico)::before { content: none; }
+  .side-foot .pill .pill-text { display: none; }
   .topbar .search-box { flex-basis: 120px; }
   .topbar #btn-add .lbl, .topbar #btn-stop .lbl { display: none; }
   #view-title { font-size: 22px; }
@@ -1972,9 +1984,10 @@ body.send-mode .tabbar > .view-title { visibility: visible !important; }
   .topbar .search-box { min-width: 80px; }
 }
 
-/* Tuiles : « ⋯ » à droite, crayon puis étoile à sa gauche. */
-.pad .edit:not(.more) { right: 40px; }
-.pad .fav, .pad:hover .fav.on { right: 72px; }
+/* Tuiles : « ⋯ » à droite, crayon puis étoile à sa gauche (assez serrés pour
+   ne pas recouvrir l'emoji sur les petites tuiles). */
+.pad .edit:not(.more) { right: 35px; }
+.pad .fav, .pad:hover .fav.on { right: 62px; }
 .pad .fav.on { right: 8px; }
 .grid.compact:not(.list) .pad .fav:not(.on) { display: none; }
 .grid.compact:not(.list) .pad:hover .fav.on { display: none; }
@@ -2039,7 +2052,7 @@ dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end;
    Il s'efface au survol pour laisser la place aux boutons. */
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .key { position: absolute; top: 10px; right: 10px; bottom: auto; left: auto; width: auto; max-width: calc(100% - 62px); min-height: 0; justify-content: flex-start; overflow: hidden; transition: opacity .12s; }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad .key kbd { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:root:not([data-tiles="classiques"]) .grid:not(.list) .pad:has(.fav.on) .key { right: 36px; max-width: calc(100% - 88px); }
+:root:not([data-tiles="classiques"]) .grid:not(.list) .pad:has(.fav.on) .key { right: 34px; max-width: calc(100% - 82px); }
 :root:not([data-tiles="classiques"]) .grid:not(.list) .pad:hover .key:not(:has(.listening)) { opacity: 0; }
 
 /* Réglages avancés : juste sous les rubriques, plus tout en bas. */

@@ -93,7 +93,13 @@ function hotkeyFromEvent(e) {
 const TYPING_KEY = /^(Key|Digit)|^(Space|Enter|Backspace|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|IntlBackslash)$/;
 
 const TYPING_MSG = "Ajoute Ctrl ou Alt : une touche d'écriture seule serait bloquée dans toutes tes applis (pavé numérique et F1 à F12 OK).";
-const SETTING_LABELS = { stop_hotkey: "Tout arrêter", mute_hotkey: "Couper le micro", random_hotkey: "Son au hasard", replay_hotkey: "Rejouer 30 s" };
+const SETTING_LABELS = {
+  stop_hotkey: "Tout arrêter",
+  mute_hotkey: "Couper le micro",
+  random_hotkey: "Son au hasard",
+  replay_hotkey: "Rejouer 30 s",
+  bleep_hotkey: "Bip de censure",
+};
 
 function blocksTyping(e, quiet = false) {
   if (e.ctrlKey || e.altKey || e.metaKey || !TYPING_KEY.test(e.code)) return false;
@@ -228,7 +234,7 @@ function renderMic() {
   pill.hidden = !state.config.settings.mic_enabled;
   // Neutre quand tout va bien, rouge seulement quand le micro est coupé.
   pill.className = "pill" + (muted ? " off" : "");
-  pill.textContent = muted ? "🔇 Micro coupé" : "🎙 Micro";
+  setPill(pill, muted ? "mic-off" : "mic", muted ? "Micro coupé" : "Micro");
   const hk = hotkeyLabel(state.config.settings.mute_hotkey);
   pill.title = (muted ? "Rallumer ton micro" : "Couper ton micro (les sons passent toujours)") + (hk ? ` — ${hk}` : "");
 }
@@ -442,6 +448,14 @@ function svgIcon(name) {
   use.setAttribute("href", "#i-" + name);
   svg.append(use);
   return svg;
+}
+
+/** Pastille du bas de la barre latérale : une icône puis son texte. */
+function setPill(pill, icon, ...text) {
+  const label = document.createElement("span");
+  label.className = "pill-text";
+  label.append(...text);
+  pill.replaceChildren(svgIcon(icon), label);
 }
 
 const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -725,6 +739,13 @@ function openPadMenu(sound, anchor) {
       else openSoundDialog(sound);
     }),
   ];
+  const isArrival = state.config.settings.arrival_sound === sound.id;
+  items.push(
+    ctxItem("people", isArrival ? "Ne plus jouer en arrivant dans Discord" : "Jouer en arrivant dans Discord", async () => {
+      await saveSettings({ arrival_sound: isArrival ? null : sound.id });
+      if (!isArrival) toast(`« ${sound.name} » partira tout seul quand tu rejoins un salon vocal Discord`);
+    }),
+  );
   const move = (category) => call("update_sound", { sound: { ...sound, category } });
   const others = categories().filter((c) => c !== sound.category);
   if (others.length || sound.category) items.push(document.createElement("hr"));
@@ -1171,15 +1192,16 @@ function padElement(sound, index) {
   dur.textContent = duration != null ? formatDuration(duration) : "";
   const key = document.createElement("span");
   key.className = "key";
-  if (sound.looping) {
+  if (sound.background || sound.looping) {
     const loop = document.createElement("b");
-    loop.textContent = "↻ boucle";
+    loop.textContent = sound.background ? "♪ fond" : "↻ boucle";
     key.append(loop);
   }
   let addKey = null;
   if (sound.hotkey) {
     const kbd = document.createElement("kbd");
-    kbd.textContent = hotkeyLabel(sound.hotkey);
+    // « Ctrl+2 » plutôt que « Ctrl + 2 » : tient sur les petites tuiles.
+    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+");
     key.append(kbd);
   } else {
     // Visible au survol : poser un raccourci sans ouvrir la fiche.
@@ -1216,11 +1238,13 @@ function padElement(sound, index) {
   const keyHint = sound.hotkey ? `, raccourci ${hotkeyLabel(sound.hotkey)}` : "";
   pad.setAttribute("aria-label", `${sound.name}${missing ? ", fichier manquant" : ""}${keyHint}`);
   pad.title = missing ? "Le fichier de ce son a disparu : clique pour en choisir un autre" : "";
-  // Nom coupé (« … ») : on le montre en entier au survol.
+  // Nom coupé (« … ») : on le montre en entier au survol, avec le raccourci
+  // que les boutons du survol cachent sur les tuiles.
   if (!missing) {
     pad.addEventListener("mouseenter", () => {
       const cut = name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1;
-      pad.title = cut ? sound.name : "";
+      const hk = sound.hotkey && !pad.closest(".list") ? `Raccourci : ${hotkeyLabel(sound.hotkey)}` : "";
+      pad.title = [cut ? sound.name : "", hk].filter(Boolean).join("\n");
     });
   }
 
@@ -1357,6 +1381,20 @@ function flash(id) {
 
 const dlgSound = $("#dlg-sound");
 const formSound = $("form", dlgSound);
+
+/** « Musique de fond » : toujours en boucle et jamais coupée. Décochée, les
+ *  deux cases reprennent ce qu'elles étaient. */
+function syncBackground(e) {
+  const on = formSound.background.checked;
+  for (const box of [formSound.looping, formSound.keep_playing]) {
+    if (!e) delete box.dataset.before;
+    else if (on) box.dataset.before = box.checked ? "1" : "";
+    else if ("before" in box.dataset) box.checked = box.dataset.before === "1";
+    if (on) box.checked = true;
+    box.disabled = on;
+  }
+}
+formSound.background.addEventListener("change", syncBackground);
 let editing = null;
 setupHotkeyInput(formSound.hotkey, () => ({ soundId: editing?.id }));
 bindRangeLabels(formSound);
@@ -1373,6 +1411,8 @@ function openSoundDialog(sound) {
   formSound.category.value = sound.category ?? "";
   formSound.looping.checked = !!sound.looping;
   formSound.keep_playing.checked = !!sound.keep_playing;
+  formSound.background.checked = !!sound.background;
+  syncBackground();
   formSound.emoji.value = sound.emoji ?? "";
   renderEmojiPicks();
   renderImagePreview();
@@ -2057,6 +2097,7 @@ function editedSound() {
     category: formSound.category.value.trim() || null,
     looping: formSound.looping.checked,
     keep_playing: formSound.keep_playing.checked,
+    background: formSound.background.checked,
     emoji: formSound.emoji.value.trim() || null,
     fx: currentFx(),
     ...trimValues(),
@@ -2205,10 +2246,11 @@ function refreshFx() {
     b.classList.toggle("active", on);
     if (on) active.push(b.textContent.trim());
   }
-  // Résumé visible même replié : « aucun », les effets choisis, ou « réglages perso ».
+  // Le bouton actif dit déjà l'effet : la ligne « Effet en cours » ne sert
+  // que pour des curseurs réglés à la main (vide = masquée, voir style.css).
   const isDefault = Object.entries(FX_DEFAULT).every(([k, v]) => fx[k] === v);
   const state = $("#fx-state");
-  state.textContent = isDefault ? "aucun" : active.length ? active.join(" · ") : "réglages perso";
+  state.textContent = isDefault || active.length ? "" : "réglages perso";
   fxBox.querySelector('[data-action="fx-reset"]').classList.toggle("active", isDefault);
   state.classList.toggle("on", !isDefault);
 }
@@ -2306,10 +2348,20 @@ dlgSound.addEventListener("keydown", (e) => {
 
 const dlgSettings = $("#dlg-settings");
 const formSettings = $("form", dlgSettings);
-const SETTINGS_HOTKEYS = ["stop_hotkey", "mute_hotkey", "random_hotkey", "replay_hotkey"];
+const SETTINGS_HOTKEYS = Object.keys(SETTING_LABELS);
 for (const k of SETTINGS_HOTKEYS) setupHotkeyInput(formSettings[k], () => ({ setting: k }));
 bindRangeLabels(formSettings);
 enterSaves(dlgSettings);
+
+/** « Son d'arrivée » : aucun, ou un des sons (par ordre alphabétique). */
+function fillArrivalSelect(chosen) {
+  const sounds = [...state.config.sounds].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  formSettings.arrival_sound.replaceChildren(
+    new Option("Aucun", ""),
+    ...sounds.map((x) => new Option(x.emoji ? `${x.emoji} ${x.name}` : x.name, x.id)),
+  );
+  formSettings.arrival_sound.value = sounds.some((x) => x.id === chosen) ? chosen : "";
+}
 
 /** Relit les périphériques audio (lent sous Windows, donc seulement ici). */
 async function refreshDevices() {
@@ -2348,6 +2400,7 @@ async function openSettings() {
   formSettings.launch_at_startup.checked = s.launch_at_startup;
   formSettings.close_to_tray.checked = s.close_to_tray;
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
+  fillArrivalSelect(s.arrival_sound);
   formSettings.phone_enabled.checked = s.phone_enabled;
   formSettings.phone_port.value = s.phone_port;
   renderPhoneInfo();
@@ -2565,6 +2618,8 @@ dlgSettings.addEventListener("close", () => {
     freesound_key: f.freesound_key.value.trim() || null,
     giphy_key: f.giphy_key.value.trim() || null,
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
+    bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
+    arrival_sound: f.arrival_sound.value || null,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),
@@ -4025,9 +4080,12 @@ function renderRoom() {
   wrap.hidden = !state.config.settings.room_code;
   const target = room.members.find((m) => m.id === room.target);
   roomPill.className = "pill" + (target ? " away" : "") + (room.connected ? "" : " offline");
-  roomPill.textContent =
-    (target ? `👥 Joue chez ${target.name}` : room.connected ? `👥 Salon · ${room.members.length}` : "👥 Salon…") +
-    (gifts.length ? ` · 🎁 ${gifts.length}` : "");
+  setPill(
+    roomPill,
+    "people",
+    target ? `Joue chez ${target.name}` : room.connected ? `Salon · ${room.members.length}` : "Salon…",
+    ...(gifts.length ? [" · ", svgIcon("gift"), String(gifts.length)] : []),
+  );
   roomPill.title = target
     ? `Tes sons partent chez ${target.name} (dans Discord par son micro). Clique pour revenir chez toi.`
     : room.connected
@@ -4174,7 +4232,7 @@ let dndOn = false;
 function renderDnd() {
   dndBtn.hidden = !state?.config.settings.room_code;
   dndBtn.className = "pill dnd" + (dndOn ? " on" : "");
-  dndBtn.textContent = dndOn ? "🌙 Ne pas déranger : activé" : "🌙 Ne pas déranger";
+  setPill(dndBtn, "moon", dndOn ? "Ne pas déranger : activé" : "Ne pas déranger");
   dndBtn.setAttribute("aria-pressed", String(dndOn));
   dndBtn.title = dndOn
     ? "Les sons et les extraits de tes potes ne passent plus. Les extraits t'attendent dans Envoyer → Historique. Clique pour couper."

@@ -179,6 +179,16 @@ fn matching(vk: u32, mods: u8) -> Option<u32> {
         .map(|b| b.id)
 }
 
+/// La touche (code Windows) est enfoncée en ce moment.
+#[cfg(windows)]
+pub fn is_down(vk: u32) -> bool {
+    win::down(vk as i32)
+}
+#[cfg(not(windows))]
+pub fn is_down(_vk: u32) -> bool {
+    false
+}
+
 #[cfg(windows)]
 pub fn start(on_press: impl Fn(u32) + Send + 'static) {
     win::start(Box::new(on_press));
@@ -237,7 +247,7 @@ mod win {
     /// Touches tenues : la répétition automatique ne relance pas le son.
     static HELD: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
-    fn down(vk: i32) -> bool {
+    pub fn down(vk: i32) -> bool {
         // SAFETY: lecture de l'état d'une touche, sans effet de bord.
         unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
     }

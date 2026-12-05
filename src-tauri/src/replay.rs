@@ -147,41 +147,16 @@ pub fn snapshot() -> Option<Vec<f32>> {
     Some(out)
 }
 
-/// Suit le volume de Discord pour baisser les sons quand quelqu'un parle.
+/// Volume des sons pendant qu'un pote parle (le réglage de la baisse auto).
 #[cfg_attr(not(windows), allow(dead_code))]
-struct Ducker {
-    gain: f32,
-    hold: f32,
+fn duck_depth() -> f32 {
+    f32::from_bits(DUCK_DEPTH.load(Ordering::Relaxed))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-impl Ducker {
-    fn new() -> Self {
-        Self { gain: 1.0, hold: 0.0 }
-    }
-
-    /// `block` : échantillons mono à 48 kHz.
-    fn feed(&mut self, block: &[f32]) -> f32 {
-        if block.is_empty() {
-            return self.gain;
-        }
-        let secs = block.len() as f32 / RATE as f32;
-        let rms = (block.iter().map(|v| v * v).sum::<f32>() / block.len() as f32).sqrt();
-        // Voix au-dessus de ~-42 dBFS ; on garde la baisse 0,5 s après la
-        // dernière syllabe pour ne pas faire « pomper » le son entre les mots.
-        if rms > 0.008 {
-            self.hold = 0.5;
-        } else {
-            self.hold = (self.hold - secs).max(0.0);
-        }
-        let depth = f32::from_bits(DUCK_DEPTH.load(Ordering::Relaxed));
-        let target = if self.hold > 0.0 { depth } else { 1.0 };
-        // Descend en ~60 ms, remonte en ~400 ms.
-        let tau = if target < self.gain { 0.06 } else { 0.4 };
-        let k = 1.0 - (-secs / tau).exp();
-        self.gain += (target - self.gain) * k;
-        self.gain
-    }
+/// Ce processus est Discord (voir le son d'arrivée).
+#[cfg(windows)]
+pub fn is_discord(pid: u32) -> bool {
+    win::is_discord(pid)
 }
 
 /// Lance la capture de Discord (une fois, au démarrage).
@@ -205,11 +180,28 @@ mod win {
 
     const NAMES: [&str; 3] = ["discord.exe", "discordptb.exe", "discordcanary.exe"];
 
+    /// Ce processus est Discord (le principal ou un de ses enfants).
+    pub fn is_discord(pid: u32) -> bool {
+        processes().iter().any(|(p, _, n)| *p == pid && NAMES.contains(&n.as_str()))
+    }
+
     /// Processus principal de Discord (le son vient d'un de ses enfants).
     fn discord_pid() -> Option<u32> {
+        let procs = processes();
+        let is_discord = |pid: u32| procs.iter().any(|(p, _, n)| *p == pid && NAMES.contains(&n.as_str()));
+        procs
+            .iter()
+            .find(|(_, parent, name)| NAMES.contains(&name.as_str()) && !is_discord(*parent))
+            .map(|(pid, _, _)| *pid)
+    }
+
+    /// Processus en cours : (id, id du parent, nom en minuscules).
+    fn processes() -> Vec<(u32, u32, String)> {
         let mut procs = Vec::new();
         unsafe {
-            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return procs;
+            };
             let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             if Process32FirstW(snap, &mut entry).is_ok() {
                 loop {
@@ -223,11 +215,7 @@ mod win {
             }
             let _ = CloseHandle(snap);
         }
-        let is_discord = |pid: u32| procs.iter().any(|(p, _, n)| *p == pid && NAMES.contains(&n.as_str()));
         procs
-            .iter()
-            .find(|(_, parent, name)| NAMES.contains(&name.as_str()) && !is_discord(*parent))
-            .map(|(pid, _, _)| *pid)
     }
 
     pub fn run() {
@@ -261,7 +249,7 @@ mod win {
         let ring = Ring::new(RATE);
         *DISCORD.lock_ok() = Some(ring.clone());
         DISCORD_HEARD.store(true, Ordering::Relaxed);
-        let mut ducker = Ducker::new();
+        let mut ducker = crate::mixer::Ducker::default();
         let mut bytes: VecDeque<u8> = VecDeque::new();
         let mut mono = Vec::new();
         loop {
@@ -275,7 +263,7 @@ mod win {
                 if discord_pid() != Some(pid) {
                     break;
                 }
-                ducker.feed(&[0.0; 960]);
+                ducker.feed(&[0.0; 960], RATE, duck_depth());
                 continue;
             }
             capture.read_from_device_to_deque(&mut bytes).map_err(|e| e.to_string())?;
@@ -294,7 +282,7 @@ mod win {
                 ring.push(&mono, 1, RATE);
             }
             if DUCK_ON.load(Ordering::Relaxed) {
-                let g = ducker.feed(&mono);
+                let g = ducker.feed(&mono, RATE, duck_depth());
                 crate::mixer::DUCK.store(g.to_bits(), Ordering::Relaxed);
             }
         }
@@ -329,21 +317,5 @@ mod tests {
         let data = vec![0.0f32; 44_100];
         let out = to_rate(&data, 44_100, 48_000);
         assert!((out.len() as i64 - 48_000).abs() < 3, "{}", out.len());
-    }
-
-    #[test]
-    fn ducker_drops_fast_and_comes_back() {
-        DUCK_DEPTH.store(0.35f32.to_bits(), Ordering::Relaxed);
-        let mut d = Ducker::new();
-        let voice: Vec<f32> = (0..480).map(|i| (i as f32 * 0.1).sin() * 0.2).collect();
-        let mut g = 1.0;
-        for _ in 0..20 {
-            g = d.feed(&voice); // 200 ms de voix
-        }
-        assert!(g < 0.4, "{g}");
-        for _ in 0..300 {
-            g = d.feed(&[0.0; 480]); // 3 s de silence
-        }
-        assert!(g > 0.95, "{g}");
     }
 }

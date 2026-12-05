@@ -39,6 +39,10 @@ pub struct Sound {
     /// Pas coupé quand un autre son démarre.
     #[serde(default)]
     pub keep_playing: bool,
+    /// Musique de fond : en boucle, jamais coupée, plus bas, et elle baisse
+    /// encore quand tu parles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     /// Date d'ajout (secondes depuis 1970), pour le tri « ajoutés récemment ».
     /// 0 pour les sons ajoutés avant la 0.11.
     #[serde(default)]
@@ -96,6 +100,7 @@ impl Sound {
             emoji: None,
             favorite: false,
             keep_playing: false,
+            background: false,
             added_at: 0,
             image: None,
             image_still: None,
@@ -349,6 +354,11 @@ pub struct Settings {
     pub replay_enabled: bool,
     /// Raccourci qui fait un son des 30 dernières secondes.
     pub replay_hotkey: Option<String>,
+    /// Bip de censure : tant que la touche est tenue, ta voix est remplacée
+    /// par un bip dans Discord.
+    pub bleep_hotkey: Option<String>,
+    /// Son joué tout seul quand tu rejoins un salon vocal Discord (id du son).
+    pub arrival_sound: Option<String>,
     /// Baisser les sons quand un pote parle dans Discord.
     pub duck_enabled: bool,
     /// Volume des sons pendant qu'un pote parle (0,1–0,8).
@@ -447,6 +457,8 @@ impl Default for Settings {
             surprise_max_minutes: 60,
             replay_enabled: true,
             replay_hotkey: None,
+            bleep_hotkey: None,
+            arrival_sound: None,
             duck_enabled: false,
             duck_level: 0.35,
             room_code: String::new(),
