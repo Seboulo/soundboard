@@ -817,15 +817,24 @@ fn bleep_while_held(app: &AppHandle, vk: Option<u32>) {
     state.audio.bleep(true);
     let audio = state.audio.clone();
     std::thread::spawn(move || {
-        let started = std::time::Instant::now();
+        use std::time::{Duration, Instant};
+        let started = Instant::now();
         match vk.filter(|_| cfg!(windows)) {
-            Some(vk) => {
-                while keyhook::is_down(vk) && started.elapsed() < std::time::Duration::from_secs(15) {
-                    std::thread::sleep(std::time::Duration::from_millis(15));
+            // Windows note la touche enfoncée juste après le crochet clavier
+            // qui nous a prévenus : on ne regarde pas avant 200 ms (sinon un
+            // bip de 15 ms au lieu de « tant que la touche est tenue »).
+            Some(vk) => loop {
+                std::thread::sleep(Duration::from_millis(15));
+                let held_for = started.elapsed();
+                if held_for >= Duration::from_secs(15) || (held_for >= Duration::from_millis(200) && !keyhook::is_down(vk)) {
+                    break;
                 }
-            }
-            None => std::thread::sleep(std::time::Duration::from_millis(700)),
+            },
+            None => std::thread::sleep(Duration::from_millis(700)),
         }
+        // Ta voix met un peu de temps à traverser l'antibruit : le bip
+        // couvre aussi la fin du mot dit juste avant de lâcher la touche.
+        std::thread::sleep(Duration::from_millis(150));
         audio.bleep(false);
         HELD.store(false, Ordering::SeqCst);
     });
@@ -2081,8 +2090,10 @@ async fn preview_sound(
         }
         let mut req = play_request(&state, &sound);
         req.id = audio::PREVIEW_ID.into();
-        // Une seule lecture pour suivre le curseur, même pour un son en boucle.
+        // Une seule lecture pour suivre le curseur, même pour un son en boucle,
+        // et à son vrai volume (pas celui d'une musique de fond).
         req.looping = false;
+        req.background = false;
         state.audio.preview(req)
     })
     .await

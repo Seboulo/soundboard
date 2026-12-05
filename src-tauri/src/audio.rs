@@ -637,11 +637,10 @@ impl Engine {
 
     /// Volume de ta voix (coupée par le raccourci ou le bip = silence).
     fn mic_level(&self) -> f32 {
-        if self.mic_muted || self.bleep.is_some() {
-            0.0
-        } else {
-            self.settings.mic_volume
-        }
+        let level = if self.mic_muted || self.bleep.is_some() { 0.0 } else { self.settings.mic_volume };
+        // Voix coupée : personne ne l'entend, la musique de fond n'a pas à baisser.
+        MIC_SILENT.store(level <= 0.0, Ordering::Relaxed);
+        level
     }
 
     fn apply_mic_level(&self) {
@@ -793,13 +792,21 @@ impl Engine {
             .name("micro".into())
             .spawn(move || {
                 raise_thread_priority();
-                // Les musiques de fond baissent quand tu parles.
+                // Les musiques de fond baissent quand tu parles (pas quand
+                // ta voix est coupée : personne ne l'entend).
                 let mut music_duck = Ducker::default();
+                let mut silence = Vec::new();
                 // S'arrête tout seul quand le micro est fermé (raw_tx lâché).
                 while let Ok(chunk) = raw_rx.recv() {
                     let mut cleaned = Vec::with_capacity(chunk.len());
                     processor.process(chunk.into_iter(), &mut cleaned);
-                    let g = music_duck.feed(&cleaned, denoise::RATE, crate::mixer::BACKGROUND_UNDER_VOICE);
+                    let heard = if MIC_SILENT.load(Ordering::Relaxed) {
+                        silence.resize(cleaned.len(), 0.0);
+                        &silence
+                    } else {
+                        &cleaned
+                    };
+                    let g = music_duck.feed(heard, denoise::RATE, crate::mixer::BACKGROUND_UNDER_VOICE);
                     crate::mixer::VOICE_DUCK.store(g.to_bits(), Ordering::Relaxed);
                     if tap_on2.load(Ordering::Relaxed) {
                         push(&tap2, cleaned.clone(), max_len);
@@ -1531,6 +1538,9 @@ impl<S: Source<Item = f32>> Source for EndFade<S> {
         self.inner.total_duration()
     }
 }
+
+/// Ta voix est coupée en ce moment (raccourci, bip ou volume à zéro).
+static MIC_SILENT: AtomicBool = AtomicBool::new(false);
 
 /// Volume du bip de censure (-12 dBFS) : net, sans couvrir les sons.
 const BLEEP_LEVEL: f32 = 0.25;
