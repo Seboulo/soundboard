@@ -1,7 +1,13 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
-Nouveautés de la 3.6.1 :
+Nouveautés de la 3.7.0 :
+- Son d'arrivée : quand tu rejoins un salon vocal Discord, le son choisi part tout seul et tout le monde l'entend. Choisis-le dans Réglages > Sons, ou « ⋯ » sur un son → « Jouer en arrivant dans Discord ».
+- Bip de censure : choisis une touche dans Réglages > Raccourcis. Tant que tu la tiens, ta voix est remplacée par un bip dans Discord.
+- Musique de fond : interrupteur dans la fiche du son. La musique tourne en boucle, plus bas que les autres sons, et baisse encore quand tu parles. « ♪ fond » s'affiche sur sa tuile.
+- Tuiles : les noms longs tiennent sur deux lignes, les boutons du survol ne cachent plus l'emoji, et le raccourci s'affiche dans l'info-bulle.
+- Micro, Salon et Ne pas déranger ont des icônes au trait. Barre latérale réduite : chaque bouton garde son icône.
+- Fiche du son : plus de ligne « Effet en cours : aucun » en double. Recherche : plus de « Reche » coupé en fenêtre étroite.
 - « En faire un son » : corrigé, le son des vidéos YouTube, TikTok et autres liens est bien récupéré (avant : « cette vidéo n'a pas de son »).
 
 Nouveautés de la 3.6.0 :
