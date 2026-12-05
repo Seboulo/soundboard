@@ -73,6 +73,7 @@ pub fn start(app: &AppHandle) {
         replay::configure(s.replay_enabled, s.duck_enabled, s.duck_level);
     }
     replay::start_discord_capture();
+    crate::arrival::start(app);
     start_room(app);
     // Packs : les potes relisent les liens, celui qui partage tient ses
     // fichiers à jour.

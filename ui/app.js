@@ -93,7 +93,13 @@ function hotkeyFromEvent(e) {
 const TYPING_KEY = /^(Key|Digit)|^(Space|Enter|Backspace|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|IntlBackslash)$/;
 
 const TYPING_MSG = "Ajoute Ctrl ou Alt : une touche d'écriture seule serait bloquée dans toutes tes applis (pavé numérique et F1 à F12 OK).";
-const SETTING_LABELS = { stop_hotkey: "Tout arrêter", mute_hotkey: "Couper le micro", random_hotkey: "Son au hasard", replay_hotkey: "Rejouer 30 s" };
+const SETTING_LABELS = {
+  stop_hotkey: "Tout arrêter",
+  mute_hotkey: "Couper le micro",
+  random_hotkey: "Son au hasard",
+  replay_hotkey: "Rejouer 30 s",
+  bleep_hotkey: "Bip de censure",
+};
 
 function blocksTyping(e, quiet = false) {
   if (e.ctrlKey || e.altKey || e.metaKey || !TYPING_KEY.test(e.code)) return false;
@@ -733,6 +739,13 @@ function openPadMenu(sound, anchor) {
       else openSoundDialog(sound);
     }),
   ];
+  const isArrival = state.config.settings.arrival_sound === sound.id;
+  items.push(
+    ctxItem("people", isArrival ? "Ne plus jouer en arrivant dans Discord" : "Jouer en arrivant dans Discord", async () => {
+      await saveSettings({ arrival_sound: isArrival ? null : sound.id });
+      if (!isArrival) toast(`« ${sound.name} » partira tout seul quand tu rejoins un salon vocal Discord`);
+    }),
+  );
   const move = (category) => call("update_sound", { sound: { ...sound, category } });
   const others = categories().filter((c) => c !== sound.category);
   if (others.length || sound.category) items.push(document.createElement("hr"));
@@ -1179,9 +1192,9 @@ function padElement(sound, index) {
   dur.textContent = duration != null ? formatDuration(duration) : "";
   const key = document.createElement("span");
   key.className = "key";
-  if (sound.looping) {
+  if (sound.background || sound.looping) {
     const loop = document.createElement("b");
-    loop.textContent = "↻ boucle";
+    loop.textContent = sound.background ? "♪ fond" : "↻ boucle";
     key.append(loop);
   }
   let addKey = null;
@@ -1368,6 +1381,20 @@ function flash(id) {
 
 const dlgSound = $("#dlg-sound");
 const formSound = $("form", dlgSound);
+
+/** « Musique de fond » : toujours en boucle et jamais coupée. Décochée, les
+ *  deux cases reprennent ce qu'elles étaient. */
+function syncBackground(e) {
+  const on = formSound.background.checked;
+  for (const box of [formSound.looping, formSound.keep_playing]) {
+    if (!e) delete box.dataset.before;
+    else if (on) box.dataset.before = box.checked ? "1" : "";
+    else if ("before" in box.dataset) box.checked = box.dataset.before === "1";
+    if (on) box.checked = true;
+    box.disabled = on;
+  }
+}
+formSound.background.addEventListener("change", syncBackground);
 let editing = null;
 setupHotkeyInput(formSound.hotkey, () => ({ soundId: editing?.id }));
 bindRangeLabels(formSound);
@@ -1384,6 +1411,8 @@ function openSoundDialog(sound) {
   formSound.category.value = sound.category ?? "";
   formSound.looping.checked = !!sound.looping;
   formSound.keep_playing.checked = !!sound.keep_playing;
+  formSound.background.checked = !!sound.background;
+  syncBackground();
   formSound.emoji.value = sound.emoji ?? "";
   renderEmojiPicks();
   renderImagePreview();
@@ -2068,6 +2097,7 @@ function editedSound() {
     category: formSound.category.value.trim() || null,
     looping: formSound.looping.checked,
     keep_playing: formSound.keep_playing.checked,
+    background: formSound.background.checked,
     emoji: formSound.emoji.value.trim() || null,
     fx: currentFx(),
     ...trimValues(),
@@ -2318,10 +2348,20 @@ dlgSound.addEventListener("keydown", (e) => {
 
 const dlgSettings = $("#dlg-settings");
 const formSettings = $("form", dlgSettings);
-const SETTINGS_HOTKEYS = ["stop_hotkey", "mute_hotkey", "random_hotkey", "replay_hotkey"];
+const SETTINGS_HOTKEYS = Object.keys(SETTING_LABELS);
 for (const k of SETTINGS_HOTKEYS) setupHotkeyInput(formSettings[k], () => ({ setting: k }));
 bindRangeLabels(formSettings);
 enterSaves(dlgSettings);
+
+/** « Son d'arrivée » : aucun, ou un des sons (par ordre alphabétique). */
+function fillArrivalSelect(chosen) {
+  const sounds = [...state.config.sounds].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  formSettings.arrival_sound.replaceChildren(
+    new Option("Aucun", ""),
+    ...sounds.map((x) => new Option(x.emoji ? `${x.emoji} ${x.name}` : x.name, x.id)),
+  );
+  formSettings.arrival_sound.value = sounds.some((x) => x.id === chosen) ? chosen : "";
+}
 
 /** Relit les périphériques audio (lent sous Windows, donc seulement ici). */
 async function refreshDevices() {
@@ -2360,6 +2400,7 @@ async function openSettings() {
   formSettings.launch_at_startup.checked = s.launch_at_startup;
   formSettings.close_to_tray.checked = s.close_to_tray;
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
+  fillArrivalSelect(s.arrival_sound);
   formSettings.phone_enabled.checked = s.phone_enabled;
   formSettings.phone_port.value = s.phone_port;
   renderPhoneInfo();
@@ -2577,6 +2618,8 @@ dlgSettings.addEventListener("close", () => {
     freesound_key: f.freesound_key.value.trim() || null,
     giphy_key: f.giphy_key.value.trim() || null,
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
+    bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
+    arrival_sound: f.arrival_sound.value || null,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),

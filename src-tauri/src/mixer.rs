@@ -23,6 +23,52 @@ const RELEASE_SECONDS: f32 = 0.15;
 /// Volume des sons pendant qu'un pote parle dans Discord (bits d'un f32,
 /// 1.0 = pas baissé). Réglé par la capture de Discord, voir `replay`.
 pub static DUCK: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// Volume des musiques de fond pendant que tu parles (bits d'un f32).
+/// Réglé par le fil du micro.
+pub static VOICE_DUCK: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// Une musique de fond joue à ce volume (-10 dB) sous les autres sons…
+pub const BACKGROUND_LEVEL: f32 = 0.32;
+/// …et descend à ce volume (encore -10 dB) quand tu parles.
+pub const BACKGROUND_UNDER_VOICE: f32 = 0.32;
+
+/// Suit une voix pour baisser des sons pendant qu'elle parle : descend vite,
+/// remonte doucement, et garde la baisse 0,5 s après la dernière syllabe pour
+/// ne pas faire « pomper » le son entre les mots.
+#[derive(Debug, Clone, Copy)]
+pub struct Ducker {
+    gain: f32,
+    hold: f32,
+}
+
+impl Default for Ducker {
+    fn default() -> Self {
+        Self { gain: 1.0, hold: 0.0 }
+    }
+}
+
+impl Ducker {
+    /// `block` : échantillons mono à `rate` Hz ; `depth` : volume pendant la
+    /// voix. Renvoie le volume à appliquer maintenant.
+    pub fn feed(&mut self, block: &[f32], rate: u32, depth: f32) -> f32 {
+        if block.is_empty() {
+            return self.gain;
+        }
+        let secs = block.len() as f32 / rate.max(1) as f32;
+        let rms = (block.iter().map(|v| v * v).sum::<f32>() / block.len() as f32).sqrt();
+        // Voix au-dessus de ~-42 dBFS.
+        if rms > 0.008 {
+            self.hold = 0.5;
+        } else {
+            self.hold = (self.hold - secs).max(0.0);
+        }
+        let target = if self.hold > 0.0 { depth } else { 1.0 };
+        // Descend en ~60 ms, remonte en ~400 ms.
+        let tau = if target < self.gain { 0.06 } else { 0.4 };
+        let k = 1.0 - (-secs / tau).exp();
+        self.gain += (target - self.gain) * k;
+        self.gain
+    }
+}
 
 type BoxedSource = Box<dyn Source<Item = f32> + Send>;
 
@@ -56,6 +102,8 @@ struct Track {
     gain: f32,
     /// Baissé quand un pote parle (les sons oui, ta voix non).
     duckable: bool,
+    /// Musique de fond : baissée aussi quand tu parles.
+    music: bool,
 }
 
 /// Côté moteur : ajoute des sons au bus.
@@ -105,16 +153,22 @@ impl Bus {
 
     /// Joue `source` (déjà à la fréquence du bus) à ce volume.
     pub fn add(&self, source: BoxedSource, volume: f32) -> Voice {
-        self.add_track(source, volume, false)
+        self.add_track(source, volume, false, false)
     }
 
     /// Comme `add`, pour un son de la soundboard : il baisse quand un pote
     /// parle (si l'option est activée).
     pub fn add_sound(&self, source: BoxedSource, volume: f32) -> Voice {
-        self.add_track(source, volume, true)
+        self.add_track(source, volume, true, false)
     }
 
-    fn add_track(&self, source: BoxedSource, volume: f32, duckable: bool) -> Voice {
+    /// Comme `add_sound`, pour une musique de fond : elle baisse aussi quand
+    /// tu parles.
+    pub fn add_music(&self, source: BoxedSource, volume: f32) -> Voice {
+        self.add_track(source, volume, true, true)
+    }
+
+    fn add_track(&self, source: BoxedSource, volume: f32, duckable: bool, music: bool) -> Voice {
         let voice = Voice {
             volume: Arc::new(AtomicU32::new(volume.max(0.0).to_bits())),
             stop: Arc::new(AtomicBool::new(false)),
@@ -126,6 +180,7 @@ impl Bus {
             voice: voice.clone(),
             gain: volume.max(0.0),
             duckable,
+            music,
         };
         if let Ok(mut tracks) = self.tracks.lock() {
             tracks.push(track);
@@ -161,6 +216,7 @@ impl BusSource {
         self.mix.iter_mut().for_each(|v| *v = 0.0);
         let ch = self.channels;
         let duck = f32::from_bits(DUCK.load(Ordering::Relaxed));
+        let voice_duck = f32::from_bits(VOICE_DUCK.load(Ordering::Relaxed));
         if let Ok(mut tracks) = self.tracks.lock() {
             for track in tracks.iter_mut() {
                 if track.voice.stop.load(Ordering::Relaxed) {
@@ -169,6 +225,9 @@ impl BusSource {
                 let mut target = f32::from_bits(track.voice.volume.load(Ordering::Relaxed));
                 if track.duckable {
                     target *= duck;
+                }
+                if track.music {
+                    target *= voice_duck;
                 }
                 let start = track.gain;
                 let step = (target - start) / self.block as f32;
@@ -315,6 +374,40 @@ mod tests {
         let peak = got.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         assert!(peak <= CEILING + 1e-4, "peak {peak}");
         assert!(peak > 0.8, "trop baissé : {peak}");
+    }
+
+    #[test]
+    fn ducker_drops_fast_and_comes_back() {
+        let mut d = Ducker::default();
+        let voice = vec![0.2f32; 480];
+        let silence = vec![0.0f32; 480];
+        // 100 ms de voix : déjà presque en bas.
+        let mut g = 1.0;
+        for _ in 0..10 {
+            g = d.feed(&voice, 48_000, 0.3);
+        }
+        assert!(g < 0.45, "gain {g}");
+        // Juste après la voix : on reste baissé (pas de « pompage »).
+        for _ in 0..20 {
+            g = d.feed(&silence, 48_000, 0.3);
+        }
+        assert!(g < 0.45, "gain {g}");
+        // 3 s plus tard : revenu.
+        for _ in 0..300 {
+            g = d.feed(&silence, 48_000, 0.3);
+        }
+        assert!(g > 0.95, "gain {g}");
+    }
+
+    #[test]
+    fn music_follows_the_voice_duck_but_sounds_do_not() {
+        let (bus, mut out) = Bus::new(1, 48_000);
+        bus.add_music(tone(0.5, 48_000, 1), 1.0);
+        VOICE_DUCK.store(0.25f32.to_bits(), Ordering::Relaxed);
+        (&mut out).take(4800).count();
+        let peak = (&mut out).take(4800).fold(0.0f32, |m, v| m.max(v.abs()));
+        VOICE_DUCK.store(1.0f32.to_bits(), Ordering::Relaxed);
+        assert!((peak - 0.125).abs() < 0.01, "peak {peak}");
     }
 
     #[test]

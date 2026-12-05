@@ -1,4 +1,5 @@
 mod analysis;
+mod arrival;
 mod backup;
 mod audio;
 mod calibration;
@@ -60,6 +61,8 @@ enum HotkeyAction {
     ToggleMute,
     Random,
     Replay,
+    /// Bip de censure, tant que cette touche (code Windows) est tenue.
+    Bleep(Option<u32>),
 }
 
 struct AppState {
@@ -366,10 +369,12 @@ fn play_request(state: &AppState, sound: &Sound) -> PlayRequest {
         end_ms: sound.end_ms,
         cuts: sound.cuts.clone(),
         duration_ms: sound.play_duration_ms(),
-        looping: sound.looping,
-        keep_playing: sound.keep_playing,
+        // Une musique de fond tourne en boucle et n'est jamais coupée.
+        looping: sound.looping || sound.background,
+        keep_playing: sound.keep_playing || sound.background,
         fx: sound.fx,
         end_fade_ms: 0,
+        background: sound.background,
     }
 }
 
@@ -722,6 +727,7 @@ fn register_hotkeys(app: &AppHandle) {
         (&config.settings.mute_hotkey, HotkeyAction::ToggleMute, "Couper le micro"),
         (&config.settings.random_hotkey, HotkeyAction::Random, "Son au hasard"),
         (&config.settings.replay_hotkey, HotkeyAction::Replay, "Rejouer 30 s"),
+        (&config.settings.bleep_hotkey, HotkeyAction::Bleep(None), "Bip de censure"),
     ] {
         if let Some(h) = hotkey.clone().filter(|h| !h.is_empty()) {
             entries.push((h, action, label.into()));
@@ -745,8 +751,13 @@ fn register_hotkeys(app: &AppHandle) {
         }
         match gs.register(shortcut) {
             Ok(()) => {
+                let binding = keyhook::binding(&shortcut);
+                let action = match action {
+                    HotkeyAction::Bleep(_) => HotkeyAction::Bleep(binding.map(|b| b.vk)),
+                    other => other,
+                };
                 map.insert(shortcut.id(), action);
-                bindings.extend(keyhook::binding(&shortcut));
+                bindings.extend(binding);
             }
             Err(e) => errors.push(format!("« {hotkey} » ({label}) indisponible : {e}")),
         }
@@ -790,8 +801,34 @@ fn on_hotkey(app: &AppHandle, id: u32) {
             }
         }
         Some(HotkeyAction::Replay) => extras::replay_from_hotkey(app),
+        Some(HotkeyAction::Bleep(vk)) => bleep_while_held(app, vk),
         None => {}
     }
+}
+
+/// Bip de censure tant que la touche est tenue (15 s au plus). Sans
+/// moyen de savoir quand elle est relâchée, un bip court.
+fn bleep_while_held(app: &AppHandle, vk: Option<u32>) {
+    static HELD: AtomicBool = AtomicBool::new(false);
+    if HELD.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    state.audio.bleep(true);
+    let audio = state.audio.clone();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        match vk.filter(|_| cfg!(windows)) {
+            Some(vk) => {
+                while keyhook::is_down(vk) && started.elapsed() < std::time::Duration::from_secs(15) {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(700)),
+        }
+        audio.bleep(false);
+        HELD.store(false, Ordering::SeqCst);
+    });
 }
 
 fn set_muted(app: &AppHandle, muted: bool) {
@@ -1106,6 +1143,7 @@ fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound) -> Result<
         existing.emoji = clean_emoji(sound.emoji);
         existing.favorite = sound.favorite;
         existing.keep_playing = sound.keep_playing;
+        existing.background = sound.background;
         existing.fx = sound.fx.sanitized();
         let total = existing.analysis.map(|a| a.duration_ms).unwrap_or(u64::MAX);
         existing.start_ms = sound.start_ms.min(total);
@@ -2644,7 +2682,13 @@ fn read_pack(
 
     let mut used: Vec<String> = config.sounds.iter().filter_map(|s| s.hotkey.clone()).collect();
     used.extend(
-        [&config.settings.stop_hotkey, &config.settings.mute_hotkey, &config.settings.random_hotkey, &config.settings.replay_hotkey]
+        [
+            &config.settings.stop_hotkey,
+            &config.settings.mute_hotkey,
+            &config.settings.random_hotkey,
+            &config.settings.replay_hotkey,
+            &config.settings.bleep_hotkey,
+        ]
             .into_iter()
             .flatten()
             .cloned(),

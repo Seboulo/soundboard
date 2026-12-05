@@ -410,7 +410,8 @@
       </label>
             <p class="hint">Astuce : le pavé numérique (Num 1, Num 2…) ou F13–F24 évitent les conflits avec les jeux. Retour arrière pour effacer.</p>
             <label class="set-row"><span class="txt"><b>Jouer en boucle</b><small>Avec un fondu au début et à la fin. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="looping" type="checkbox" class="switch"></label>
-            <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Pratique pour une musique de fond.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
+            <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Les autres sons se jouent par-dessus.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
+            <label class="set-row"><span class="txt"><b>Musique de fond</b><small>Plus bas que les autres sons, en boucle, et encore plus bas quand tu parles. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="background" type="checkbox" class="switch"></label>
           </div>
         </div>
         <div class="sheet-col">
@@ -534,6 +535,12 @@
           <label class="set-row"><span class="txt"><b>Garder les 30 dernières secondes</b><small>Pour « Rejouer » : fait un son de ce qui vient de se dire (ta voix, tes sons et tes potes). Rien n'est enregistré tant que tu ne le demandes pas.</small></span><input name="replay_enabled" type="checkbox" class="switch"></label>
           <p class="hint" id="discord-status"></p>
           </div>
+          <h3>En arrivant dans Discord</h3>
+          <div class="set-card">
+          <label class="set-row"><span class="txt"><b>Son d'arrivée</b><small>Part tout seul quand tu rejoins un salon vocal Discord : tout le monde l'entend. Aussi dans le menu « ⋯ » de chaque son.</small></span>
+            <select name="arrival_sound"></select>
+          </label>
+          </div>
         </section>
         <section data-pane="mic" hidden>
           <h3>Ta voix</h3>
@@ -607,6 +614,7 @@
           <label class="set-row"><span class="txt"><b>Couper / rallumer mon micro</b><small>Les sons passent toujours.</small></span><input name="mute_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Son au hasard</b></span><input name="random_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Rejouer les 30 dernières secondes</b><small>Crée un son de ce qui vient de se dire.</small></span><input name="replay_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
+          <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
           <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (clic droit ou ✎ sur le son). Retour arrière efface un raccourci.</p>
         </section>
