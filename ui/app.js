@@ -228,7 +228,7 @@ function renderMic() {
   pill.hidden = !state.config.settings.mic_enabled;
   // Neutre quand tout va bien, rouge seulement quand le micro est coupé.
   pill.className = "pill" + (muted ? " off" : "");
-  pill.textContent = muted ? "🔇 Micro coupé" : "🎙 Micro";
+  setPill(pill, muted ? "mic-off" : "mic", muted ? "Micro coupé" : "Micro");
   const hk = hotkeyLabel(state.config.settings.mute_hotkey);
   pill.title = (muted ? "Rallumer ton micro" : "Couper ton micro (les sons passent toujours)") + (hk ? ` — ${hk}` : "");
 }
@@ -442,6 +442,14 @@ function svgIcon(name) {
   use.setAttribute("href", "#i-" + name);
   svg.append(use);
   return svg;
+}
+
+/** Pastille du bas de la barre latérale : une icône puis son texte. */
+function setPill(pill, icon, ...text) {
+  const label = document.createElement("span");
+  label.className = "pill-text";
+  label.append(...text);
+  pill.replaceChildren(svgIcon(icon), label);
 }
 
 const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -1179,7 +1187,8 @@ function padElement(sound, index) {
   let addKey = null;
   if (sound.hotkey) {
     const kbd = document.createElement("kbd");
-    kbd.textContent = hotkeyLabel(sound.hotkey);
+    // « Ctrl+2 » plutôt que « Ctrl + 2 » : tient sur les petites tuiles.
+    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+");
     key.append(kbd);
   } else {
     // Visible au survol : poser un raccourci sans ouvrir la fiche.
@@ -1216,11 +1225,13 @@ function padElement(sound, index) {
   const keyHint = sound.hotkey ? `, raccourci ${hotkeyLabel(sound.hotkey)}` : "";
   pad.setAttribute("aria-label", `${sound.name}${missing ? ", fichier manquant" : ""}${keyHint}`);
   pad.title = missing ? "Le fichier de ce son a disparu : clique pour en choisir un autre" : "";
-  // Nom coupé (« … ») : on le montre en entier au survol.
+  // Nom coupé (« … ») : on le montre en entier au survol, avec le raccourci
+  // que les boutons du survol cachent sur les tuiles.
   if (!missing) {
     pad.addEventListener("mouseenter", () => {
       const cut = name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1;
-      pad.title = cut ? sound.name : "";
+      const hk = sound.hotkey && !pad.closest(".list") ? `Raccourci : ${hotkeyLabel(sound.hotkey)}` : "";
+      pad.title = [cut ? sound.name : "", hk].filter(Boolean).join("\n");
     });
   }
 
@@ -2205,10 +2216,11 @@ function refreshFx() {
     b.classList.toggle("active", on);
     if (on) active.push(b.textContent.trim());
   }
-  // Résumé visible même replié : « aucun », les effets choisis, ou « réglages perso ».
+  // Le bouton actif dit déjà l'effet : la ligne « Effet en cours » ne sert
+  // que pour des curseurs réglés à la main (vide = masquée, voir style.css).
   const isDefault = Object.entries(FX_DEFAULT).every(([k, v]) => fx[k] === v);
   const state = $("#fx-state");
-  state.textContent = isDefault ? "aucun" : active.length ? active.join(" · ") : "réglages perso";
+  state.textContent = isDefault || active.length ? "" : "réglages perso";
   fxBox.querySelector('[data-action="fx-reset"]').classList.toggle("active", isDefault);
   state.classList.toggle("on", !isDefault);
 }
@@ -4025,9 +4037,12 @@ function renderRoom() {
   wrap.hidden = !state.config.settings.room_code;
   const target = room.members.find((m) => m.id === room.target);
   roomPill.className = "pill" + (target ? " away" : "") + (room.connected ? "" : " offline");
-  roomPill.textContent =
-    (target ? `👥 Joue chez ${target.name}` : room.connected ? `👥 Salon · ${room.members.length}` : "👥 Salon…") +
-    (gifts.length ? ` · 🎁 ${gifts.length}` : "");
+  setPill(
+    roomPill,
+    "people",
+    target ? `Joue chez ${target.name}` : room.connected ? `Salon · ${room.members.length}` : "Salon…",
+    ...(gifts.length ? [" · ", svgIcon("gift"), String(gifts.length)] : []),
+  );
   roomPill.title = target
     ? `Tes sons partent chez ${target.name} (dans Discord par son micro). Clique pour revenir chez toi.`
     : room.connected
@@ -4174,7 +4189,7 @@ let dndOn = false;
 function renderDnd() {
   dndBtn.hidden = !state?.config.settings.room_code;
   dndBtn.className = "pill dnd" + (dndOn ? " on" : "");
-  dndBtn.textContent = dndOn ? "🌙 Ne pas déranger : activé" : "🌙 Ne pas déranger";
+  setPill(dndBtn, "moon", dndOn ? "Ne pas déranger : activé" : "Ne pas déranger");
   dndBtn.setAttribute("aria-pressed", String(dndOn));
   dndBtn.title = dndOn
     ? "Les sons et les extraits de tes potes ne passent plus. Les extraits t'attendent dans Envoyer → Historique. Clique pour couper."
