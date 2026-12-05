@@ -2388,8 +2388,10 @@ async fn clip_to_sound(
         "" => "Son de vidéo".to_string(),
         n => n.chars().take(60).collect(),
     };
+    // Les vidéos du web gardent souvent leur son à part (« <nom>-son.m4a »).
+    let audio = clip::video_sound(src.parent().unwrap_or(Path::new("")), &src);
     let (sound, image) = tauri::async_runtime::spawn_blocking(move || {
-        let res = youtube::run_ffmpeg(&ff, youtube::cut_sound_args(&src, start, dur, &out), &out)
+        let res = youtube::run_ffmpeg(&ff, youtube::cut_sound_args(&audio, start, dur, &out), &out)
             .and_then(|()| fs::read(&out).map_err(|e| e.to_string()))
             .and_then(|data| store_sound(&data, "m4a", name, &sounds_dir, index));
         let _ = fs::remove_file(&out);

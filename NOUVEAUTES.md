@@ -1,6 +1,9 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.6.1 :
+- « En faire un son » : corrigé, le son des vidéos YouTube, TikTok et autres liens est bien récupéré (avant : « cette vidéo n'a pas de son »).
+
 Nouveautés de la 3.6.0 :
 - Envoyer : une vidéo devient un son de ta soundboard. Choisis-la (recherche, lien, fichier du PC ou historique), règle le passage, puis « 🔊 En faire un son ». Le son garde une image de la vidéo sur sa tuile, arrive dans l'onglet où tu étais, et sa fiche s'ouvre pour le nommer.
 - Clic droit sur une vidéo de l'historique, des récents ou de « Mes extraits » → « En faire un son », directement.
