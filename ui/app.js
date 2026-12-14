@@ -36,6 +36,9 @@ function toast(message, isError = false, action = null) {
   toast.timer = setTimeout(() => (el.hidden = true), action ? (action.timeout ?? 8000) : isError ? 6000 : 2500);
 }
 
+// Erreur renvoyée par l'appli quand l'ajout a été annulé (youtube::CANCELLED).
+const IMPORT_CANCELLED = "Import annulé";
+
 // Un son ajouté pendant qu'un onglet est ouvert y est rangé directement.
 const ADD_CMDS = new Set(["pick_sounds", "add_sounds", "add_online", "add_from_url", "add_from_youtube", "accept_gift"]);
 
@@ -56,6 +59,8 @@ async function call(cmd, args) {
     if (res && res.config) render(res);
     return res;
   } catch (e) {
+    // Ajout par lien arrêté avec ✕ : rien à signaler.
+    if (String(e) === IMPORT_CANCELLED) return null;
     toast(String(e), true);
     logUi(`${cmd} : ${e}`);
     // L'état a pu changer partiellement (ex. certains fichiers ajoutés).
@@ -3442,24 +3447,86 @@ const X_RE = /^https?:\/\/((www|mobile)\.)?(x|twitter)\.com\/[^/]+\/status\//i;
 // et on le cherche sur YouTube.
 const SPOTIFY_RE = /^https?:\/\/(open\.spotify\.com|([a-z0-9-]+\.)?spotify\.link|spotify\.app\.link)\//i;
 
+// ---------- Avancement d'un ajout par lien, et ✕ pour l'annuler ----------
+
+const importBar = $("#import-bar");
+const importJobs = new Set();
+let importBase = ""; // texte affiché pendant le téléchargement
+
+// Dans la fenêtre « Ajouter » ouverte, la barre se met sous le champ du lien
+// (une fenêtre ouverte cache tout ce qui est derrière) ; sinon, en bas à droite.
+function placeImportBar() {
+  const dlg = $("#dlg-online");
+  if (dlg.open) $("#link-form").after(importBar);
+  else if (importBar.parentElement !== document.body) document.body.append(importBar);
+  importBar.classList.toggle("inline", dlg.open);
+}
+new MutationObserver(placeImportBar).observe($("#dlg-online"), { attributes: true, attributeFilter: ["open"] });
+
+/** `pct` : avancement de 0 à 100, ou null quand on ne le connaît pas encore. */
+function importShow(label, pct = null) {
+  if (label) importBase = label;
+  const done = pct !== null && pct >= 100;
+  $(".import-label", importBar).textContent = done ? "Préparation du son…" : importBase;
+  importBar.classList.toggle("waiting", pct === null || done);
+  importBar.style.setProperty("--p", pct ?? 0);
+  $(".import-pct", importBar).textContent = pct === null || done ? "" : `${pct} %`;
+}
+
+// Un ajout commence : la barre s'affiche. `job.stopped` se résout sur ✕.
+function importStart(label) {
+  const job = { cancelled: false };
+  job.stopped = new Promise((resolve) => (job.stop = resolve));
+  importJobs.add(job);
+  importShow(label);
+  placeImportBar();
+  importBar.hidden = false;
+  return job;
+}
+function importEnd(job) {
+  importJobs.delete(job);
+  if (!importJobs.size) importBar.hidden = true;
+}
+
+$(".import-cancel", importBar).addEventListener("click", () => {
+  for (const job of importJobs) {
+    job.cancelled = true;
+    job.stop(false);
+  }
+  importJobs.clear();
+  importBar.hidden = true;
+  invoke("cancel_link_import").catch(() => {});
+  if (!$("#dlg-online").open) toast("Ajout annulé");
+});
+
+listen("link-progress", ({ payload }) => {
+  if (importJobs.size) importShow(null, payload);
+});
+
+// Ajoute le son d'un lien. Renvoie vrai si le son est arrivé. Sur ✕, rend
+// la main tout de suite : l'appli arrête le téléchargement de son côté.
 async function addFromLink(url) {
-  if (YOUTUBE_RE.test(url)) return addFromYoutube(url);
-  if (INSTAGRAM_RE.test(url)) return addFromYoutube(url, "Instagram");
-  if (TIKTOK_RE.test(url)) return addFromYoutube(url, "TikTok");
-  if (X_RE.test(url)) return addFromYoutube(url, "X");
-  if (SPOTIFY_RE.test(url)) return addFromSpotify(url);
-  toast("Téléchargement du son…");
-  const res = await call("add_from_url", { url });
-  if (res) toast("Son ajouté depuis le lien");
-  return !!res;
+  const job = importStart("Téléchargement du son…");
+  const work = (async () => {
+    if (YOUTUBE_RE.test(url)) return addFromYoutube(url, "YouTube", job);
+    if (INSTAGRAM_RE.test(url)) return addFromYoutube(url, "Instagram", job);
+    if (TIKTOK_RE.test(url)) return addFromYoutube(url, "TikTok", job);
+    if (X_RE.test(url)) return addFromYoutube(url, "X", job);
+    if (SPOTIFY_RE.test(url)) return addFromSpotify(url, job);
+    const res = await call("add_from_url", { url });
+    if (res && !job.cancelled) toast("Son ajouté depuis le lien");
+    return !!res;
+  })().finally(() => importEnd(job));
+  return Promise.race([work, job.stopped]);
 }
 
 // Les vidéos sont longues : on ouvre la découpe juste après l'ajout.
-async function addFromYoutube(url, site = "YouTube") {
-  toast(`Récupération du son sur ${site}…`);
+async function addFromYoutube(url, site, job) {
+  importShow(`Récupération du son sur ${site}…`);
   const res = await call("add_from_youtube", { url });
   if (!res) return false;
   render(res.snapshot);
+  if (job.cancelled) return true; // arrivé juste avant le ✕ : il est dans la liste
   toast("Son ajouté : garde le passage qui t'intéresse avec la découpe");
   const sound = state.config.sounds.find((s) => s.id === res.id);
   if (sound) {
@@ -3468,23 +3535,27 @@ async function addFromYoutube(url, site = "YouTube") {
   }
   return true;
 }
-async function addFromSpotify(url) {
-  toast("Lecture du morceau Spotify…");
+async function addFromSpotify(url, job) {
+  importShow("Lecture du morceau Spotify…");
   try {
     const q = await invoke("spotify_query", { url });
-    toast(`Recherche de « ${q} » sur YouTube…`);
+    if (job.cancelled) return false;
+    importShow(`Recherche de « ${q} » sur YouTube…`);
     const [hit] = await invoke("clip_search_videos", { query: q, start: 1 });
+    if (job.cancelled) return false;
     if (!hit) {
       toast(`« ${q} » introuvable sur YouTube`, true);
       return false;
     }
-    return addFromYoutube(hit.url);
+    return addFromYoutube(hit.url, "YouTube", job);
   } catch (err) {
-    toast(String(err), true);
+    if (!job.cancelled) toast(String(err), true);
     return false;
   }
 }
-listen("youtube-status", ({ payload }) => toast(payload));
+// Étapes annoncées par l'appli (installation de yt-dlp, nouvel essai…) :
+// dans la barre pendant un ajout, sinon en message.
+listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload) : toast(payload)));
 
 // Ctrl+V d'un lien n'importe où dans la fenêtre (hors champ de texte).
 document.addEventListener("paste", (e) => {

@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
@@ -594,12 +595,106 @@ pub fn worth_retry(err: &str) -> bool {
     ["YouTube", "Instagram", "TikTok", "X"].iter().any(|site| err.starts_with(&format!("{site} : ")))
 }
 
+/// Erreur d'un import arrêté avec ✕ : l'interface ne l'affiche pas comme une panne.
+pub const CANCELLED: &str = "Import annulé";
+
+/// Arrête yt-dlp et ce qu'il a lancé : yt-dlp.exe démarre lui-même un second
+/// processus (et ffmpeg pour convertir), qui survivraient à un simple `kill`.
+fn stop_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Ce que yt-dlp a écrit.
+struct Run {
+    ok: bool,
+    /// Sortie standard sans les lignes d'avancement (titre, légende).
+    printed: String,
+    stderr: String,
+}
+
+/// Lance yt-dlp, envoie l'avancement (0 à 100) à `on_progress` et l'arrête
+/// dès que `cancel` passe à vrai (vérifié toutes les 100 ms) : `None` alors.
+fn run_cancellable(mut cmd: Command, cancel: &AtomicBool, on_progress: &impl Fn(f32)) -> Result<Option<Run>, String> {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
+    let mut stderr = child.stderr.take();
+    let err_reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(e) = stderr.as_mut() {
+            let _ = e.read_to_string(&mut s);
+        }
+        s
+    });
+    let (tx, rx) = channel();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut printed = String::new();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            stop_tree(&mut child);
+            return Ok(None);
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => match progress_of(&line) {
+                Some(p) => on_progress(p),
+                None => {
+                    printed.push_str(&line);
+                    printed.push('\n');
+                }
+            },
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(Some(Run { ok: status.success(), printed, stderr }))
+}
+
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
 ///
 /// Sans ffmpeg, seule une piste M4A (AAC) convient, car l'appli la lit
 /// telle quelle. Avec ffmpeg (nouvel essai), n'importe quelle piste est
 /// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
-pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
+/// `on_progress` reçoit l'avancement (0 à 100) ; `cancel` arrête tout
+/// (erreur `CANCELLED`).
+pub fn download_audio(
+    exe: &Path,
+    url: &str,
+    work_dir: &Path,
+    ffmpeg: Option<&Path>,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(f32),
+) -> Result<(Vec<u8>, String), String> {
     let Some(site) = sound_site(url) else {
         return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
@@ -616,34 +711,39 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
             cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"]);
         }
     }
-    let output = cmd
-        .args([
-            "--no-playlist",
-            "--no-warnings",
-            "--quiet",
-            "--no-simulate",
-            "--print",
-            // Instagram : « Video by compte » comme titre ; la légende du
-            // reel donne un nom bien plus parlant.
-            if site == "Instagram" { "%(description,title)s" } else { "title" },
-            "--max-filesize",
-            "60M",
-            "--match-filter",
-            // « <=? » : une vidéo dont le site ne donne pas la durée (souvent
-            // les reels Instagram) passe ; avec « <= », yt-dlp l'ignorait sans
-            // erreur et rien n'était téléchargé. La taille reste plafonnée.
-            &format!("duration <=? {MAX_DURATION_S}"),
-            "-o",
-        ])
-        .arg(work_dir.join("audio.%(ext)s"))
-        // Après « -- », le lien ne peut pas être pris pour une option.
-        .arg("--")
-        .arg(url.trim())
-        .output()
-        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
+    cmd.args([
+        "--no-playlist",
+        "--no-warnings",
+        "--quiet",
+        "--no-simulate",
+        // Avancement, une ligne par étape, sur la sortie standard.
+        "--progress",
+        "--newline",
+        "--progress-template",
+        "download:SBPCT %(progress._percent_str)s",
+        "--print",
+        // Instagram : « Video by compte » comme titre ; la légende du
+        // reel donne un nom bien plus parlant.
+        if site == "Instagram" { "%(description,title)s" } else { "title" },
+        "--max-filesize",
+        "60M",
+        "--match-filter",
+        // « <=? » : une vidéo dont le site ne donne pas la durée (souvent
+        // les reels Instagram) passe ; avec « <= », yt-dlp l'ignorait sans
+        // erreur et rien n'était téléchargé. La taille reste plafonnée.
+        &format!("duration <=? {MAX_DURATION_S}"),
+        "-o",
+    ])
+    .arg(work_dir.join("audio.%(ext)s"))
+    // Après « -- », le lien ne peut pas être pris pour une option.
+    .arg("--")
+    .arg(url.trim());
+    let Some(run) = run_cancellable(cmd, cancel, &on_progress)? else {
+        let _ = fs::remove_dir_all(work_dir);
+        return Err(CANCELLED.into());
+    };
+    if !run.ok {
+        let line = run.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
         let line = line.trim().trim_start_matches("ERROR: ");
         crate::journal::write(&format!("yt-dlp (son) : {line}"));
         if line.contains("does not pass filter") {
@@ -670,7 +770,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
         }
         return Err(format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60));
     };
-    let title = sound_title(&String::from_utf8_lossy(&output.stdout), site);
+    let title = sound_title(&run.printed, site);
     let data = fs::read(&file).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(work_dir);
     Ok((data, title))
@@ -1004,6 +1104,41 @@ mod tests {
         assert_eq!(progress_of("SBPCT   42.3%"), Some(42.3));
         assert_eq!(progress_of("SBPCT 100.0%"), Some(100.0));
         assert_eq!(progress_of("Mon titre"), None);
+    }
+
+    #[cfg(unix)]
+    fn shell(script: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_progress_and_keeps_the_title() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let cancel = AtomicBool::new(false);
+        let run = run_cancellable(shell("echo 'SBPCT  12.0%'; echo 'Mon son'; echo 'SBPCT 100.0%'"), &cancel, &|p| seen.lock().unwrap().push(p))
+            .unwrap()
+            .unwrap();
+        assert!(run.ok);
+        assert_eq!(*seen.lock().unwrap(), vec![12.0, 100.0]);
+        assert_eq!(sound_title(&run.printed, "YouTube"), "Mon son");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_a_long_download() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let run = run_cancellable(shell("echo 'SBPCT 5%'; exec sleep 30"), &cancel, &|_| {}).unwrap();
+        assert!(run.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

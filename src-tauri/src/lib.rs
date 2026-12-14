@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -85,6 +85,8 @@ struct AppState {
     playing_ids: Mutex<Vec<String>>,
     /// Un seul téléchargement YouTube à la fois.
     youtube_busy: AtomicBool,
+    /// Ajouts par lien en cours : ✕ les arrête (voir `LinkImport`).
+    imports: Mutex<Vec<Arc<AtomicBool>>>,
     /// Dernier son tiré au hasard, pour ne pas retomber dessus deux fois de suite.
     last_random: Mutex<Option<String>>,
     /// Dernier son supprimé et sa position, pour « Annuler ».
@@ -2237,10 +2239,68 @@ fn rename_tab(state: State<AppState>, old: String, new: Option<String>) -> Resul
     Ok(state.snapshot())
 }
 
+/// Un ajout par lien en cours. ✕ (`cancel_link_import`) lève son drapeau :
+/// le téléchargement s'arrête et rien n'est ajouté.
+struct LinkImport {
+    app: AppHandle,
+    cancel: Arc<AtomicBool>,
+}
+
+impl LinkImport {
+    fn start(app: &AppHandle) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.state::<AppState>().imports.lock_ok().push(cancel.clone());
+        LinkImport { app: app.clone(), cancel }
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+    fn check(&self) -> Result<(), String> {
+        if self.cancelled() { Err(youtube::CANCELLED.into()) } else { Ok(()) }
+    }
+    /// Avancement (0 à 100) pour la barre de l'interface.
+    fn progress(&self) -> impl Fn(f32) + Send + 'static {
+        let app = self.app.clone();
+        move |p: f32| {
+            let _ = app.emit("link-progress", p.round().clamp(0.0, 100.0) as u32);
+        }
+    }
+    /// Ajoute le son, sauf si l'ajout vient d'être annulé : son fichier est
+    /// alors effacé. Vérifié sous le verrou de la config, pour qu'un ✕ ne
+    /// tombe jamais entre la vérification et l'ajout.
+    fn commit(&self, sound: Sound) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        let mut config = state.config.lock_ok();
+        if self.cancelled() {
+            drop(config);
+            let _ = fs::remove_file(&sound.path);
+            return Err(youtube::CANCELLED.into());
+        }
+        config.sounds.push(sound);
+        state.save(&config)
+    }
+}
+
+impl Drop for LinkImport {
+    fn drop(&mut self) {
+        self.app.state::<AppState>().imports.lock_ok().retain(|f| !Arc::ptr_eq(f, &self.cancel));
+    }
+}
+
+/// ✕ sur la barre d'ajout : arrête les ajouts par lien en cours.
+#[tauri::command]
+fn cancel_link_import(state: State<AppState>) {
+    for flag in state.imports.lock_ok().iter() {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Ajoute un son à partir d'un lien direct vers un fichier audio.
 #[tauri::command]
 async fn add_from_url(app: AppHandle, url: String) -> Result<Snapshot, String> {
-    let (data, ext, name) = online::download_link(url.trim()).await?;
+    let import = LinkImport::start(&app);
+    let (data, ext, name) = online::download_link(url.trim(), &import.cancel, import.progress()).await?;
+    import.check()?;
     let state = app.state::<AppState>();
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
@@ -2248,11 +2308,7 @@ async fn add_from_url(app: AppHandle, url: String) -> Result<Snapshot, String> {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|_| "ce lien ne mène pas à un fichier audio (il faut un lien direct vers un .mp3, .wav…)".to_string())?;
-    {
-        let mut config = state.config.lock_ok();
-        config.sounds.push(sound);
-        state.save(&config)?;
-    }
+    import.commit(sound)?;
     Ok(state.snapshot())
 }
 
@@ -2275,12 +2331,13 @@ async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, Str
     if state.youtube_busy.swap(true, Ordering::SeqCst) {
         return Err("un son est déjà en train d'être récupéré : attends qu'il arrive".into());
     }
-    let res = youtube_import(&app, url.trim().to_string()).await;
+    let import = LinkImport::start(&app);
+    let res = youtube_import(&app, url.trim().to_string(), &import).await;
     state.youtube_busy.store(false, Ordering::SeqCst);
     res
 }
 
-async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, String> {
+async fn youtube_import(app: &AppHandle, url: String, import: &LinkImport) -> Result<AddedSound, String> {
     let Some(site) = youtube::sound_site(&url) else {
         return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
@@ -2291,18 +2348,23 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
         let _ = app.emit("youtube-status", msg);
     };
     let exe = youtube::ensure(&tools_dir, status).await?;
+    import.check()?;
     status(&format!("Récupération du son sur {site}…"));
     let work_dir = data_dir.join("youtube-tmp");
     let attempt = |ffmpeg: Option<PathBuf>| {
         let (exe, url, work_dir) = (exe.clone(), url.clone(), work_dir.clone());
+        let (cancel, progress) = (import.cancel.clone(), import.progress());
         tauri::async_runtime::spawn_blocking(move || {
             youtube::update_if_stale(&exe);
-            youtube::download_audio(&exe, &url, &work_dir, ffmpeg.as_deref())
+            if cancel.load(Ordering::SeqCst) {
+                return Err(youtube::CANCELLED.to_string());
+            }
+            youtube::download_audio(&exe, &url, &work_dir, ffmpeg.as_deref(), &cancel, progress)
         })
     };
     let first = attempt(None).await.map_err(|e| e.to_string())?;
     let (data, title) = match first {
-        Err(e) if youtube::worth_retry(&e) => {
+        Err(e) if youtube::worth_retry(&e) && !import.cancelled() => {
             // Refus inattendu : yt-dlp à jour tout de suite (sans attendre le
             // jour suivant) et toute piste audio acceptée, convertie par ffmpeg.
             status("Nouvel essai : mise à jour de yt-dlp…");
@@ -2310,22 +2372,20 @@ async fn youtube_import(app: &AppHandle, url: String) -> Result<AddedSound, Stri
                 crate::journal::write(&format!("yt-dlp non mis à jour ({err})"));
             }
             let ffmpeg = youtube::ensure_ffmpeg(&tools_dir, status).await.ok();
+            import.check()?;
             status(&format!("Récupération du son sur {site}…"));
             attempt(ffmpeg).await.map_err(|e| e.to_string())??
         }
         other => other?,
     };
+    import.check()?;
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
     let sound = tauri::async_runtime::spawn_blocking(move || store_sound(&data, "m4a", title, &sounds_dir, index))
         .await
         .map_err(|e| e.to_string())??;
     let id = sound.id.clone();
-    {
-        let mut config = state.config.lock_ok();
-        config.sounds.push(sound);
-        state.save(&config)?;
-    }
+    import.commit(sound)?;
     Ok(AddedSound {
         id,
         snapshot: state.snapshot(),
@@ -3099,6 +3159,7 @@ pub fn run() {
                 warnings: Mutex::new(Vec::new()),
                 mic_muted: AtomicBool::new(false),
                 youtube_busy: AtomicBool::new(false),
+                imports: Mutex::new(Vec::new()),
                 phone: Mutex::new(None),
                 devices: Mutex::new(devices),
                 waveforms: Mutex::new(HashMap::new()),
@@ -3229,6 +3290,7 @@ pub fn run() {
             set_tabs,
             rename_tab,
             add_from_url,
+            cancel_link_import,
             add_from_youtube,
             clip_to_sound,
             spotify_query,
