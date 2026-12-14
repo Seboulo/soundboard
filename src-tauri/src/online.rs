@@ -181,7 +181,13 @@ fn strip_extension(name: &str) -> String {
 
 /// Télécharge un lien direct collé ou glissé par l'utilisateur. Renvoie les
 /// données, l'extension à utiliser et un nom tiré de l'adresse.
-pub async fn download_link(url: &str) -> Result<(Vec<u8>, String, String), String> {
+/// `on_progress` reçoit l'avancement (0 à 100) quand le site donne la
+/// taille ; `cancel` arrête le téléchargement (erreur `youtube::CANCELLED`).
+pub async fn download_link(
+    url: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_progress: impl Fn(f32),
+) -> Result<(Vec<u8>, String, String), String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "ce n'est pas un lien valide".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("seuls les liens http(s) sont acceptés".into());
@@ -208,11 +214,24 @@ pub async fn download_link(url: &str) -> Result<(Vec<u8>, String, String), Strin
     if content_type.starts_with("text/html") {
         return Err("ce lien mène à une page web, pas à un fichier audio (clic droit sur le son → « Copier l'adresse du fichier audio »)".into());
     }
+    let total = res.content_length().filter(|&n| n > 0);
     let mut data = Vec::new();
+    let mut shown = -1.0_f32;
     while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::youtube::CANCELLED.into());
+        }
         data.extend_from_slice(&chunk);
         if data.len() > MAX_DOWNLOAD {
             return Err("fichier trop gros (plus de 20 Mo)".into());
+        }
+        if let Some(total) = total {
+            // Un point de plus à la fois : pas un message par morceau reçu.
+            let pct = (data.len() as f32 * 100.0 / total as f32).min(100.0).floor();
+            if pct > shown {
+                shown = pct;
+                on_progress(pct);
+            }
         }
     }
     let (ext, name) = link_name(&file_name, &content_type);

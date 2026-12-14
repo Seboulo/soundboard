@@ -2072,3 +2072,28 @@ dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end;
 .grp .trim canvas { height: 132px; cursor: pointer; background: var(--fill); border: 0; border-radius: 10px; }
 .grp .trim canvas:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .sheet-foot [data-action="preview"] { min-width: 112px; }
+
+/* ---------- Ajout par lien : avancement et ✕ ---------- */
+.import-bar {
+  position: fixed; right: 20px; bottom: 20px; z-index: 51;
+  width: min(380px, calc(100vw - 40px));
+  padding: 8px 6px 10px 14px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .16);
+}
+.import-bar[hidden] { display: none; }
+/* Dans la fenêtre « Ajouter » : sous le champ du lien, sans carte flottante. */
+.import-bar.inline {
+  position: static; width: auto; margin: 10px 0 0;
+  padding: 6px 4px 8px 12px; background: var(--panel-2); box-shadow: none;
+}
+.import-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.import-label { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-pct { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.import-bar button.import-cancel { width: 28px; height: 28px; }
+.import-bar button.import-cancel .ico { width: 16px; height: 16px; }
+.import-track { height: 4px; margin: 4px 8px 0 0; border-radius: 4px; background: var(--border); overflow: hidden; }
+.import-fill { height: 100%; width: calc(var(--p, 0) * 1%); border-radius: 4px; background: var(--accent); transition: width .2s ease-out; }
+/* Pas encore d'avancement (installation de l'outil, lecture du lien) : un trait qui va et vient. */
+.import-bar.waiting .import-fill { width: 30%; animation: import-wait 1.2s ease-in-out infinite alternate; }
+@keyframes import-wait { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
