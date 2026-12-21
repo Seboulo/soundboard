@@ -122,6 +122,8 @@
     .seg { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
     .seg button { flex: 1; border: 0; background: var(--panel); color: var(--muted); padding: 9px 4px; font: inherit; font-size: 14px; }
     .seg button.on { background: var(--accent); color: #fff; }
+    #where { margin-bottom: 8px; }
+    .sync { margin: -2px 0 8px; font-size: 13px; color: var(--muted); }
     .row { display: flex; gap: 8px; }
     .btn { border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; background: var(--panel); color: var(--text); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -148,16 +150,21 @@
 <body>
   <header>
     <h1><span class="dot" id="dot"></span>Soundboard</h1>
+    <div class="seg" id="where">
+      <button type="button" data-where="pc">Sur le PC</button>
+      <button type="button" data-where="here">Sur ce téléphone</button>
+    </div>
+    <p class="sync" id="sync" hidden></p>
     <label class="room" id="room" hidden>👥 Jouer <select id="target"></select></label>
     <nav class="tabs" id="tabs"></nav>
   </header>
   <div class="notice offline" id="offline" hidden>
     <span>📡</span>
-    <span><b>Le PC ne répond pas</b><small>Vérifie que la soundboard est ouverte sur le PC et que ton téléphone est sur le même Wi-Fi. Si ça dure, rescanne le QR code dans les réglages (l'adresse du PC a pu changer).</small></span>
+    <span><b>Le PC ne répond pas</b><small id="offline-here" hidden>Les sons déjà copiés marchent encore tant que cette page reste ouverte. </small><small>Vérifie que la soundboard est ouverte sur le PC et que ton téléphone est sur le même Wi-Fi. Si ça dure, rescanne le QR code dans les réglages (l'adresse du PC a pu changer).</small></span>
   </div>
   <div class="notice" id="home-tip" hidden>
     <span>📲</span>
-    <span><b>Garde-la sous la main</b><small>Menu du navigateur → « Ajouter à l'écran d'accueil » : elle s'ouvrira comme une appli.</small></span>
+    <span><b>Garde-la sous la main</b><small>Menu du navigateur → « Ajouter à l'écran d'accueil » : tu l'ouvriras d'un seul appui.</small></span>
     <button type="button" class="x" id="home-tip-x" aria-label="Fermer">✕</button>
   </div>
   <main id="grid"></main>
@@ -230,6 +237,156 @@
       render();
     }
 
+    // ---------- Jouer sur ce téléphone ----------
+    // Les sons sont copiés du PC, puis joués ici : rien ne part dans Discord.
+    let here = false;
+    try { here = localStorage.getItem("where") === "here"; } catch {}
+    let stopPrevious = false;
+    const local = new Map(); // id → lecture en cours (ou en préparation)
+    let ctx = null;
+    let out = null;
+
+    // Copies gardées dans le téléphone, une par version de son.
+    const keyOf = (s) => `${s.id}:${s.v}`;
+    const request = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+    let dbReady = null;
+    function store(mode) {
+      dbReady ??= new Promise((ok, ko) => {
+        const r = indexedDB.open("soundboard", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("sounds");
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => ko(r.error);
+      });
+      return dbReady.then((db) => db.transaction("sounds", mode).objectStore("sounds"));
+    }
+    async function download(s) {
+      const r = await fetch(`/api/sound?${new URLSearchParams({ t: token, id: s.id })}`, { cache: "no-store" });
+      if (!r.ok) {
+        const e = new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
+        e.refused = true;
+        throw e;
+      }
+      return r.arrayBuffer();
+    }
+    async function soundData(s) {
+      const saved = await store("readonly").then((st) => request(st.get(keyOf(s)))).catch(() => null);
+      return saved || download(s);
+    }
+
+    let syncing = false;
+    let noStore = false;
+    const refused = new Set(); // sons que le PC n'a pas pu donner
+    /** Copie les sons nouveaux ou modifiés et oublie ceux qui ont disparu. */
+    async function sync() {
+      if (!here || syncing || noStore) return;
+      syncing = true;
+      try {
+        let have;
+        try {
+          have = new Set(await store("readonly").then((st) => request(st.getAllKeys())));
+        } catch { noStore = true; }
+        if (noStore) return;
+        const wanted = new Set(sounds.map(keyOf));
+        for (const key of have) if (!wanted.has(key)) await store("readwrite").then((st) => request(st.delete(key)));
+        const missing = sounds.filter((s) => !have.has(keyOf(s)) && !refused.has(keyOf(s)));
+        const total = sounds.length;
+        let done = total - missing.length;
+        for (const s of missing) {
+          if (!here) return;
+          $("sync").textContent = `Copie des sons… ${done}/${total}`;
+          let data;
+          try {
+            data = await download(s);
+          } catch (e) {
+            if (!e.refused) return; // PC parti : on reprendra à son retour
+            refused.add(keyOf(s));
+            continue;
+          }
+          try {
+            await store("readwrite").then((st) => request(st.put(data, keyOf(s))));
+          } catch { noStore = true; return; } // téléphone plein : on lira depuis le PC
+          done++;
+        }
+        const failed = sounds.filter((s) => refused.has(keyOf(s))).length;
+        $("sync").textContent = failed ? `${total - failed} sons à jour, ${failed} introuvable${failed > 1 ? "s" : ""} sur le PC` : `✓ ${total} son${total > 1 ? "s" : ""} à jour`;
+      } catch (e) {
+        showError(e.message);
+      } finally {
+        syncing = false;
+        if (noStore) $("sync").textContent = "Pas assez de place pour copier les sons : ils sont lus depuis le PC";
+      }
+    }
+
+    function stopLocal(id) {
+      const p = local.get(id);
+      if (!p) return false;
+      local.delete(id);
+      p.cancelled = true;
+      if (p.audio) {
+        p.audio.pause();
+        URL.revokeObjectURL(p.audio.src);
+        p.nodes.forEach((n) => n.disconnect());
+      }
+      return true;
+    }
+    function stopAllLocal() {
+      [...local.keys()].forEach(stopLocal);
+      render();
+    }
+    /** Comme sur le PC : retoucher un son l'arrête. */
+    async function playHere(s) {
+      if (stopLocal(s.id)) return render();
+      if (stopPrevious) for (const [id, p] of [...local]) if (!p.keep) stopLocal(id);
+      const p = { keep: s.keep, nodes: [] };
+      local.set(s.id, p);
+      render();
+      try {
+        if (!ctx) {
+          ctx = new AudioContext();
+          // Évite de saturer quand plusieurs sons se superposent.
+          out = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.1 });
+          out.connect(ctx.destination);
+        }
+        ctx.resume();
+        const data = await soundData(s);
+        if (p.cancelled) return;
+        const audio = new Audio(URL.createObjectURL(new Blob([data])));
+        audio.loop = s.loop;
+        const gain = new GainNode(ctx, { gain: s.gain });
+        const source = ctx.createMediaElementSource(audio);
+        source.connect(gain).connect(out);
+        p.audio = audio;
+        p.nodes = [source, gain];
+        const end = () => { if (local.get(s.id) === p) { stopLocal(s.id); render(); } };
+        audio.onended = end;
+        await audio.play();
+      } catch (e) {
+        if (p.cancelled) return;
+        stopLocal(s.id);
+        render();
+        showError(e instanceof TypeError ? "Ce son n'est pas encore copié et le PC ne répond pas" : e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire ce fichier" : e.message);
+      }
+    }
+
+    function showWhere() {
+      document.querySelectorAll("#where button").forEach((b) => b.classList.toggle("on", (b.dataset.where === "here") === here));
+      $("sync").hidden = $("offline-here").hidden = !here;
+    }
+    document.querySelectorAll("#where button").forEach((b) => (b.onclick = () => {
+      here = b.dataset.where === "here";
+      try { localStorage.setItem("where", here ? "here" : "pc"); } catch {}
+      if (!here) stopAllLocal();
+      showWhere();
+      renderRoom();
+      render();
+      sync();
+    }));
+
+    function visible() {
+      const list = sounds.filter((s) => !tab || (tab === FAV ? s.favorite : s.category === tab));
+      return [...list.filter((s) => s.favorite), ...list.filter((s) => !s.favorite)];
+    }
+
     function render() {
       const cats = [...new Set(sounds.map((s) => s.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
       const hasFav = sounds.some((s) => s.favorite);
@@ -244,8 +401,7 @@
         return b;
       }));
 
-      let list = sounds.filter((s) => !tab || (tab === FAV ? s.favorite : s.category === tab));
-      list = [...list.filter((s) => s.favorite), ...list.filter((s) => !s.favorite)];
+      const list = visible();
       if (!list.length) {
         const p = document.createElement("p");
         p.className = "empty";
@@ -255,7 +411,7 @@
       }
       $("grid").replaceChildren(...list.map((s) => {
         const b = document.createElement("button");
-        b.className = "pad" + (playing.has(s.id) ? " playing" : "");
+        b.className = "pad" + ((here ? local : playing).has(s.id) ? " playing" : "");
         b.style.setProperty("--c", s.color);
         const icon = document.createElement("span");
         icon.className = "icon";
@@ -266,6 +422,7 @@
         b.append(icon, name);
         b.onclick = () => {
           if (navigator.vibrate) navigator.vibrate(15);
+          if (here) return playHere(s);
           b.classList.add("playing");
           api("/api/play", { id: s.id }, "POST").then(refresh, (e) => showError(e.message));
         };
@@ -282,13 +439,16 @@
         $("dot").classList.remove("off");
         $("offline").hidden = true;
         const key = JSON.stringify(state);
-        if (key === last) return;
+        if (key === last) return sync();
         last = key;
         sounds = state.sounds;
+        stopPrevious = state.stop_previous;
+        inRoom = state.in_room;
         playing = new Set(state.playing);
         room = state.room || room;
-        renderRoom(state);
+        renderRoom();
         render();
+        sync();
       } catch (e) {
         $("dot").classList.add("off");
         // Un raté passe inaperçu ; au deuxième, on explique quoi vérifier.
@@ -296,16 +456,27 @@
       }
     }
 
-    $("stop").onclick = () => api("/api/stop", {}, "POST").then(refresh, (e) => showError(e.message));
+    $("stop").onclick = () => here ? stopAllLocal() : api("/api/stop", {}, "POST").then(refresh, (e) => showError(e.message));
+    let lastRandom = null;
     $("random").onclick = () => {
+      if (here) {
+        // Un son arrêté, et pas deux fois le même de suite.
+        const free = visible().filter((s) => !local.has(s.id));
+        const list = free.length > 1 ? free.filter((s) => s.id !== lastRandom) : free;
+        const s = list[Math.floor(Math.random() * list.length)];
+        if (!s) return;
+        lastRandom = s.id;
+        return playHere(s);
+      }
       const cat = tab && tab !== FAV ? tab : "";
       api("/api/random", { cat }, "POST").then(refresh, (e) => showError(e.message));
     };
 
     // ---------- Salon : chez qui jouer ----------
-    function renderRoom(state) {
-      $("room").hidden = !state.in_room;
-      $("clip").hidden = !state.in_room;
+    let inRoom = false;
+    function renderRoom() {
+      $("room").hidden = !inRoom || here;
+      $("clip").hidden = !inRoom || here;
       const sel = $("target");
       // Ne pas reconstruire la liste pendant qu'on la consulte (toutes les 1,5 s).
       const key = room.members.map((m) => m.id + m.name).join("|");
@@ -485,6 +656,7 @@
       try { localStorage.setItem("homeTip", "1"); } catch {}
     };
 
+    showWhere();
     refresh();
     // Page en arrière-plan ou écran éteint : on ne demande plus rien au PC.
     setInterval(() => { if (!document.hidden) refresh(); }, 1500);

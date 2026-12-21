@@ -21,6 +21,8 @@ pub enum Request {
     Icon,
     Manifest,
     Play(String),
+    /// Le fichier d'un son, pour le jouer sur le téléphone lui-même.
+    Sound(String),
     Stop,
     Random(Option<String>),
     /// Salon : jouer chez ce pote (None : chez moi).
@@ -40,7 +42,16 @@ pub enum Request {
 /// Fichier envoyé depuis le téléphone (image, GIF ou vidéo) : 14 Mo au plus.
 const MAX_UPLOAD: u64 = 14 * 1024 * 1024;
 
-pub type Handler = Arc<dyn Fn(Request) -> Result<Value, String> + Send + Sync>;
+/// Ce que l'app répond.
+pub enum Reply {
+    Json(Value),
+    /// Fichier audio d'origine, envoyé tel quel.
+    File(std::fs::File),
+    /// Son recalculé (découpe, effets), en WAV.
+    Wav(Vec<u8>),
+}
+
+pub type Handler = Arc<dyn Fn(Request) -> Result<Reply, String> + Send + Sync>;
 
 pub struct PhoneServer {
     server: Arc<Server>,
@@ -109,6 +120,13 @@ fn param<'a>(params: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
     params.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
+/// Identifiant de son demandé, s'il a une forme valable.
+fn sound_id(params: &[(&str, &str)]) -> Option<String> {
+    param(params, "id")
+        .filter(|id| id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .map(str::to_string)
+}
+
 /// Compare sans s'arrêter au premier caractère différent.
 fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -125,9 +143,8 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         (Method::Get, "/api/state") => Some(Some(Request::State)),
         (Method::Get, "/icon.png") => Some(Some(Request::Icon)),
         (Method::Get, "/manifest.webmanifest") => Some(Some(Request::Manifest)),
-        (Method::Post, "/api/play") => param(&params, "id")
-            .filter(|id| id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-            .map(|id| Some(Request::Play(id.to_string()))),
+        (Method::Post, "/api/play") => sound_id(&params).map(|id| Some(Request::Play(id))),
+        (Method::Get, "/api/sound") => sound_id(&params).map(|id| Some(Request::Sound(id))),
         (Method::Post, "/api/stop") => Some(Some(Request::Stop)),
         (Method::Post, "/api/random") => Some(Some(Request::Random(
             param(&params, "cat").map(percent_decode).filter(|c| !c.is_empty()),
@@ -191,7 +208,20 @@ fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
         }
         Ok(Some(Some(Request::Manifest))) => send(request, 200, "application/manifest+json", manifest(token)),
         Ok(Some(Some(action))) => match handler(action) {
-            Ok(value) => send(request, 200, "application/json", value.to_string()),
+            Ok(Reply::Json(value)) => send(request, 200, "application/json", value.to_string()),
+            // Le navigateur reconnaît lui-même le format du fichier.
+            Ok(Reply::File(file)) => {
+                let response = Response::from_file(file)
+                    .with_header(header("Content-Type", "application/octet-stream"))
+                    .with_header(header("Cache-Control", "no-store"));
+                let _ = request.respond(response);
+            }
+            Ok(Reply::Wav(data)) => {
+                let response = Response::from_data(data)
+                    .with_header(header("Content-Type", "audio/wav"))
+                    .with_header(header("Cache-Control", "no-store"));
+                let _ = request.respond(response);
+            }
             Err(e) => send(request, 400, "application/json", serde_json::json!({ "error": e }).to_string()),
         },
     }
@@ -277,6 +307,12 @@ mod tests {
         );
         // Un identifiant bizarre est refusé.
         assert_eq!(route(&Method::Post, "/api/play?t=abc123&id=../x", t), Ok(None));
+        assert_eq!(
+            route(&Method::Get, "/api/sound?t=abc123&id=1f2e-3d", t),
+            Ok(Some(Some(Request::Sound("1f2e-3d".into()))))
+        );
+        assert_eq!(route(&Method::Get, "/api/sound?t=abc123&id=../x", t), Ok(None));
+        assert_eq!(route(&Method::Get, "/api/sound?id=1f2e-3d", t), Err(()));
         // Jouer demande un POST.
         assert_eq!(route(&Method::Get, "/api/play?t=abc123&id=a", t), Ok(None));
         assert_eq!(

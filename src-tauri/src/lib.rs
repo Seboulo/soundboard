@@ -192,7 +192,10 @@ fn apply_phone(app: &AppHandle) {
         return;
     }
     let handle = app.clone();
-    let handler: phone::Handler = std::sync::Arc::new(move |req| phone_request(&handle, req));
+    let handler: phone::Handler = std::sync::Arc::new(move |req| match req {
+        phone::Request::Sound(id) => phone_sound(&handle, &id),
+        req => phone_request(&handle, req).map(phone::Reply::Json),
+    });
     // Port déjà pris (vieille copie de l'appli restée ouverte, autre
     // programme…) : on essaie les suivants et on garde celui qui marche.
     let first = settings.phone_port;
@@ -217,6 +220,28 @@ fn apply_phone(app: &AppHandle) {
     }
 }
 
+/// Volume visé sur le haut-parleur du téléphone, en LUFS. Celui des réglages
+/// est fait pour passer sous une voix dans Discord : bien trop bas ici.
+const PHONE_LUFS: f32 = -16.0;
+
+/// Son à jouer sur le téléphone : le fichier d'origine, ou un WAV quand il y a
+/// une découpe ou des effets, pour entendre la même chose que sur le PC.
+fn phone_sound(app: &AppHandle, id: &str) -> Result<phone::Reply, String> {
+    let sound = find_sound(&app.state::<AppState>(), id)?;
+    if sound.segment_key().is_none() {
+        let file = fs::File::open(&sound.path).map_err(|e| format!("fichier du son introuvable ({e})"))?;
+        return Ok(phone::Reply::File(file));
+    }
+    Ok(phone::Reply::Wav(cuts::phone_wav(&sound)?))
+}
+
+/// Change dès que ce que `phone_sound` renvoie change : le téléphone sait
+/// alors qu'il doit reprendre le son.
+fn phone_sound_version(sound: &Sound) -> String {
+    let key = serde_json::json!([sound.path, sound.segment_key(), sound.looping || sound.background]);
+    share::key_of(key.to_string().as_bytes())
+}
+
 fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Value, String> {
     let state = app.state::<AppState>();
     match req {
@@ -226,18 +251,24 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                 .sounds
                 .iter()
                 .map(|s| {
+                    // Lecture sur le téléphone : mêmes réglages que sur le PC.
+                    let gain = if config.settings.normalize { s.normalize_gain(PHONE_LUFS) } else { 1.0 };
+                    let level = if s.background { mixer::BACKGROUND_LEVEL } else { 1.0 };
                     serde_json::json!({
                         "id": s.id, "name": s.name, "emoji": s.emoji, "color": s.color,
                         "category": s.category, "favorite": s.favorite,
+                        "v": phone_sound_version(s), "gain": gain * s.volume * level,
+                        "loop": s.looping || s.background, "keep": s.keep_playing || s.background,
                     })
                 })
                 .collect();
+            let stop_previous = config.settings.stop_previous;
             let playing = state.playing_ids.lock_ok().clone();
             let in_room = !config.settings.room_code.trim().is_empty();
             let giphy = config.settings.giphy_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             drop(config);
             let room = state.extras.room.status();
-            Ok(serde_json::json!({ "sounds": sounds, "playing": playing, "in_room": in_room, "giphy": giphy, "room": room }))
+            Ok(serde_json::json!({ "sounds": sounds, "playing": playing, "in_room": in_room, "giphy": giphy, "room": room, "stop_previous": stop_previous }))
         }
         phone::Request::Play(id) => {
             let sound = find_sound(&state, &id)?;
@@ -280,8 +311,8 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
-        // Servis directement par phone.rs, sans passer par l'app.
-        phone::Request::Icon | phone::Request::Manifest => Err("introuvable".into()),
+        // Traités avant d'arriver ici (phone.rs et `phone_sound`).
+        phone::Request::Icon | phone::Request::Manifest | phone::Request::Sound(_) => Err("introuvable".into()),
         phone::Request::Stop => {
             state.audio.stop_all();
             clip::close(app);
