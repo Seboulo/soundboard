@@ -2529,7 +2529,7 @@ async function renderPhoneInfo() {
 formSettings.phone_enabled.addEventListener("change", () => {
   if (formSettings.phone_enabled.checked && !state.config.settings.phone_enabled) {
     $("#phone-info").hidden = true;
-    toast("Clique sur « Enregistrer » : le QR code s'affichera en rouvrant les réglages");
+    toast("Clique sur « Enregistrer » : le QR code à scanner s'affichera juste après");
   }
 });
 
@@ -2588,6 +2588,8 @@ dlgSettings.addEventListener("close", () => {
   invoke("set_meter", { on: false });
   if (dlgSettings.returnValue !== "save") return;
   const f = formSettings;
+  // Téléphone tout juste activé : on rouvre les réglages sur le QR code.
+  const phoneJustOn = f.phone_enabled.checked && !state.config.settings.phone_enabled;
   saveSettings({
     monitor_device: f.monitor_device.value || null,
     virtual_device: f.virtual_device.value || null,
@@ -2627,6 +2629,8 @@ dlgSettings.addEventListener("close", () => {
     room_name: f.room_name.value.trim(),
     room_accept: f.room_accept.checked,
     clips_mode: f.clips_mode.value,
+  }).then(() => {
+    if (phoneJustOn && state.config.settings.phone_enabled) openSettings().then(() => showSettingsTab("remote"));
   });
 });
 

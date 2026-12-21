@@ -4,7 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f5f7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Soundboard</title>
+  <script>
+    // Icône et manifeste (avec le code secret) pour « Ajouter à l'écran d'accueil ».
+    (() => {
+      const t = encodeURIComponent(new URLSearchParams(location.search).get("t") || "");
+      for (const [rel, href] of [["manifest", "/manifest.webmanifest"], ["icon", "/icon.png"], ["apple-touch-icon", "/icon.png"]]) {
+        const l = document.createElement("link");
+        l.rel = rel;
+        l.href = `${href}?t=${t}`;
+        document.head.append(l);
+      }
+    })();
+  </script>
   <style>
     :root {
       --bg: #f4f5f7; --panel: #fff; --border: #e2e4e9; --text: #1c1e23; --muted: #6b7280;
@@ -82,6 +96,14 @@
       background: var(--panel); border: 1px solid var(--danger); border-radius: 12px; padding: 10px 12px;
       font-size: 14px;
     }
+    .notice {
+      display: flex; gap: 10px; align-items: flex-start; margin: 0 16px 8px; padding: 10px 12px;
+      border-radius: 12px; background: var(--panel); border: 1px solid var(--border); font-size: 14px;
+    }
+    .notice.offline { border-color: var(--danger); }
+    .notice b { display: block; }
+    .notice small { color: var(--muted); }
+    .notice .x { margin-left: auto; border: 0; background: none; color: var(--muted); font: inherit; font-size: 18px; padding: 0 2px; }
     [hidden] { display: none !important; }
     .room { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
     .room select, .sheet input, .sheet select {
@@ -129,6 +151,15 @@
     <label class="room" id="room" hidden>👥 Jouer <select id="target"></select></label>
     <nav class="tabs" id="tabs"></nav>
   </header>
+  <div class="notice offline" id="offline" hidden>
+    <span>📡</span>
+    <span><b>Le PC ne répond pas</b><small>Vérifie que la soundboard est ouverte sur le PC et que ton téléphone est sur le même Wi-Fi. Si ça dure, rescanne le QR code dans les réglages (l'adresse du PC a pu changer).</small></span>
+  </div>
+  <div class="notice" id="home-tip" hidden>
+    <span>📲</span>
+    <span><b>Garde-la sous la main</b><small>Menu du navigateur → « Ajouter à l'écran d'accueil » : elle s'ouvrira comme une appli.</small></span>
+    <button type="button" class="x" id="home-tip-x" aria-label="Fermer">✕</button>
+  </div>
   <main id="grid"></main>
   <div class="error" id="error" hidden></div>
   <footer>
@@ -235,6 +266,7 @@
         b.append(icon, name);
         b.onclick = () => {
           if (navigator.vibrate) navigator.vibrate(15);
+          b.classList.add("playing");
           api("/api/play", { id: s.id }, "POST").then(refresh, (e) => showError(e.message));
         };
         return b;
@@ -242,10 +274,13 @@
     }
 
     let last = "";
+    let fails = 0;
     async function refresh() {
       try {
         const state = await api("/api/state");
+        fails = 0;
         $("dot").classList.remove("off");
+        $("offline").hidden = true;
         const key = JSON.stringify(state);
         if (key === last) return;
         last = key;
@@ -256,6 +291,8 @@
         render();
       } catch (e) {
         $("dot").classList.add("off");
+        // Un raté passe inaperçu ; au deuxième, on explique quoi vérifier.
+        if (++fails >= 2) $("offline").hidden = false;
       }
     }
 
@@ -437,6 +474,16 @@
       setPicked(null);
       $("ctitle").value = "";
     });
+
+    // Astuce « écran d'accueil » : pas dans l'appli posée sur l'écran d'accueil, ni une fois fermée.
+    const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    let tipSeen = false;
+    try { tipSeen = !!localStorage.getItem("homeTip"); } catch {}
+    $("home-tip").hidden = standalone || tipSeen;
+    $("home-tip-x").onclick = () => {
+      $("home-tip").hidden = true;
+      try { localStorage.setItem("homeTip", "1"); } catch {}
+    };
 
     refresh();
     // Page en arrière-plan ou écran éteint : on ne demande plus rien au PC.

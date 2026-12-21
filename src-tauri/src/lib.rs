@@ -280,6 +280,8 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        // Servis directement par phone.rs, sans passer par l'app.
+        phone::Request::Icon | phone::Request::Manifest => Err("introuvable".into()),
         phone::Request::Stop => {
             state.audio.stop_all();
             clip::close(app);
