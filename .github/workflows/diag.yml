@@ -10,5 +10,5 @@ jobs:
         working-directory: diag
       - uses: swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
-      - run: cargo test --lib phone:: -- --nocapture
+      - run: "cargo test --lib phone:: -- --nocapture"
         working-directory: src-tauri
