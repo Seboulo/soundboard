@@ -2,7 +2,7 @@ name: Appli Android
 
 on:
   pull_request:
-    paths: ["android/**", "ui/phone.html", ".github/workflows/android.yml"]
+    paths: ["android/**", "ui/phone.html", "ui/emoji.js", ".github/workflows/android.yml"]
   # Appelé par release.yml, une fois la version publiée.
   workflow_call:
     inputs:

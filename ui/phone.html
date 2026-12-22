@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4f5f7">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Soundboard</title>
@@ -20,201 +21,247 @@
     })();
   </script>
   <style>
+    /* Mêmes couleurs et mêmes tuiles que la fenêtre du PC (style.css, version 3). */
     :root {
-      --bg: #f4f5f7; --panel: #fff; --border: #e2e4e9; --text: #1c1e23; --muted: #6b7280;
-      --accent: #4f46e5; --danger: #e5484d; --pad-base: #fff; --ink-base: #1c1e23;
-      --tint-amount: 20%; --ink-amount: 45%; --chip: rgba(255, 255, 255, .7);
+      --bg: #fff; --panel: #fff; --sheet: #f5f5f7; --border: #e3e3e8; --text: #1d1d1f; --muted: #6e6e73;
+      --accent: #0a7cff; --danger: #e5484d; --ok: #16a34a; --fill: rgba(118, 118, 128, .12); --thumb: #fff;
+      --pad-base: #fff; --ink-base: #1c1e23; --tint-amount: 21%; --ink-amount: 45%;
       color-scheme: light;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #16171b; --panel: #202127; --border: #33353d; --text: #ececf1; --muted: #9a9fab;
-        --accent: #7c83f5; --pad-base: #202127; --ink-base: #fff; --tint-amount: 20%;
-        --ink-amount: 55%; --chip: rgba(0, 0, 0, .22); color-scheme: dark;
+        --bg: #1c1c1e; --panel: #2a2a2d; --sheet: #242427; --border: #3a3a3f; --text: #f2f2f5; --muted: #a1a1a8;
+        --accent: #2f8fff; --ok: #30a46c; --fill: rgba(118, 118, 128, .24); --thumb: #5b5b61;
+        --pad-base: #2a2a2d; --ink-base: #fff; --tint-amount: 24%; --ink-amount: 55%; color-scheme: dark;
       }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
     body {
-      margin: 0; background: var(--bg); color: var(--text);
-      font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none;
-      padding-bottom: calc(84px + env(safe-area-inset-bottom));
+      margin: 0; background: var(--bg); color: var(--text); user-select: none; -webkit-user-select: none;
+      font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+      padding-bottom: calc(88px + env(safe-area-inset-bottom));
     }
-    header {
-      position: sticky; top: 0; z-index: 2; padding: 12px 16px 8px;
-      background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
+    button, input, select { font: inherit; color: inherit; }
+    button, a.btn { transition: transform .1s, background .15s; }
+    button:active, a.btn:active { transform: scale(.97); }
+    .ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    header { position: sticky; top: 0; z-index: 2; padding: 14px 16px 10px; background: var(--bg); display: grid; gap: 12px; }
+    .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
+    .status {
+      display: flex; align-items: center; gap: 7px; border: 0; border-radius: 999px; padding: 7px 12px;
+      background: var(--fill); font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums;
     }
-    h1 { margin: 0 0 8px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: #16a34a; }
-    .dot.off { background: var(--danger); }
-    .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+    .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .status.ok::before { background: var(--ok); }
+    .status.busy::before { background: var(--accent); }
+    .status.off::before { background: var(--danger); }
+
+    .seg { display: flex; gap: 2px; padding: 2px; border-radius: 11px; background: var(--fill); }
+    .seg button { flex: 1; border: 0; border-radius: 9px; background: none; padding: 8px 4px; font-size: 14px; font-weight: 500; }
+    .seg button.on { background: var(--thumb); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab {
-      flex-shrink: 0; border: 1px solid var(--border); background: var(--panel); color: var(--muted);
-      border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 14px;
-    }
-    .tab.active { background: var(--text); color: var(--panel); border-color: var(--text); }
-    main {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-      gap: 10px; padding: 8px 16px;
-    }
+    .tab { flex: none; border: 0; border-radius: 999px; padding: 7px 14px; background: var(--fill); font-size: 14px; font-weight: 500; }
+    .tab.active { background: var(--text); color: var(--bg); }
+    .room { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+    .room.away select { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+    main { padding: 0 16px; }
+    .group { display: flex; align-items: baseline; gap: 7px; margin: 14px 0 8px; font-size: 15px; font-weight: 650; }
+    .group small { font-size: 13px; font-weight: 400; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; padding: 4px 0; }
     .pad {
-      --c: var(--accent);
       --ink: color-mix(in srgb, var(--c) var(--ink-amount), var(--ink-base));
-      aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 6px; padding: 8px; border-radius: 18px; font: inherit; text-align: center;
+      position: relative; overflow: hidden; height: 96px; display: flex; flex-direction: column; justify-content: space-between;
+      align-items: flex-start; padding: 10px 11px; border-radius: 14px; text-align: left; color: var(--ink);
       background: color-mix(in srgb, var(--c) var(--tint-amount), var(--pad-base));
       border: 1px solid color-mix(in srgb, var(--c) 28%, var(--pad-base));
-      color: var(--ink); transition: transform .1s;
     }
-    .pad:active { transform: scale(.94); }
+    .pad:active { transform: scale(.95); }
+    .pad .icon { height: 34px; display: grid; place-items: center; font-size: 26px; line-height: 1; }
+    .pad .icon img { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; display: block; }
+    .pad .icon .ico { width: 24px; height: 24px; color: color-mix(in srgb, var(--c) 80%, var(--text)); }
+    .pad .name {
+      width: 100%; font-size: 13.5px; font-weight: 600; line-height: 1.2; overflow: hidden; hyphens: auto;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+    }
+    .pad .name.long { font-size: 12px; letter-spacing: -.2px; }
+    .pad .fav { position: absolute; top: 9px; right: 9px; width: 15px; height: 15px; color: #f5a524; fill: currentColor; }
+    .pad .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; background: var(--c); transform: scaleX(0); transform-origin: left; }
     .pad.playing {
-      background: color-mix(in srgb, var(--c) calc(var(--tint-amount) + 14%), var(--pad-base));
-      border-color: var(--c);
+      background: color-mix(in srgb, var(--c) calc(var(--tint-amount) + 18%), var(--pad-base));
+      border-color: var(--c); box-shadow: 0 0 0 1px var(--c);
     }
-    .icon {
-      width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center;
-      background: var(--chip); font-size: 24px; font-weight: 700;
-    }
-    .name {
-      font-size: 13px; font-weight: 650; line-height: 1.2; max-width: 100%; overflow: hidden;
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-    }
-    .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 40px 0; }
+    .pad.missing { opacity: .45; }
+    @keyframes run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .empty { text-align: center; color: var(--muted); padding: 48px 24px; margin: 0; }
+
     footer {
-      position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px;
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-      background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px);
-      border-top: 1px solid var(--border);
+      position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; background: var(--bg);
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
     }
     footer button {
-      flex: 1; border: 1px solid var(--border); border-radius: 14px; padding: 14px; font: inherit;
-      font-weight: 600; background: var(--panel); color: var(--text);
+      flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px;
+      border: 0; border-radius: 14px; background: var(--fill); font-weight: 600;
     }
-    footer .stop { background: var(--danger); border-color: var(--danger); color: #fff; }
-    .error {
-      position: fixed; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom));
-      background: var(--panel); border: 1px solid var(--danger); border-radius: 12px; padding: 10px 12px;
-      font-size: 14px;
-    }
+    footer .clip { flex: 0 0 56px; }
+    footer .stop.on { background: var(--danger); color: #fff; }
+
     .notice {
-      display: flex; gap: 10px; align-items: flex-start; margin: 0 16px 8px; padding: 10px 12px;
-      border-radius: 12px; background: var(--panel); border: 1px solid var(--border); font-size: 14px;
+      display: flex; gap: 10px; align-items: flex-start; margin: 4px 16px 8px; padding: 12px 14px;
+      border-radius: 14px; background: var(--fill); font-size: 14px;
     }
-    .notice.offline { border-color: var(--danger); }
+    .notice > div { flex: 1; min-width: 0; }
     .notice b { display: block; }
-    .notice small { color: var(--muted); }
-    .notice .x { margin-left: auto; border: 0; background: none; color: var(--muted); font: inherit; font-size: 18px; padding: 0 2px; }
-    [hidden] { display: none !important; }
-    .room { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
-    .room select, .sheet input, .sheet select {
-      flex: 1; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border);
-      border-radius: 10px; padding: 8px 10px; min-width: 0; user-select: text;
+    .notice p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+    .notice .row { margin-top: 10px; }
+    .notice.offline { background: color-mix(in srgb, var(--danger) 11%, var(--bg)); }
+    .notice .x { border: 0; background: none; color: var(--muted); padding: 2px; margin: -2px -4px 0 0; }
+    .toast {
+      position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 9; padding: 12px 14px;
+      border-radius: 14px; background: #1d1d1f; color: #fff; font-size: 14px; text-align: center; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
     }
-    .room.away select { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-    footer .clip { flex: 0 0 auto; padding: 14px 16px; }
-    .sheet-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 5; }
+
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; min-height: 42px;
+      padding: 8px 16px; background: var(--fill); color: var(--text); font-weight: 600; font-size: 14.5px; text-decoration: none;
+    }
+    .btn.primary { background: var(--accent); color: #fff; }
+    .btn.big { width: 100%; min-height: 50px; font-size: 16px; border-radius: 14px; }
+    .btn:disabled { opacity: .45; }
+    .field, .sheet input, .sheet select, .room select {
+      flex: 1; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px;
+      background: var(--panel); color: var(--text); user-select: text; -webkit-user-select: text;
+    }
+    .field:focus, .sheet input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+    .sheet-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 5; }
     .sheet {
-      position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 88vh; overflow-y: auto;
-      background: var(--bg); border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
-      display: flex; flex-direction: column; gap: 10px;
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 88vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+      padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--sheet); animation: up .2s ease-out;
     }
-    .sheet h2 { margin: 0; font-size: 17px; }
-    .seg { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-    .seg button { flex: 1; border: 0; background: var(--panel); color: var(--muted); padding: 9px 4px; font: inherit; font-size: 14px; }
-    .seg button.on { background: var(--accent); color: #fff; }
-    #where { margin-bottom: 8px; }
-    .sync { margin: -2px 0 8px; font-size: 13px; color: var(--muted); }
-    .link { border: 0; background: none; padding: 0 4px; font: inherit; font-weight: 600; color: var(--accent); }
-    .pair { margin: 8px 16px; display: flex; flex-direction: column; gap: 12px; }
-    .pair h2 { margin: 0; font-size: 18px; }
-    .pair ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
-    .pair input {
-      flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--panel);
-      border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; user-select: text;
-    }
-    a.btn { text-decoration: none; }
-    .notice .row { margin-top: 8px; flex-wrap: wrap; }
-    .row { display: flex; gap: 8px; }
-    .btn { border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; background: var(--panel); color: var(--text); }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn:disabled { opacity: .5; }
+    @keyframes up { from { transform: translateY(24px); opacity: 0; } }
+    .sheet h2 { margin: 0; font-size: 19px; letter-spacing: -.2px; }
+    .sheet p { margin: 0; color: var(--muted); }
+    .sheet .row { flex-wrap: nowrap; }
+    .sheet .foot { font-size: 13px; }
+
+    .pair { max-width: 420px; margin: 0 auto; padding: 12vh 24px 24px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    .pair > svg { width: 76px; height: 76px; margin: 0 auto 6px; }
+    .pair h2 { margin: 0; font-size: 24px; letter-spacing: -.4px; }
+    .pair p { margin: 0; color: var(--muted); }
+    .pair .steps { margin: 6px 0; padding: 14px 16px; border-radius: 14px; background: var(--fill); color: var(--text); text-align: left; }
+    .pair .or { margin-top: 10px; font-size: 13.5px; }
+    .pair .row { flex-wrap: nowrap; }
+
     .gifs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .gifs img { width: 100%; height: 84px; object-fit: cover; border-radius: 8px; border: 2px solid transparent; }
+    .gifs img { width: 100%; height: 84px; object-fit: cover; border-radius: 10px; border: 2px solid transparent; }
     .gifs img.on { border-color: var(--accent); }
-    .vids { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 6px; }
-    .vids button { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: none; color: inherit; text-align: left; font: inherit; }
+    .vids { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+    .vids button { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: none; text-align: left; }
     .vids button.on { border-color: var(--accent); }
     .vids img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
-    .vids .name { display: block; font-size: 12px; padding: 3px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .vids .tag { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 4px; border-radius: 4px; background: rgba(0, 0, 0, .75); color: #fff; }
+    .vids .name { display: block; font-size: 12px; padding: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .vids .tag { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, .75); color: #fff; }
     .vids .tag.long { background: #b45309; }
-    .vids .more { grid-column: 1 / -1; padding: 10px; border: 1px dashed currentColor; text-align: center; }
-    .ready { position: relative; border-radius: 12px; overflow: hidden; background: #000; color: #fff; min-height: 96px; display: grid; place-items: start center; }
+    .vids .more { grid-column: 1 / -1; padding: 10px; background: var(--fill); text-align: center; font-weight: 600; }
+    .ready { position: relative; border-radius: 14px; overflow: hidden; background: #000; color: #fff; min-height: 96px; display: grid; place-items: start center; }
     .ready img { max-width: 100%; max-height: 200px; display: block; }
     .ready .msg { padding: 14px; font-size: 14px; }
     .meme { position: absolute; left: 6px; right: 6px; bottom: 8px; text-align: center; text-transform: uppercase;
       font: 900 22px/1.05 Impact, "Arial Black", sans-serif; color: #fff; -webkit-text-stroke: 1.2px #000; paint-order: stroke fill; }
     .lbl { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
+    @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
   </style>
 </head>
 <body>
-  <header>
-    <h1><span class="dot" id="dot"></span>Soundboard</h1>
-    <div class="seg" id="where">
-      <button type="button" data-where="pc">Sur le PC</button>
-      <button type="button" data-where="here">Sur ce téléphone</button>
+  <!-- Mêmes icônes que index.html. -->
+  <svg hidden>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
+  </svg>
+
+  <div id="home">
+    <header>
+      <div class="title"><h1>Soundboard</h1><button type="button" class="status" id="status"></button></div>
+      <div class="seg" id="where">
+        <button type="button" data-where="pc">Sur le PC</button>
+        <button type="button" data-where="here">Sur ce téléphone</button>
+      </div>
+      <label class="room" id="room" hidden>Jouer <select id="target"></select></label>
+      <nav class="tabs" id="tabs"></nav>
+    </header>
+    <div class="notice offline" id="offline" hidden>
+      <div><b>Le PC ne répond pas</b><p id="offline-text"></p></div>
     </div>
-    <p class="sync" id="sync-line" hidden><span id="sync"></span> <button type="button" class="link" id="relink" hidden>Relier au PC</button></p>
-    <label class="room" id="room" hidden>👥 Jouer <select id="target"></select></label>
-    <nav class="tabs" id="tabs"></nav>
-  </header>
-  <div class="notice offline" id="offline" hidden>
-    <span>📡</span>
-    <span><b>Le PC ne répond pas</b><small id="offline-here" hidden>Les sons déjà copiés marchent encore tant que cette page reste ouverte. </small><small>Vérifie que la soundboard est ouverte sur le PC et que ton téléphone est sur le même Wi-Fi. Si ça dure, rescanne le QR code dans les réglages (l'adresse du PC a pu changer).</small></span>
+    <div class="notice" id="update" hidden>
+      <div><b>Nouvelle version de l'appli</b><p>Installe-la par-dessus : tes sons restent dans le téléphone.</p></div>
+      <a class="btn primary" data-apk>Installer</a>
+    </div>
+    <div class="notice" id="app-tip" hidden>
+      <div><b>L'appli Android</b><p>Elle garde tes sons dans le téléphone et les joue partout, même quand le PC est éteint.</p>
+        <div class="row"><a class="btn" data-apk>1. Installer</a><a class="btn primary" data-pair>2. Relier à ce PC</a></div></div>
+      <button type="button" class="x" id="app-tip-x" aria-label="Fermer"><svg class="ico"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="notice" id="home-tip" hidden>
+      <div><b>Garde cette page sous la main</b><p>Menu du navigateur, puis « Ajouter à l'écran d'accueil ».</p></div>
+      <button type="button" class="x" id="home-tip-x" aria-label="Fermer"><svg class="ico"><use href="#i-close"/></svg></button>
+    </div>
+    <main id="grid"></main>
+    <footer>
+      <button type="button" id="random"><svg class="ico"><use href="#i-dice"/></svg>Au hasard</button>
+      <button type="button" class="clip" id="clip" hidden aria-label="Envoyer un extrait à un pote"><svg class="ico"><use href="#i-send"/></svg></button>
+      <button type="button" class="stop" id="stop"><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
+    </footer>
   </div>
-  <div class="notice" id="home-tip" hidden>
-    <span>📲</span>
-    <span><b>Garde-la sous la main</b><small>Menu du navigateur → « Ajouter à l'écran d'accueil » : tu l'ouvriras d'un seul appui.</small></span>
-    <button type="button" class="x" id="home-tip-x" aria-label="Fermer">✕</button>
-  </div>
-  <div class="notice" id="app-tip" hidden>
-    <span>📲</span>
-    <span><b>L'appli Android</b><small>Elle garde tes sons dans le téléphone et les joue partout, même quand le PC est éteint.</small>
-      <span class="row"><a class="btn" id="app-get">1. Installer</a><a class="btn primary" id="app-pair">2. Relier à ce PC</a></span></span>
-    <button type="button" class="x" id="app-tip-x" aria-label="Fermer">✕</button>
-  </div>
+
+  <!-- Appli Android, au premier lancement -->
   <section class="pair" id="pair" hidden>
-    <h2>Relier l'appli à ton PC</h2>
-    <ol>
-      <li>Sur le PC, ouvre la soundboard : Réglages → Téléphone, et active l'option.</li>
-      <li>Scanne le QR code avec l'appareil photo du téléphone (même réseau que le PC).</li>
-      <li>Sur la page qui s'ouvre, appuie sur « Relier à ce PC ».</li>
-    </ol>
-    <small class="lbl">Ou colle ici l'adresse affichée sous le QR code :</small>
-    <div class="row"><input id="pair-url" type="url" placeholder="http://192.168…" autocomplete="off"><button type="button" class="btn primary" id="pair-ok">Relier</button></div>
-    <button type="button" class="btn" id="pair-back" hidden>Retour aux sons</button>
+    <svg><use href="#i-logo"/></svg>
+    <h2>Relie l'appli à ton PC</h2>
+    <p>Tes sons se copient dans le téléphone, puis marchent partout, même sans le PC.</p>
+    <p class="steps">Sur le PC, ouvre la soundboard, va dans <b>Réglages → Téléphone</b> et active l'option. Le téléphone doit être sur le même réseau.</p>
+    <button type="button" class="btn primary big" data-scan>Scanner le QR code</button>
+    <p class="or">ou colle l'adresse affichée sous le QR code</p>
+    <form class="row" data-paste><input class="field" inputmode="url" placeholder="http://192.168…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Relier</button></form>
   </section>
-  <main id="grid"></main>
-  <div class="error" id="error" hidden></div>
-  <footer>
-    <button type="button" id="random">🎲 Au hasard</button>
-    <button type="button" class="clip" id="clip" hidden title="Envoyer un extrait à un pote">🎬</button>
-    <button type="button" class="stop" id="stop">■ Stop</button>
-  </footer>
+
+  <div class="toast" id="error" role="alert" hidden></div>
 
   <div class="sheet-bg" id="sheet-bg" hidden></div>
+  <div class="sheet" id="pc-sheet" hidden>
+    <h2>Liaison avec le PC</h2>
+    <p id="pc-text"></p>
+    <div class="row" id="pc-browser" hidden><a class="btn" style="flex:1" data-apk>Installer l'appli</a><a class="btn primary" style="flex:1" data-pair>Relier à ce PC</a></div>
+    <div id="pc-app" hidden style="display:grid;gap:12px">
+      <button type="button" class="btn primary big" data-scan>Scanner le QR code du PC</button>
+      <form class="row" data-paste><input class="field" inputmode="url" placeholder="ou colle son adresse" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Relier</button></form>
+      <p class="foot" id="pc-foot"></p>
+    </div>
+    <button type="button" class="btn big" id="pc-close">Fermer</button>
+  </div>
+
   <div class="sheet" id="sheet" hidden>
-    <h2>🎬 Envoyer un extrait</h2>
+    <h2>Envoyer un extrait</h2>
     <div class="seg" id="src">
-      <button type="button" data-src="link" class="on">🔗 Vidéo</button>
-      <button type="button" data-src="gif">🎞️ GIF</button>
-      <button type="button" data-src="file">📁 Fichier</button>
+      <button type="button" data-src="link" class="on">Vidéo</button>
+      <button type="button" data-src="gif">GIF</button>
+      <button type="button" data-src="file">Fichier</button>
     </div>
     <div data-pane="link"><div class="row"><input id="link" type="search" placeholder="Mots-clés ou lien YouTube, TikTok…"><button class="btn" id="get-link">OK</button></div>
       <div class="vids" id="vids"></div></div>
     <div data-pane="gif" hidden>
-      <div class="row"><input id="gifq" type="search" placeholder="Chercher un GIF…"><button class="btn" id="get-gifs">🔍</button></div>
-      <div class="gifs" id="gifs"></div>
+      <div class="row"><input id="gifq" type="search" placeholder="Chercher un GIF…"><button class="btn" id="get-gifs">OK</button></div>
+      <div class="gifs" id="gifs" style="margin-top:10px"></div>
     </div>
     <div data-pane="file" hidden><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm"></div>
     <div class="ready" id="ready" hidden><img id="ready-img" alt="" hidden><div class="msg" id="ready-msg"></div><div class="meme" id="meme"></div></div>
@@ -227,22 +274,29 @@
     <div class="row"><button class="btn" id="cclose">Fermer</button><button class="btn primary" id="csend" style="flex:1" disabled>Envoyer</button></div>
   </div>
 
+  <script src="emoji.js"></script>
   <script>
     "use strict";
-    const token = new URLSearchParams(location.search).get("t") || "";
     // La même page sert dans le navigateur (servie par le PC) et dans l'appli
     // Android (rangée dans l'appli, donc ouverte même sans le PC).
+    const query = new URLSearchParams(location.search);
+    const token = query.get("t") || "";
     const APP = location.hostname === "appassets.androidplatform.net";
+    const APP_VERSION = query.get("app") || "";
     const APK = "https://github.com/Seboulo/soundboard/releases/latest/download/Soundboard.apk";
     const FAV = "\u0000fav";
     let sounds = [];
+    let tabOrder = [];
     let room = { members: [], target: null };
+    let inRoom = false;
     let picked = null;
-    let playing = new Set();
+    let playing = new Set(); // sons en cours sur le PC
     let tab = null;
     try { tab = localStorage.getItem("tab"); } catch {}
 
     const $ = (id) => document.getElementById(id);
+    const all = (selector) => document.querySelectorAll(selector);
+    const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
     function api(path, params = {}, method = "GET") {
       const q = new URLSearchParams({ t: token, ...params });
@@ -250,7 +304,7 @@
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || `erreur ${r.status}`);
         return body;
-      });
+      }, () => { throw new Error("Le PC ne répond pas"); });
     }
 
     let errorTimer = 0;
@@ -262,23 +316,26 @@
       errorTimer = setTimeout(() => (el.hidden = true), 4000);
     }
 
-    function setTab(value) {
-      tab = value;
-      try { value ? localStorage.setItem("tab", value) : localStorage.removeItem("tab"); } catch {}
-      render();
+    function icon(id, cls = "") {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", `ico ${cls}`);
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", `#i-${id}`);
+      svg.append(use);
+      return svg;
     }
 
-    // ---------- Jouer sur ce téléphone ----------
-    // Les sons sont copiés du PC, puis joués ici : rien ne part dans Discord.
-    let here = APP;
+    // ---------- Copies gardées dans le téléphone ----------
+    // Sons et images, une copie par version : « id:version », « img/id:version ».
+    let here = APP; // jouer sur ce téléphone (rien ne part dans Discord)
     try { here = (localStorage.getItem("where") || (APP ? "here" : "pc")) === "here"; } catch {}
-    let stopPrevious = false;
-    const local = new Map(); // id → lecture en cours (ou en préparation)
-    let ctx = null;
-    let out = null;
+    /** L'appli garde tout, même réglée sur « Sur le PC » : elle doit marcher sans lui. */
+    const keepsCopies = () => APP || here;
 
-    // Copies gardées dans le téléphone, une par version de son.
-    const keyOf = (s) => `${s.id}:${s.v}`;
+    const soundItem = (s) => ({ id: s.id, key: `${s.id}:${s.v}`, path: "/api/sound", params: { id: s.id } });
+    const imageItem = (s) => ({ id: `img/${s.id}`, key: `img/${s.id}:${s.img}`, path: "/api/image", params: { id: s.id, v: s.img } });
+    const idOf = (key) => key.slice(0, key.lastIndexOf(":"));
+
     const request = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
     let dbReady = null;
     function store(mode) {
@@ -290,77 +347,135 @@
       });
       return dbReady.then((db) => db.transaction("sounds", mode).objectStore("sounds"));
     }
-    async function download(s) {
-      const r = await fetch(`/api/sound?${new URLSearchParams({ t: token, id: s.id })}`, { cache: "no-store" });
+    const forget = (key) => store("readwrite").then((st) => request(st.delete(key)));
+    const find = (key) => store("readonly").then((st) => request(st.get(key))).catch(() => null);
+    /** La copie à jour, sinon l'ancienne : elle vaut mieux que rien. */
+    const findAny = async (item) => (await find(item.key)) || find(IDBKeyRange.bound(`${item.id}:`, `${item.id}:\uffff`));
+
+    async function download(item) {
+      const r = await fetch(`${item.path}?${new URLSearchParams({ t: token, ...item.params })}`, { cache: "no-store" });
       if (!r.ok) {
         const e = new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
-        // 400 et 404 : le PC répond, mais n'a pas ce son. Le reste : PC parti.
+        // 400 et 404 : le PC répond, mais n'a pas ce fichier. Le reste : PC parti.
         e.refused = r.status === 400 || r.status === 404;
         throw e;
       }
       return r.arrayBuffer();
     }
-    async function soundData(s) {
-      const find = (key) => store("readonly").then((st) => request(st.get(key))).catch(() => null);
-      const saved = await find(keyOf(s));
-      if (saved) return saved;
+
+    /** Petite vignette carrée : les images d'origine pèsent parfois plusieurs Mo. */
+    async function thumbnail(data) {
       try {
-        return await download(s);
-      } catch (e) {
-        // Son modifié mais pas encore recopié : l'ancienne copie vaut mieux que rien.
-        const old = await find(IDBKeyRange.bound(`${s.id}:`, `${s.id}:\uffff`));
-        if (old) return old;
-        throw e.refused ? e : new Error("Ce son n'est pas encore copié et le PC ne répond pas");
+        const bmp = await createImageBitmap(new Blob([data]));
+        const side = Math.min(bmp.width, bmp.height);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = Math.min(144, side);
+        canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, canvas.width, canvas.width);
+        const blob = await new Promise((ok) => canvas.toBlob(ok, "image/webp", 0.9));
+        return blob ? await blob.arrayBuffer() : data;
+      } catch {
+        return data;
       }
     }
-    const forget = (key) => store("readwrite").then((st) => request(st.delete(key)));
 
     let syncing = false;
-    let noStore = false;
-    const NO_STORE = "Pas assez de place pour copier les sons : ils sont lus depuis le PC";
-    const refused = new Set(); // sons que le PC n'a pas pu donner
-    /** Copie les sons nouveaux ou modifiés et oublie ceux qui ont disparu. */
+    let copying = null; // { done, total } pendant une copie
+    let synced = false;
+    let noStore = false; // plus de place dans le téléphone
+    const refused = new Set(); // fichiers que le PC n'a pas pu donner
+    /** Copie ce qui est nouveau ou modifié et oublie ce qui a disparu. */
     async function sync() {
-      if (noStore) $("sync").textContent = NO_STORE;
-      if (!here || syncing || noStore) return;
+      if (!keepsCopies() || syncing || noStore) return;
       syncing = true;
       try {
         let have;
         try {
-          have = new Set(await store("readonly").then((st) => request(st.getAllKeys())));
-        } catch { noStore = true; }
-        if (noStore) return;
-        const idOf = (key) => key.slice(0, key.lastIndexOf(":"));
-        const ids = new Set(sounds.map((s) => s.id));
+          have = await store("readonly").then((st) => request(st.getAllKeys()));
+        } catch { noStore = true; return; }
+        const items = [...sounds.map(soundItem), ...(APP ? sounds.filter((s) => s.img).map(imageItem) : [])];
+        const ids = new Set(items.map((i) => i.id));
         for (const key of have) if (!ids.has(idOf(key))) await forget(key);
-        const missing = sounds.filter((s) => !have.has(keyOf(s)) && !refused.has(keyOf(s)));
-        const total = sounds.length;
-        let done = total - missing.length;
-        for (const s of missing) {
-          if (!here) return;
-          $("sync").textContent = `Copie des sons… ${done}/${total}`;
+        const saved = new Set(have);
+        const missing = items.filter((i) => !saved.has(i.key) && !refused.has(i.key));
+        for (const [done, item] of missing.entries()) {
+          if (!keepsCopies()) return;
+          copying = { done, total: missing.length };
+          showStatus();
           let data;
           try {
-            data = await download(s);
+            data = await download(item);
           } catch (e) {
             if (!e.refused) return; // PC parti : on reprendra à son retour
-            refused.add(keyOf(s));
+            refused.add(item.key);
             continue;
           }
+          const image = item.path === "/api/image";
+          if (image) data = await thumbnail(data);
           try {
-            await store("readwrite").then((st) => request(st.put(data, keyOf(s))));
-          } catch { noStore = true; return; } // téléphone plein : on lira depuis le PC
+            await store("readwrite").then((st) => request(st.put(data, item.key)));
+          } catch { noStore = true; return; }
           // L'ancienne version ne part qu'une fois la nouvelle copiée.
-          for (const key of have) if (idOf(key) === s.id) await forget(key);
-          done++;
+          for (const key of have) if (idOf(key) === item.id) await forget(key);
+          if (image) {
+            imageUrls.delete(item.key); // l'ancienne image y était peut-être
+            all(`.pad img[data-id="${item.params.id}"]`).forEach(setImage);
+          }
         }
-        const failed = sounds.filter((s) => refused.has(keyOf(s))).length;
-        $("sync").textContent = failed ? `${total - failed} sons à jour, ${failed} introuvable${failed > 1 ? "s" : ""} sur le PC` : `✓ ${total} son${total > 1 ? "s" : ""} à jour`;
+        synced = true;
       } catch (e) {
         showError(e.message);
       } finally {
         syncing = false;
-        if (noStore) $("sync").textContent = NO_STORE;
+        copying = null;
+        showStatus();
+        markMissing();
+      }
+    }
+
+    // ---------- État de la liaison ----------
+    let linked = false;
+    let fails = 0;
+    const gone = () => fails >= 2; // un raté passe inaperçu
+    function showStatus() {
+      const n = sounds.length;
+      const lost = sounds.filter((s) => refused.has(soundItem(s).key)).length;
+      let [label, kind, text] = ["Connecté", "ok", here ? "Les sons se jouent sur ce téléphone." : "Les sons se jouent sur le PC."];
+      if (gone()) {
+        [label, kind] = ["PC absent", APP && here ? "" : "off"];
+        const check = "PC allumé, soundboard ouverte, téléphone sur le même réseau.";
+        text = APP
+          ? `Tes sons marchent sans le PC. Pour les mettre à jour : ${check} Toujours absent ? Scanne à nouveau le QR code.`
+          : `Vérifie : ${check} Toujours rien ? Rescanne le QR code (Réglages → Téléphone sur le PC).`;
+      } else if (!linked) [label, kind, text] = ["Connexion…", "", "Recherche du PC…"];
+      else if (copying) [label, kind, text] = [`Copie ${copying.done + 1}/${copying.total}`, "busy", "Tes sons se copient dans le téléphone. Garde la page ouverte."];
+      else if (keepsCopies() && noStore) text = "Pas assez de place dans le téléphone pour copier les sons : ils sont lus depuis le PC.";
+      else if (keepsCopies() && synced) {
+        [label, text] = ["À jour", `${plural(n - lost, "son copié", "sons copiés")} dans le téléphone.`];
+        if (lost) text += ` ${plural(lost, "fichier manque", "fichiers manquent")} sur le PC.`;
+      }
+      $("status").textContent = label;
+      $("status").className = `status ${kind}`;
+      $("pc-text").textContent = text;
+      $("offline").hidden = !gone() || (APP && here);
+      $("offline-text").textContent = here ? `Les sons déjà copiés marchent tant que cette page reste ouverte. ${text}` : text;
+    }
+
+    // ---------- Jouer sur ce téléphone ----------
+    let stopPrevious = false;
+    const local = new Map(); // id → lecture en cours (ou en préparation)
+    let ctx = null;
+    let out = null;
+
+    async function soundData(s) {
+      const item = soundItem(s);
+      const saved = await find(item.key);
+      if (saved) return saved;
+      try {
+        return await download(item);
+      } catch (e) {
+        const old = await findAny(item);
+        if (old) return old;
+        throw e.refused ? e : new Error("Ce son n'est pas encore copié et le PC ne répond pas");
       }
     }
 
@@ -378,15 +493,15 @@
     }
     function stopAllLocal() {
       [...local.keys()].forEach(stopLocal);
-      render();
+      markPlaying();
     }
     /** Comme sur le PC : retoucher un son l'arrête. */
     async function playHere(s) {
-      if (stopLocal(s.id)) return render();
+      if (stopLocal(s.id)) return markPlaying();
       if (stopPrevious) for (const [id, p] of [...local]) if (!p.keep) stopLocal(id);
       const p = { keep: s.keep, nodes: [] };
       local.set(s.id, p);
-      render();
+      markPlaying();
       try {
         if (!ctx) {
           ctx = new AudioContext();
@@ -404,117 +519,208 @@
         source.connect(gain).connect(out);
         p.audio = audio;
         p.nodes = [source, gain];
-        const end = () => { if (local.get(s.id) === p) { stopLocal(s.id); render(); } };
-        audio.onended = end;
+        audio.onended = () => { if (local.get(s.id) === p) { stopLocal(s.id); markPlaying(); } };
         await audio.play();
+        markPlaying(); // la durée est connue : la barre avance
       } catch (e) {
         if (p.cancelled) return;
         stopLocal(s.id);
-        render();
+        markPlaying();
         showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire ce fichier" : e.message);
       }
     }
 
     function showWhere() {
-      document.querySelectorAll("#where button").forEach((b) => b.classList.toggle("on", (b.dataset.where === "here") === here));
-      $("sync-line").hidden = $("offline-here").hidden = !here;
-      showOffline();
+      all("#where button").forEach((b) => b.classList.toggle("on", (b.dataset.where === "here") === here));
+      renderRoom();
+      markPlaying();
+      showStatus();
     }
-    /** PC injoignable. Dans l'appli, c'est normal loin de chez soi : une ligne suffit. */
-    function showOffline() {
-      const gone = fails >= 2;
-      $("offline").hidden = !gone || (APP && here);
-      $("relink").hidden = !(APP && gone);
-      if (APP && here && gone) $("sync").textContent = "PC absent, sons gardés dans le téléphone.";
-    }
-    document.querySelectorAll("#where button").forEach((b) => (b.onclick = () => {
+    all("#where button").forEach((b) => (b.onclick = () => {
       here = b.dataset.where === "here";
       try { localStorage.setItem("where", here ? "here" : "pc"); } catch {}
       if (!here) stopAllLocal();
       showWhere();
-      renderRoom();
-      render();
-      sync();
+      if (linked && !gone()) sync();
     }));
 
+    // ---------- Grille ----------
+    function categories() {
+      const used = new Set(sounds.map((s) => s.category).filter(Boolean));
+      const extra = [...used].filter((c) => !tabOrder.includes(c)).sort((a, b) => a.localeCompare(b, "fr"));
+      return [...tabOrder.filter((c) => used.has(c)), ...extra];
+    }
+    const favFirst = (list) => [...list.filter((s) => s.favorite), ...list.filter((s) => !s.favorite)];
     function visible() {
-      const list = sounds.filter((s) => !tab || (tab === FAV ? s.favorite : s.category === tab));
-      return [...list.filter((s) => s.favorite), ...list.filter((s) => !s.favorite)];
+      return favFirst(sounds.filter((s) => !tab || (tab === FAV ? s.favorite : s.category === tab)));
+    }
+
+    const imageUrls = new Map(); // copies affichées, dans l'appli
+    async function setImage(img) {
+      const s = sounds.find((x) => x.id === img.dataset.id);
+      if (!s) return;
+      const item = imageItem(s);
+      if (!APP) return (img.src = `${item.path}?${new URLSearchParams({ t: token, ...item.params })}`);
+      if (!imageUrls.has(item.key)) {
+        const data = await findAny(item);
+        if (!data) return;
+        if (!imageUrls.has(item.key)) imageUrls.set(item.key, URL.createObjectURL(new Blob([data])));
+      }
+      img.src = imageUrls.get(item.key);
+    }
+
+    function padElement(s) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pad";
+      b.dataset.id = s.id;
+      b.style.setProperty("--c", s.color);
+      const pic = document.createElement("span");
+      pic.className = "icon";
+      const emoji = s.emoji || autoEmoji(s.name);
+      const plain = () => pic.replaceChildren(emoji || icon("note"));
+      if (s.img) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.dataset.id = s.id;
+        img.onerror = plain;
+        pic.append(img);
+        setImage(img);
+      } else plain();
+      const name = document.createElement("span");
+      name.className = "name" + (s.name.split(/\s+/).some((w) => w.length > 11) ? " long" : "");
+      name.textContent = s.name;
+      const bar = document.createElement("span");
+      bar.className = "bar";
+      b.append(pic, name, bar);
+      if (s.favorite) b.append(icon("star", "fav"));
+      b.onclick = () => {
+        if (navigator.vibrate) navigator.vibrate(15);
+        if (here) return playHere(s);
+        b.classList.add("playing");
+        api("/api/play", { id: s.id }, "POST").then(refresh, (e) => {
+          markPlaying();
+          showError(e.message);
+        });
+      };
+      return b;
+    }
+
+    function setTab(value) {
+      tab = value;
+      try { value ? localStorage.setItem("tab", value) : localStorage.removeItem("tab"); } catch {}
+      render();
+      scrollTo(0, 0);
     }
 
     function render() {
-      const cats = [...new Set(sounds.map((s) => s.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+      const cats = categories();
       const hasFav = sounds.some((s) => s.favorite);
-      if (tab && tab !== FAV && !cats.includes(tab)) tab = null;
-      if (tab === FAV && !hasFav) tab = null;
-      const tabs = [["Tous", null], ...(hasFav ? [["⭐ Favoris", FAV]] : []), ...cats.map((c) => [c, c])];
+      if (tab && !(tab === FAV ? hasFav : cats.includes(tab))) tab = null;
+      const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...cats.map((c) => [c, c])];
+      $("tabs").hidden = tabs.length < 2;
       $("tabs").replaceChildren(...tabs.map(([label, value]) => {
         const b = document.createElement("button");
+        b.type = "button";
         b.className = "tab" + (tab === value ? " active" : "");
         b.textContent = label;
         b.onclick = () => setTab(value);
         return b;
       }));
 
-      const list = visible();
-      if (!list.length) {
+      const grid = (list) => {
+        const div = document.createElement("div");
+        div.className = "grid";
+        div.append(...list.map(padElement));
+        return div;
+      };
+      const parts = [];
+      if (!sounds.length) {
         const p = document.createElement("p");
         p.className = "empty";
-        p.textContent = "Aucun son ici.";
-        $("grid").replaceChildren(p);
-        return;
+        p.textContent = linked ? "Ajoute des sons sur le PC : ils apparaîtront ici." : "";
+        parts.push(p);
+      } else if (tab || !cats.length) {
+        parts.push(grid(visible()));
+      } else {
+        // « Tous » : un groupe par onglet, comme sur le PC.
+        for (const [label, list] of [...cats.map((c) => [c, sounds.filter((s) => s.category === c)]), ["Sans onglet", sounds.filter((s) => !s.category)]]) {
+          if (!list.length) continue;
+          const head = document.createElement("div");
+          head.className = "group";
+          const count = document.createElement("small");
+          count.textContent = list.length;
+          head.append(label, count);
+          parts.push(head, grid(favFirst(list)));
+        }
       }
-      $("grid").replaceChildren(...list.map((s) => {
-        const b = document.createElement("button");
-        b.className = "pad" + ((here ? local : playing).has(s.id) ? " playing" : "");
-        b.style.setProperty("--c", s.color);
-        const icon = document.createElement("span");
-        icon.className = "icon";
-        icon.textContent = s.emoji || [...s.name.trim()][0]?.toUpperCase() || "♪";
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = s.name;
-        b.append(icon, name);
-        b.onclick = () => {
-          if (navigator.vibrate) navigator.vibrate(15);
-          if (here) return playHere(s);
-          b.classList.add("playing");
-          api("/api/play", { id: s.id }, "POST").then(refresh, (e) => showError(e.message));
-        };
-        return b;
-      }));
+      $("grid").replaceChildren(...parts);
+      markPlaying();
+      markMissing();
     }
 
+    /** Allume les pads en cours, sans refaire la grille. */
+    function markPlaying() {
+      const now = here ? local : playing;
+      all(".pad").forEach((pad) => {
+        const on = now.has(pad.dataset.id);
+        pad.classList.toggle("playing", on);
+        const audio = on && here ? local.get(pad.dataset.id).audio : null;
+        const length = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
+        pad.querySelector(".bar").style.animation = length ? `run ${length}s linear -${audio.currentTime}s ${audio.loop ? "infinite" : "1 forwards"}` : "";
+      });
+      $("stop").classList.toggle("on", now.size > 0);
+    }
+    function markMissing() {
+      const lost = new Set(sounds.filter((s) => refused.has(soundItem(s).key)).map((s) => s.id));
+      all(".pad").forEach((pad) => pad.classList.toggle("missing", here && lost.has(pad.dataset.id)));
+    }
+
+    // ---------- Suivre le PC ----------
+    function apply(state) {
+      sounds = state.sounds;
+      tabOrder = state.tabs || [];
+      stopPrevious = state.stop_previous;
+    }
+    const newer = (a, b) => {
+      const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+      return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
+    };
+
     let last = "";
-    let fails = 0;
+    let lastSounds = "";
     let refreshing = false;
     async function refresh() {
-      if (refreshing || (APP && !token)) return;
+      if (refreshing || !token) return;
       refreshing = true;
       try {
         const state = await api("/api/state");
         // Sur un autre réseau, un autre appareil peut répondre à l'adresse du PC.
         if (!Array.isArray(state.sounds)) throw new Error("réponse inattendue");
         fails = 0;
-        $("dot").classList.remove("off");
-        showOffline();
+        linked = true;
         const key = JSON.stringify(state);
-        if (key === last) return sync();
-        last = key;
-        sounds = state.sounds;
-        stopPrevious = state.stop_previous;
-        inRoom = state.in_room;
-        playing = new Set(state.playing);
-        room = state.room || room;
-        if (APP) try { localStorage.setItem("state", JSON.stringify({ sounds, stop_previous: stopPrevious })); } catch {}
-        renderRoom();
-        render();
+        if (key !== last) {
+          last = key;
+          playing = new Set(state.playing);
+          inRoom = state.in_room;
+          room = state.room || room;
+          renderRoom();
+          const { sounds: list, tabs, stop_previous } = state;
+          const saved = JSON.stringify({ sounds: list, tabs, stop_previous });
+          if (saved !== lastSounds) {
+            lastSounds = saved;
+            apply(state);
+            if (APP) try { localStorage.setItem("state", saved); } catch {}
+            render();
+          } else markPlaying();
+          if (APP && APP_VERSION && state.version) $("update").hidden = !newer(state.version, APP_VERSION);
+        }
+        showStatus();
         sync();
-      } catch (e) {
-        $("dot").classList.add("off");
-        // Un raté passe inaperçu ; au deuxième, on explique quoi vérifier.
+      } catch {
         fails++;
-        showOffline();
+        showStatus();
       } finally {
         refreshing = false;
       }
@@ -537,10 +743,8 @@
     };
 
     // ---------- Salon : chez qui jouer ----------
-    let inRoom = false;
     function renderRoom() {
-      $("room").hidden = !inRoom || here;
-      $("clip").hidden = !inRoom || here;
+      $("room").hidden = $("clip").hidden = !inRoom || here;
       const sel = $("target");
       // Ne pas reconstruire la liste pendant qu'on la consulte (toutes les 1,5 s).
       const key = room.members.map((m) => m.id + m.name).join("|");
@@ -553,15 +757,29 @@
     }
     $("target").onchange = (e) => api("/api/target", { id: e.target.value }, "POST").then(refresh, (err) => showError(err.message));
 
+    // ---------- Panneaux ----------
+    function openPanel(id) {
+      for (const sheet of all(".sheet")) sheet.hidden = sheet.id !== id;
+      $("sheet-bg").hidden = !id;
+    }
+    $("sheet-bg").onclick = $("pc-close").onclick = () => openPanel(null);
+    $("status").onclick = () => openPanel("pc-sheet");
+    /** Touche retour d'Android : vrai si elle a fermé quelque chose. */
+    function goBack() {
+      if ($("sheet-bg").hidden) return false;
+      openPanel(null);
+      return true;
+    }
+
     // ---------- Extraits ----------
     function openSheet(open) {
-      $("sheet").hidden = $("sheet-bg").hidden = !open;
+      openPanel(open ? "sheet" : null);
       if (!open) return;
       $("cto").replaceChildren(new Option(`Tout le salon (${room.members.length} en ligne)`, ""), new Option("Tout le salon et moi (test)", "*moi"), ...room.members.map((m) => new Option(m.name, m.id)));
       $("cto").value = room.target || "";
     }
     $("clip").onclick = () => openSheet(true);
-    $("cclose").onclick = $("sheet-bg").onclick = () => openSheet(false);
+    $("cclose").onclick = () => openSheet(false);
     document.querySelectorAll("#src button").forEach((b) => (b.onclick = () => {
       document.querySelectorAll("#src button").forEach((x) => x.classList.toggle("on", x === b));
       document.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== b.dataset.src));
@@ -652,7 +870,7 @@
         let start = 0;
         try { const t = new URL(url).searchParams.get("t") || ""; const m = t.match(/^(?:(\d+)m)?(\d+)s?$/); if (m) start = Number(m[1] || 0) * 60 + Number(m[2]); } catch {}
         $("cstart").value = String(start);
-        setPicked(p, null, `✓ Vidéo prête${p.title ? " : " + p.title : ""}`);
+        setPicked(p, null, `Vidéo prête${p.title ? " : " + p.title : ""}`);
       } catch (err) {
         setPicked(null);
         throw err;
@@ -691,7 +909,7 @@
         const r = await fetch(`/api/clip/upload?${q}`, { method: "POST", body: f });
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || `erreur ${r.status}`);
-        setPicked(body, body.kind === "image" ? URL.createObjectURL(f) : null, "✓ Vidéo prête");
+        setPicked(body, body.kind === "image" ? URL.createObjectURL(f) : null, "Vidéo prête");
       } catch (err) {
         setPicked(null);
         showError(err.message);
@@ -710,64 +928,53 @@
       $("ctitle").value = "";
     });
 
-    // Astuces du navigateur : l'appli sur Android, l'écran d'accueil ailleurs.
+    // ---------- Appli Android et astuces ----------
     const android = /Android/i.test(navigator.userAgent);
     const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-    function tip(id, storage, show) {
+    function tip(id, show) {
       let seen = false;
-      try { seen = !!window[storage].getItem(id); } catch {}
+      try { seen = !!localStorage.getItem(id); } catch {}
       $(id).hidden = !show || seen;
       $(`${id}-x`).onclick = () => {
         $(id).hidden = true;
-        try { window[storage].setItem(id, "1"); } catch {}
+        try { localStorage.setItem(id, "1"); } catch {}
       };
     }
-    tip("home-tip", "localStorage", !APP && !android && !standalone);
-    // Revient à chaque visite : il sert aussi à relier l'appli à nouveau.
-    tip("app-tip", "sessionStorage", !APP && android);
-    $("app-get").href = APK;
-    const pairLink = `pair?url=${encodeURIComponent(`${location.origin}/?t=${token}`)}`;
+    tip("home-tip", !APP && !android && !standalone);
+    tip("app-tip", !APP && android);
+    $("pc-browser").hidden = APP || !android;
+    $("pc-app").hidden = !APP;
+    $("pc-foot").textContent = APP_VERSION ? `Appli ${APP_VERSION}` : "";
+    all("[data-apk]").forEach((a) => (a.href = APK));
     // Appli pas encore installée : le navigateur la télécharge.
-    $("app-pair").href = `intent://${pairLink}#Intent;scheme=soundboard;package=io.github.seboulo.soundboard;S.browser_fallback_url=${encodeURIComponent(APK)};end`;
-
-    // ---------- Appli Android ----------
-    function showPair(open) {
-      $("pair").hidden = !open;
-      $("grid").hidden = $("tabs").hidden = $("where").hidden = open;
-      document.querySelector("footer").hidden = open;
-      $("pair-back").hidden = !token;
-      $("dot").hidden = !token;
-      if (open) $("sync-line").hidden = $("offline").hidden = true;
-      else showWhere();
-    }
-    $("relink").onclick = () => showPair(true);
-    $("pair-back").onclick = () => showPair(false);
-    $("pair-ok").onclick = () => {
-      const url = $("pair-url").value.trim();
+    const pairLink = `pair?url=${encodeURIComponent(`${location.origin}/?t=${token}`)}`;
+    all("[data-pair]").forEach((a) => (a.href = `intent://${pairLink}#Intent;scheme=soundboard;package=io.github.seboulo.soundboard;S.browser_fallback_url=${encodeURIComponent(APK)};end`));
+    // Ces adresses sont reçues par l'appli (MainActivity).
+    all("[data-scan]").forEach((b) => (b.onclick = () => (location.href = "soundboard://scan")));
+    all("[data-paste]").forEach((form) => (form.onsubmit = (e) => {
+      e.preventDefault();
+      const url = form.querySelector("input").value.trim();
       if (!/^http:\/\/[\d.]+(:\d+)?\/\?t=\w+$/.test(url)) return showError("Colle l'adresse complète, avec le code après « ?t= »");
-      location.href = `soundboard://pair?url=${encodeURIComponent(url)}`; // reçu par l'appli
-    };
+      location.href = `soundboard://pair?url=${encodeURIComponent(url)}`;
+    }));
     if (APP) {
       // Un fichier choisi ne passe pas par l'appli : c'est possible depuis le navigateur.
       document.querySelector('[data-src="file"]').hidden = true;
       navigator.storage?.persist?.().catch(() => {});
       try {
         const saved = JSON.parse(localStorage.getItem("state") || "null");
-        if (Array.isArray(saved?.sounds)) { sounds = saved.sounds; stopPrevious = saved.stop_previous; }
+        if (Array.isArray(saved?.sounds)) apply(saved);
       } catch {}
+      if (!token) $("home").hidden = !($("pair").hidden = false);
     }
 
     showWhere();
-    if (APP && !token) showPair(true);
-    if (sounds.length) {
-      $("sync").textContent = "Recherche du PC…";
-      render();
-    }
+    render();
     refresh();
     // Page en arrière-plan ou écran éteint : on ne demande plus rien au PC.
     // PC absent : on ne le cherche plus que toutes les 9 secondes.
     let tick = 0;
-    setInterval(() => { if (!document.hidden && (fails < 2 || ++tick % 6 === 0)) refresh(); }, 1500);
+    setInterval(() => { if (!document.hidden && (!gone() || ++tick % 6 === 0)) refresh(); }, 1500);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   </script>
 </body>

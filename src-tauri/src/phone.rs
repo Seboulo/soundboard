@@ -9,6 +9,10 @@ use std::thread::{self, JoinHandle};
 use tiny_http::{Header, Method, Response, Server};
 
 const PAGE: &str = include_str!("../../ui/phone.html");
+const EMOJI: &str = include_str!("../../ui/emoji.js");
+/// Balise de la page remplacée par le script lui-même : tout tient en une
+/// demande, avec le code secret.
+const EMOJI_TAG: &str = r#"<script src="emoji.js"></script>"#;
 /// Icône de la page posée sur l'écran d'accueil du téléphone.
 const ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
 
@@ -23,6 +27,8 @@ pub enum Request {
     Play(String),
     /// Le fichier d'un son, pour le jouer sur le téléphone lui-même.
     Sound(String),
+    /// L'image fixe d'un son.
+    Image(String),
     Stop,
     Random(Option<String>),
     /// Salon : jouer chez ce pote (None : chez moi).
@@ -45,7 +51,7 @@ const MAX_UPLOAD: u64 = 14 * 1024 * 1024;
 /// Ce que l'app répond.
 pub enum Reply {
     Json(Value),
-    /// Fichier audio d'origine, envoyé tel quel.
+    /// Fichier d'origine (son ou image), envoyé tel quel.
     File(std::fs::File),
     /// Son recalculé (découpe, effets), en WAV.
     Wav(Vec<u8>),
@@ -145,6 +151,7 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         (Method::Get, "/manifest.webmanifest") => Some(Some(Request::Manifest)),
         (Method::Post, "/api/play") => sound_id(&params).map(|id| Some(Request::Play(id))),
         (Method::Get, "/api/sound") => sound_id(&params).map(|id| Some(Request::Sound(id))),
+        (Method::Get, "/api/image") => sound_id(&params).map(|id| Some(Request::Image(id))),
         (Method::Post, "/api/stop") => Some(Some(Request::Stop)),
         (Method::Post, "/api/random") => Some(Some(Request::Random(
             param(&params, "cat").map(percent_decode).filter(|c| !c.is_empty()),
@@ -199,7 +206,7 @@ fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
             "<meta name=viewport content='width=device-width'><p style='font:16px sans-serif;padding:20px'>Code invalide : rescanne le QR code dans les réglages de la soundboard.</p>".into(),
         ),
         Ok(None) => send(request, 404, "text/plain; charset=utf-8", "introuvable".into()),
-        Ok(Some(None)) => send(request, 200, "text/html; charset=utf-8", PAGE.into()),
+        Ok(Some(None)) => send(request, 200, "text/html; charset=utf-8", page()),
         Ok(Some(Some(Request::Icon))) => {
             let response = Response::from_data(ICON)
                 .with_header(header("Content-Type", "image/png"))
@@ -213,7 +220,8 @@ fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
             Ok(Reply::File(file)) => {
                 let response = Response::from_file(file)
                     .with_header(header("Content-Type", "application/octet-stream"))
-                    .with_header(header("Cache-Control", "no-store"));
+                    // L'adresse change avec le fichier (paramètre `v`).
+                    .with_header(header("Cache-Control", "max-age=86400"));
                 let _ = request.respond(response);
             }
             Ok(Reply::Wav(data)) => {
@@ -250,6 +258,10 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn page() -> String {
+    PAGE.replace(EMOJI_TAG, &format!("<script>{EMOJI}</script>"))
+}
+
 /// Manifeste de la page : nom, icône et ouverture en plein écran une fois
 /// ajoutée à l'écran d'accueil. Le code secret reste dans les adresses.
 fn manifest(token: &str) -> String {
@@ -259,8 +271,8 @@ fn manifest(token: &str) -> String {
         "start_url": format!("/?t={token}"),
         "scope": "/",
         "display": "standalone",
-        "background_color": "#f4f5f7",
-        "theme_color": "#f4f5f7",
+        "background_color": "#ffffff",
+        "theme_color": "#ffffff",
         "icons": [{ "src": format!("/icon.png?t={token}"), "sizes": "256x256", "type": "image/png" }],
     })
     .to_string()
@@ -301,6 +313,7 @@ mod tests {
         assert_eq!(route(&Method::Get, "/icon.png?t=abc123", t), Ok(Some(Some(Request::Icon))));
         assert_eq!(route(&Method::Get, "/icon.png", t), Err(()));
         assert!(manifest(t).contains("/?t=abc123"));
+        assert!(page().contains("function autoEmoji") && !page().contains(EMOJI_TAG));
         assert_eq!(
             route(&Method::Post, "/api/play?t=abc123&id=1f2e-3d", t),
             Ok(Some(Some(Request::Play("1f2e-3d".into()))))

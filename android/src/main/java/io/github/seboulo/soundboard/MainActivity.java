@@ -2,17 +2,23 @@ package io.github.seboulo.soundboard;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -50,14 +56,23 @@ public class MainActivity extends Activity {
         setContentView(web);
         pc = Pc.parse(prefs().getString("pc", null));
         // Activité recréée (thème changé) : le lien a déjà été lu.
-        if (saved == null) pair(getIntent().getData());
+        if (saved == null) follow(getIntent().getData());
         open();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (pair(intent.getData())) open();
+        follow(intent.getData());
+    }
+
+    /** Retour : ferme le panneau ouvert dans la page, sinon range l'appli sans couper les sons. */
+    @SuppressLint("GestureBackNavigation")
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("goBack()", closed -> {
+            if (!"true".equals(closed)) moveTaskToBack(true);
+        });
     }
 
     @Override
@@ -71,21 +86,40 @@ public class MainActivity extends Activity {
     }
 
     private void open() {
-        web.loadUrl("https://" + HOST + "/" + (pc == null ? "" : "?t=" + pc.token));
+        web.loadUrl("https://" + HOST + "/?app=" + BuildConfig.VERSION_NAME + (pc == null ? "" : "&t=" + pc.token));
     }
 
-    /** Relie l'appli au PC d'un lien {@code soundboard://pair?url=…}. */
-    private boolean pair(Uri link) {
-        if (link == null || !"soundboard".equals(link.getScheme()) || !link.isHierarchical()) return false;
-        Pc found = Pc.parse(link.getQueryParameter("url"));
+    private void say(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    /** Suit un lien {@code soundboard://}, venu de la page ou du navigateur. */
+    private void follow(Uri link) {
+        if (link == null || !"soundboard".equals(link.getScheme()) || !link.isHierarchical()) return;
+        if ("scan".equals(link.getHost())) scan();
+        else if ("pair".equals(link.getHost())) pair(link.getQueryParameter("url"));
+    }
+
+    /** Le scanner de Google Play : il s'occupe de l'appareil photo, sans autorisation à donner. */
+    private void scan() {
+        GmsBarcodeScannerOptions options =
+                new GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build();
+        GmsBarcodeScanning.getClient(this, options).startScan()
+                .addOnSuccessListener(this, code -> pair(code.getRawValue()))
+                // Le téléphone le télécharge à la première utilisation.
+                .addOnFailureListener(this, e -> say("Le scanner n'est pas encore prêt. Réessaie dans un instant, ou colle l'adresse."));
+    }
+
+    /** Relie l'appli au PC dont on a l'adresse, celle du QR code. */
+    private void pair(String url) {
+        Pc found = Pc.parse(url);
         if (found == null) {
-            Toast.makeText(this, "Ce lien ne mène pas à une soundboard", Toast.LENGTH_LONG).show();
-            return false;
+            say("Ce n'est pas le QR code de la soundboard");
+            return;
         }
         pc = found;
         prefs().edit().putString("pc", found.link()).apply();
-        Toast.makeText(this, "Appli reliée à ton PC", Toast.LENGTH_SHORT).show();
-        return true;
+        open();
     }
 
     private static WebResourceResponse answer(int status, String reason, String type, InputStream body) {
@@ -124,18 +158,35 @@ public class MainActivity extends Activity {
             if (!HOST.equals(url.getHost())) return null; // miniatures de vidéos et GIF
             String path = url.getPath() == null ? "/" : url.getPath();
             if (path.startsWith("/api/")) return forward(request);
-            if (!path.equals("/")) return error(404, "Introuvable", "introuvable");
             try {
-                return answer(200, "OK", "text/html", getAssets().open("phone.html"));
+                if (path.equals("/")) return answer(200, "OK", "text/html", getAssets().open("phone.html"));
+                if (path.equals("/emoji.js")) return answer(200, "OK", "text/javascript", getAssets().open("emoji.js"));
             } catch (IOException e) {
                 return error(500, "Erreur", "page absente de l'appli");
             }
+            return error(404, "Introuvable", "introuvable");
         }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            if (HOST.equals(request.getUrl().getHost())) return false;
-            if (pair(request.getUrl())) open(); // adresse collée dans l'appli
+            Uri url = request.getUrl();
+            if (HOST.equals(url.getHost())) return false;
+            if ("https".equals(url.getScheme())) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, url)); // mise à jour de l'appli
+                } catch (ActivityNotFoundException e) {
+                    say("Aucun navigateur sur ce téléphone");
+                }
+            } else {
+                follow(url);
+            }
+            return true;
+        }
+
+        /** Android a repris la mémoire de la page pendant que l'appli était cachée. */
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            recreate();
             return true;
         }
     }

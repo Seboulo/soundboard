@@ -12,6 +12,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: node --check ui/app.js && node --check ui/clip.js
+      - run: node --check ui/app.js && node --check ui/emoji.js && node --check ui/clip.js
       - run: npm install --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
       - run: node tests/ui-smoke.js

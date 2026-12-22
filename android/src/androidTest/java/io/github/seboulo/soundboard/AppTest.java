@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.util.Base64;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(AndroidJUnit4.class)
 public class AppTest {
     private static final String CODE = "0123456789abcdef0123456789abcdef";
+    private static final String STATUS = "document.getElementById('status').textContent";
 
     @Test
     public void soundsAreCopiedThenPlayedWithoutThePc() throws Exception {
@@ -43,7 +45,10 @@ public class AppTest {
         Uri link = Uri.parse("soundboard://pair").buildUpon().appendQueryParameter("url", pc.link()).build();
         Intent pair = new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class);
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(pair)) {
-            waitFor(app, "document.getElementById('sync').textContent", "\"✓ 2 sons à jour\"");
+            waitFor(app, STATUS, "\"À jour\"");
+            // L'image est copiée avec les sons, et l'emoji trouvé d'après le nom.
+            waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
+            assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));
             play(app, "Bip");
 
             // Une demande longue (récupérer une vidéo) ne bloque pas les autres.
@@ -60,10 +65,17 @@ public class AppTest {
         pc.close();
         Intent start = new Intent(Intent.ACTION_MAIN).setClass(context, MainActivity.class);
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(start)) {
-            waitFor(app, "document.getElementById('sync').textContent", "\"PC absent, sons gardés dans le téléphone.\"");
+            waitFor(app, STATUS, "\"PC absent\"");
             assertEquals("true", js(app, "document.getElementById('offline').hidden"));
             play(app, "Bip");
-            play(app, "Bop");
+            play(app, "Bell");
+            waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
+
+            // Retour ferme le panneau, puis range l'appli.
+            js(app, "document.getElementById('status').click()");
+            assertEquals("false", js(app, "document.getElementById('pc-sheet').hidden"));
+            app.onActivity(MainActivity::onBackPressed);
+            waitFor(app, "document.getElementById('pc-sheet').hidden", "true");
         }
     }
 
@@ -131,6 +143,10 @@ public class AppTest {
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
                 if (request.contains("/api/slow")) SystemClock.sleep(4_000);
                 if (request.contains("/api/state")) body = STATE.getBytes(StandardCharsets.UTF_8);
+                if (request.contains("/api/image")) {
+                    type = "application/octet-stream";
+                    body = Base64.decode(PNG, Base64.DEFAULT);
+                }
                 if (request.contains("/api/sound")) {
                     type = "application/octet-stream";
                     body = wav();
@@ -146,9 +162,12 @@ public class AppTest {
         }
 
         private static final String STATE = "{\"sounds\":["
-                + "{\"id\":\"a\",\"name\":\"Bip\",\"color\":\"#4f46e5\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false},"
-                + "{\"id\":\"b\",\"name\":\"Bop\",\"color\":\"#16a34a\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false}"
+                + "{\"id\":\"a\",\"name\":\"Bip\",\"color\":\"#4f46e5\",\"favorite\":true,\"img\":\"x\",\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false},"
+                + "{\"id\":\"b\",\"name\":\"Bell\",\"color\":\"#16a34a\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false}"
                 + "],\"playing\":[],\"in_room\":false,\"stop_previous\":true,\"room\":{\"members\":[],\"target\":null}}";
+
+        /** Une image de 2 × 2 pixels. */
+        private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP476AARAwQCgAp7gV9rRjazwAAAABJRU5ErkJggg==";
 
         /** Une seconde de son, mono 8 kHz 16 bits. */
         private static byte[] wav() {

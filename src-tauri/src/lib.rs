@@ -194,6 +194,7 @@ fn apply_phone(app: &AppHandle) {
     let handle = app.clone();
     let handler: phone::Handler = std::sync::Arc::new(move |req| match req {
         phone::Request::Sound(id) => phone_sound(&handle, &id),
+        phone::Request::Image(id) => phone_image(&handle, &id),
         req => phone_request(&handle, req).map(phone::Reply::Json),
     });
     // Port déjà pris (vieille copie de l'appli restée ouverte, autre
@@ -235,6 +236,12 @@ fn phone_sound(app: &AppHandle, id: &str) -> Result<phone::Reply, String> {
     Ok(phone::Reply::Wav(cuts::phone_wav(&sound)?))
 }
 
+fn phone_image(app: &AppHandle, id: &str) -> Result<phone::Reply, String> {
+    let path = find_sound(&app.state::<AppState>(), id)?.image_still.ok_or("ce son n'a pas d'image")?;
+    let file = fs::File::open(&path).map_err(|e| format!("image introuvable ({e})"))?;
+    Ok(phone::Reply::File(file))
+}
+
 /// Change dès que ce que `phone_sound` renvoie change : le téléphone sait
 /// alors qu'il doit reprendre le son.
 fn phone_sound_version(sound: &Sound) -> String {
@@ -257,18 +264,25 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                     serde_json::json!({
                         "id": s.id, "name": s.name, "emoji": s.emoji, "color": s.color,
                         "category": s.category, "favorite": s.favorite,
+                        // Le nom du fichier change avec l'image.
+                        "img": s.image_still.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy()),
                         "v": phone_sound_version(s), "gain": gain * s.volume * level,
                         "loop": s.looping || s.background, "keep": s.keep_playing || s.background,
                     })
                 })
                 .collect();
             let stop_previous = config.settings.stop_previous;
+            let tabs = config.categories.clone();
             let playing = state.playing_ids.lock_ok().clone();
             let in_room = !config.settings.room_code.trim().is_empty();
             let giphy = config.settings.giphy_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             drop(config);
             let room = state.extras.room.status();
-            Ok(serde_json::json!({ "sounds": sounds, "playing": playing, "in_room": in_room, "giphy": giphy, "room": room, "stop_previous": stop_previous }))
+            Ok(serde_json::json!({
+                "version": app.package_info().version.to_string(),
+                "sounds": sounds, "tabs": tabs, "playing": playing, "stop_previous": stop_previous,
+                "in_room": in_room, "giphy": giphy, "room": room,
+            }))
         }
         phone::Request::Play(id) => {
             let sound = find_sound(&state, &id)?;
@@ -311,8 +325,8 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
-        // Traités avant d'arriver ici (phone.rs et `phone_sound`).
-        phone::Request::Icon | phone::Request::Manifest | phone::Request::Sound(_) => Err("introuvable".into()),
+        // Traités avant d'arriver ici (phone.rs, `phone_sound`, `phone_image`).
+        phone::Request::Icon | phone::Request::Manifest | phone::Request::Sound(_) | phone::Request::Image(_) => Err("introuvable".into()),
         phone::Request::Stop => {
             state.audio.stop_all();
             clip::close(app);

@@ -9,21 +9,21 @@ plugins {
 val appVersion = (JsonSlurper().parse(file("../src-tauri/tauri.conf.json")) as Map<String, Any>)["version"] as String
 val keystore = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
 
-// La page est celle que sert le PC : une seule source, ui/phone.html.
+// La page est celle que sert le PC : une seule source, dans ui/.
 abstract class CopyPage : DefaultTask() {
-    @get:InputFile
-    abstract val page: RegularFileProperty
+    @get:InputFiles
+    abstract val page: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val out: DirectoryProperty
 
     @TaskAction
     fun run() {
-        page.get().asFile.copyTo(out.file("phone.html").get().asFile, overwrite = true)
+        page.forEach { it.copyTo(out.file(it.name).get().asFile, overwrite = true) }
     }
 }
 val copyPage = tasks.register<CopyPage>("copyPage") {
-    page = file("../ui/phone.html")
+    page.from("../ui/phone.html", "../ui/emoji.js")
 }
 androidComponents {
     onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyPage, CopyPage::out) }
@@ -60,6 +60,8 @@ android {
     // Règle du Play Store, où l'appli n'est pas.
     lint { disable += "ExpiredTargetSdkVersion" }
 
+    buildFeatures { buildConfig = true }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -67,6 +69,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
