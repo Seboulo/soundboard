@@ -77,5 +77,4 @@ jobs:
           arch: x86_64
           working-directory: android
           disable-animations: true
-          script: |
-            ./gradlew --no-daemon connectedDebugAndroidTest; adb logcat -d -s DIAG:* chromium:* AudioTrack:E MediaFocusControl:* | tail -200
+          script: ./gradlew --no-daemon connectedDebugAndroidTest

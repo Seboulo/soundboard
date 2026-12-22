@@ -85,63 +85,42 @@ public class AppTest {
         }
     }
 
-    /** Appuie sur un pad : il s'allume, puis s'éteint à la fin du son, sans erreur. */
+    /**
+     * Note dans la page jusqu'où chaque son et chaque vidéo a joué. L'émulateur
+     * met parfois trois secondes à répondre : demandée pendant la lecture, la
+     * réponse arrivait une fois le son fini.
+     */
+    private static void listen(ActivityScenario<MainActivity> app) throws Exception {
+        js(app, "window.heard = 0; if (!window.listening) { window.listening = true;"
+                + "const note = (media) => media.addEventListener('ended', () => heard = media.currentTime, true);"
+                + "const Real = Audio; window.Audio = function (src) { const a = new Real(src); note(a); return a; };"
+                + "document.addEventListener('ended', (e) => heard = e.target.currentTime, true); }");
+    }
+
+    /** Appuie sur un pad : le son joue jusqu'au bout, puis le pad s'éteint, sans erreur. */
     private static void play(ActivityScenario<MainActivity> app, String name) throws Exception {
+        listen(app);
         js(app, "[...document.querySelectorAll('.pad')].find((p) => p.textContent.includes('" + name + "')).click()");
-        waitFor(app, "local.size === 1 && !![...local.values()][0].audio && [...local.values()][0].audio.currentTime > 0", "true");
-        waitFor(app, "local.size", "0");
+        waitFor(app, "heard > 2.9 && local.size === 0", "true");
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
     }
 
-    /** Ouvre l'extrait en plein écran : sa vignette est là, il avance, puis se ferme tout seul à la fin. */
+    /** Ouvre l'extrait en plein écran : sa vignette est là, il joue, puis se ferme tout seul à la fin. */
     private static void watch(ActivityScenario<MainActivity> app) throws Exception {
+        listen(app);
         js(app, "[...document.querySelectorAll('.tab')].find((t) => t.textContent === 'Extraits').click()");
         waitFor(app, "document.querySelector('.tile img').naturalWidth", "2");
-        js(app, "document.querySelector('.tile').click()");
-        waitFor(app, "video.currentTime > 0 && video.videoWidth", "320");
+        // En pause dès qu'il démarre, le temps de regarder l'écran.
+        js(app, "video.addEventListener('playing', () => video.pause(), { once: true }); document.querySelector('.tile').click()");
+        waitFor(app, "video.videoWidth", "320");
+        waitFor(app, "video.paused && !document.getElementById('player').hidden", "true");
         waitForBars(app, false);
         assertEquals("\"Bravo\"", js(app, "document.getElementById('video-text').textContent"));
-        waitFor(app, "document.getElementById('player').hidden", "true");
+        js(app, "video.play()");
+        waitFor(app, "heard > 2.9 && document.getElementById('player').hidden", "true");
         waitForBars(app, true);
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
         js(app, "document.querySelector('.tab').click()");
-    }
-
-    /** Provisoire : ouvre et rejoue plusieurs fois, et note l'état quand un son ne part pas. */
-    @Test
-    public void diag() throws Exception {
-        Context context = ApplicationProvider.getApplicationContext();
-        FakePc pc = new FakePc();
-        Uri link = Uri.parse("soundboard://pair").buildUpon().appendQueryParameter("url", pc.link()).build();
-        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class))) {
-            waitFor(app, STATUS, "\"À jour\"");
-        }
-        pc.close();
-        int bad = 0;
-        for (int i = 0; i < 14; i++) {
-            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(new Intent(Intent.ACTION_MAIN).setClass(context, MainActivity.class))) {
-                waitFor(app, "document.querySelectorAll('.pad').length", "2");
-                if (i % 2 == 1) waitFor(app, STATUS, "\"PC absent\"");
-                for (int k = 0; k < 2; k++) {
-                    js(app, "window.trace = []; ['play','playing','pause','waiting','stalled','error','ended'].forEach((e) => 0); document.querySelectorAll('.pad')[" + k + "].click()");
-                    StringBuilder log = new StringBuilder();
-                    boolean ok = false;
-                    for (int t = 0; t < 30 && !ok; t++) {
-                        SystemClock.sleep(100);
-                        String s = js(app, "(() => { const p = [...local.values()][0]; const a = p && p.audio; return [local.size, ctx && ctx.state, ctx && ctx.currentTime.toFixed(2), a && a.currentTime.toFixed(2), a && a.paused, a && a.readyState, a && a.error && a.error.message, document.hidden, document.getElementById('error').hidden ? '' : document.getElementById('error').textContent].join(' ') })()");
-                        ok = "true".equals(js(app, "local.size === 1 && !![...local.values()][0].audio && [...local.values()][0].audio.currentTime > 0"));
-                        if (t % 5 == 0 || ok) log.append(t).append(": ").append(s).append(" | ");
-                    }
-                    if (!ok) bad++;
-                    android.util.Log.i("DIAG", "tour " + i + " pad " + k + (ok ? " ok " : " RATE ") + log);
-                    for (int t = 0; t < 60 && !"0".equals(js(app, "local.size")); t++) SystemClock.sleep(100);
-                    android.util.Log.i("DIAG", "tour " + i + " pad " + k + " fin " + js(app, "local.size"));
-                    js(app, "stopAllLocal()");
-                }
-                if (i % 3 == 0) watch(app);
-            }
-        }
-        android.util.Log.i("DIAG", "rates " + bad);
     }
 
     private static void waitForBars(ActivityScenario<MainActivity> app, boolean expected) {
