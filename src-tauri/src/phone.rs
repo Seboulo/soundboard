@@ -4,9 +4,11 @@
 //! sons.
 
 use serde_json::Value;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use tiny_http::{Header, Method, Response, Server};
 
 const PAGE: &str = include_str!("../../ui/phone.html");
@@ -64,10 +66,16 @@ pub enum Reply {
     Wav(Vec<u8>),
 }
 
+/// Fichiers en cours de réception.
+fn uploads() -> PathBuf {
+    std::env::temp_dir().join("soundboard-telephone")
+}
+
 pub type Handler = Arc<dyn Fn(Request) -> Result<Reply, String> + Send + Sync>;
 
 pub struct PhoneServer {
-    server: Arc<Server>,
+    server: Option<Arc<Server>>,
+    port: u16,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -77,6 +85,11 @@ impl PhoneServer {
             Server::http(("0.0.0.0", port))
                 .map_err(|e| format!("le port {port} est déjà pris par un autre programme ({e})"))?,
         );
+        let port = server.server_addr().to_ip().map_or(port, |a| a.port());
+        // Restes d'envois interrompus, jusqu'à 250 Mo chacun. Une seule fois :
+        // changer un réglage relance le serveur, peut-être en plein envoi.
+        static CLEAN: std::sync::Once = std::sync::Once::new();
+        CLEAN.call_once(|| drop(std::fs::remove_dir_all(uploads())));
         let srv = server.clone();
         let thread = thread::Builder::new()
             .name("phone".into())
@@ -92,7 +105,8 @@ impl PhoneServer {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
-            server,
+            server: Some(server),
+            port,
             thread: Some(thread),
         })
     }
@@ -100,9 +114,22 @@ impl PhoneServer {
 
 impl Drop for PhoneServer {
     fn drop(&mut self) {
-        self.server.unblock();
+        let Some(server) = self.server.take() else { return };
+        server.unblock();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        drop(server);
+        // tiny_http ne libère le port qu'à la connexion suivante, et la sienne
+        // vise 0.0.0.0, que Windows refuse : on en fait une, puis on attend que
+        // le port soit libre. Sinon le serveur suivant en prend un autre, et le
+        // téléphone ne trouve plus le PC.
+        for _ in 0..40 {
+            let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_millis(200));
+            if TcpListener::bind(("0.0.0.0", self.port)).is_ok() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(25));
         }
     }
 }
@@ -213,25 +240,39 @@ fn hello(method: &Method, url: &str, token: &str) -> Option<String> {
 }
 
 fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
+    use std::io::Read;
+    // Une fois la réponse partie, tiny_http réserve d'un coup la place de tout ce
+    // qui a été annoncé sans être lu : une taille folle fermerait la soundboard,
+    // même envoyée sans le code. On laisse donc cette demande en plan.
+    let announced = request.body_length().unwrap_or(0) as u64;
+    if announced > MAX_UPLOAD {
+        std::mem::forget(request);
+        return;
+    }
     if let Some(proof) = hello(request.method(), request.url(), token) {
         return send(request, 200, "text/plain", proof);
     }
     let mut route = route(request.method(), request.url(), token);
     // Fichier envoyé par le téléphone : reçu ici, avec une limite de taille.
     if let Ok(Some(Some(Request::ClipUpload { ext, file }))) = &mut route {
-        use std::io::Read;
-        *file = std::env::temp_dir().join(format!("soundboard-{}.{ext}", new_token()));
+        *file = uploads().join(format!("{}.{ext}", new_token()));
         let mut body = request.as_reader().take(MAX_UPLOAD + 1);
-        let got = std::fs::File::create(&*file).and_then(|mut f| std::io::copy(&mut body, &mut f));
+        let got = std::fs::create_dir_all(uploads())
+            .and_then(|()| std::fs::File::create(&*file))
+            .and_then(|mut f| std::io::copy(&mut body, &mut f));
         let error = match got {
-            Ok(size) if size <= MAX_UPLOAD => None,
-            Ok(_) => Some("fichier trop lourd (250 Mo au plus)".to_string()),
+            Ok(size) if size > MAX_UPLOAD => Some("fichier trop lourd (250 Mo au plus)".to_string()),
+            Ok(size) if size < announced => Some("fichier mal reçu (coupé en route)".to_string()),
+            Ok(_) => None,
             Err(e) => Some(format!("fichier mal reçu ({e})")),
         };
         if let Some(e) = error {
             let _ = std::fs::remove_file(&*file);
             return send(request, 400, "application/json", serde_json::json!({ "error": e }).to_string());
         }
+    } else {
+        // Rien d'autre n'attend de contenu : lu par petits bouts et jeté.
+        let _ = std::io::copy(&mut request.as_reader().take(MAX_UPLOAD), &mut std::io::sink());
     }
     match route {
         Err(()) => send(
@@ -388,6 +429,57 @@ mod tests {
         assert_eq!(hello(&Method::Get, &url, ""), None);
         assert_eq!(hello(&Method::Get, "/api/hello?n=court", t), None);
         assert_eq!(hello(&Method::Get, &format!("/api/state?n={n}"), t), None);
+    }
+
+    #[test]
+    fn survives_broken_requests() {
+        use std::io::{Read, Write};
+        let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = got.clone();
+        let handler: Handler = Arc::new(move |r| {
+            if let Request::ClipUpload { file, .. } = r {
+                seen.lock().unwrap().push(std::fs::read(&file).unwrap());
+                std::fs::remove_file(file).unwrap();
+            }
+            Ok(Reply::Json(Value::Null))
+        });
+        let phone = PhoneServer::start(0, "abc123".into(), handler).unwrap();
+        let port = phone.port;
+        let ask = |head: &str, body: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            write!(s, "POST {head}\r\nConnection: close\r\n\r\n{body}").unwrap();
+            s.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut answer = String::new();
+            let _ = s.read_to_string(&mut answer);
+            answer.split(' ').nth(1).unwrap_or_default().to_string()
+        };
+        // Tailles folles, avec ou sans le code : pas de réponse, mais l'app reste là.
+        for size in ["1000000000000000", "9223372036854775808", "300000000"] {
+            for url in ["/", "/api/clip/upload?t=abc123&ext=png"] {
+                assert_eq!(ask(&format!("{url} HTTP/1.1\r\nContent-Length: {size}"), "abc"), "");
+            }
+        }
+        // Contenu inattendu, puis fichier entier, coupé en route, et en morceaux.
+        let upload = "/api/clip/upload?t=abc123&ext=png HTTP/1.1";
+        assert_eq!(ask("/ HTTP/1.1\r\nContent-Length: 5000", &"x".repeat(5000)), "403");
+        assert_eq!(ask(&format!("{upload}\r\nContent-Length: 5000"), &"x".repeat(5000)), "200");
+        assert_eq!(ask(&format!("{upload}\r\nContent-Length: 5000"), &"x".repeat(4000)), "400");
+        assert_eq!(ask(&format!("{upload}\r\nTransfer-Encoding: chunked"), "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), "200");
+        assert_eq!(*got.lock().unwrap(), [vec![b'x'; 5000], b"abcde".to_vec()]);
+        assert_eq!(std::fs::read_dir(uploads()).unwrap().count(), 0);
+    }
+
+    /// Un réglage changé ne doit pas déplacer la page sur un autre port.
+    #[test]
+    fn restarts_on_the_same_port() {
+        let start = |port| PhoneServer::start(port, "abc123".into(), Arc::new(|_| Ok(Reply::Json(Value::Null))));
+        let mut phone = start(0).unwrap();
+        let port = phone.port;
+        for _ in 0..20 {
+            drop(phone);
+            phone = start(port).unwrap();
+        }
     }
 
     #[test]

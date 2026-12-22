@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 /** Le PC auquel l'appli est reliée : l'adresse et le code du QR code. */
 final class Pc {
     private static final Pattern LINK =
-            Pattern.compile("http://(\\d{1,3}(?:\\.\\d{1,3}){3})(:\\d{1,5})?/?\\?t=([0-9a-zA-Z]{8,64})");
+            Pattern.compile("http://(\\d{1,3}(?:\\.\\d{1,3}){3})(?::(\\d{1,5}))?/?\\?t=([0-9a-zA-Z]{8,64})");
 
     final String base;
     final String token;
@@ -41,16 +41,25 @@ final class Pc {
         if (link == null) return null;
         Matcher m = LINK.matcher(link.trim());
         if (!m.matches()) return null;
+        int port = m.group(2) == null ? 80 : Integer.parseInt(m.group(2));
+        if (port < 1 || port > 65_535) return null;
+        String[] parts = m.group(1).split("\\.");
+        byte[] ip = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            int part = Integer.parseInt(parts[i]);
+            if (part > 255) return null;
+            ip[i] = (byte) part;
+        }
         try {
             // Une page web peut ouvrir l'appli avec l'adresse de son choix :
-            // on n'accepte qu'un appareil du réseau local.
-            InetAddress ip = InetAddress.getByName(m.group(1));
-            if (!ip.isSiteLocalAddress() && !ip.isLoopbackAddress()) return null;
+            // on n'accepte qu'un appareil du réseau local. (Pas getByName : il
+            // interroge Internet pour une adresse mal écrite.)
+            InetAddress address = InetAddress.getByAddress(ip);
+            if (!address.isSiteLocalAddress() && !address.isLoopbackAddress()) return null;
+            return new Pc("http://" + address.getHostAddress() + (port == 80 ? "" : ":" + port), m.group(3));
         } catch (UnknownHostException e) {
             return null;
         }
-        String port = m.group(2) == null ? "" : m.group(2);
-        return new Pc("http://" + m.group(1) + port, m.group(3));
     }
 
     String link() {

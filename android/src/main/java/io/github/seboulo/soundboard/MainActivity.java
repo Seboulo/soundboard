@@ -77,8 +77,10 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Appli");
         setContentView(web);
         pc = Pc.parse(prefs().getString("pc", null));
-        // Activité recréée (thème changé) : le lien a déjà été lu.
-        if (saved == null) follow(getIntent().getData());
+        // Activité recréée (thème changé) ou rouverte depuis les applis récentes :
+        // le lien a déjà été suivi, et relierait à une ancienne adresse.
+        boolean again = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (saved == null && !again) follow(getIntent().getData());
         open();
     }
 
@@ -221,8 +223,16 @@ public class MainActivity extends Activity {
         Pc target = pc;
         Uri url = request.getUrl();
         // Android ne donne pas à l'appli ce que la page envoie : le fichier est relu ici.
-        Uri file = "/api/clip/upload".equals(url.getPath()) ? chosen : null;
-        try (InputStream upload = file == null ? null : getContentResolver().openInputStream(file)) {
+        InputStream file = null;
+        if ("/api/clip/upload".equals(url.getPath())) {
+            try {
+                file = getContentResolver().openInputStream(chosen);
+            } catch (IOException | RuntimeException e) {
+                // Fichier effacé, resté en ligne, ou accès repris par la galerie.
+            }
+            if (file == null) return error(400, "Refus", "Le téléphone n'arrive pas à lire ce fichier");
+        }
+        try (InputStream upload = file) {
             if (target == null) throw new IOException("aucun PC");
             HttpURLConnection c = target.send(request.getMethod(), url.getEncodedPath() + "?" + url.getEncodedQuery(), upload);
             int status = c.getResponseCode();

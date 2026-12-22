@@ -70,7 +70,8 @@ public class AppTest {
             SystemClock.sleep(1_000);
             assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/play?t=" + CODE + "&id=a")).count());
             js(app, "document.querySelector('[data-where=here]').click()");
-            sendFromGallery(app, pc);
+            sendFromGallery(app, pc, "mp4", FakePc.clip());
+            sendFromGallery(app, pc, "png", Base64.decode(FakePc.PNG, Base64.DEFAULT));
         }
 
         pc.close();
@@ -101,38 +102,42 @@ public class AppTest {
         moved.close();
     }
 
-    /** « Galerie » : une vidéo du téléphone arrive entière au PC, puis part chez un pote. */
-    private static void sendFromGallery(ActivityScenario<MainActivity> app, FakePc pc) throws Exception {
+    /** « Galerie » : une vidéo ou une photo du téléphone arrive entière au PC, puis part chez un pote. */
+    private static void sendFromGallery(ActivityScenario<MainActivity> app, FakePc pc, String ext, byte[] data) throws Exception {
+        boolean photo = ext.equals("png");
         Instrumentation android = InstrumentationRegistry.getInstrumentation();
         ContentValues values = new ContentValues();
-        values.put(MediaStore.Video.Media.DISPLAY_NAME, "soundboard-essai.mp4");
-        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-        Uri video = android.getTargetContext().getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-        try (OutputStream out = android.getTargetContext().getContentResolver().openOutputStream(video)) {
-            out.write(FakePc.clip());
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, "soundboard-essai." + ext);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, photo ? "image/png" : "video/mp4");
+        Uri gallery = photo ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        Uri file = android.getTargetContext().getContentResolver().insert(gallery, values);
+        try (OutputStream out = android.getTargetContext().getContentResolver().openOutputStream(file)) {
+            out.write(data);
         }
         // À la place de la galerie : ce choix, tout de suite.
-        Instrumentation.ActivityMonitor gallery = new Instrumentation.ActivityMonitor() {
+        Instrumentation.ActivityMonitor choice = new Instrumentation.ActivityMonitor() {
             @Override
             public Instrumentation.ActivityResult onStartActivity(Intent intent) {
                 if (!Intent.ACTION_GET_CONTENT.equals(intent.getAction())) return null;
-                return new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(video));
+                return new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(file));
             }
         };
-        android.addMonitor(gallery);
+        android.addMonitor(choice);
         try {
             js(app, "document.getElementById('clip').click(); document.querySelector('[data-src=file]').click()");
             touch(app, "[data-pane=file] label");
-            waitFor(app, "document.getElementById('ready-msg').textContent", "\"Vidéo prête\"");
+            waitFor(app, "document.getElementById('csend').disabled", "false");
+            // La photo choisie se voit avant de partir.
+            if (photo) waitFor(app, "document.getElementById('ready-img').naturalWidth", "2");
         } finally {
-            android.removeMonitor(gallery);
-            android.getTargetContext().getContentResolver().delete(video, null, null);
+            android.removeMonitor(choice);
+            android.getTargetContext().getContentResolver().delete(file, null, null);
         }
-        assertArrayEquals(FakePc.clip(), pc.uploaded);
-        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/upload?t=" + CODE + "&ext=mp4 ")).count());
+        assertArrayEquals(data, pc.uploaded);
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/upload?t=" + CODE + "&ext=" + ext + " ")).count());
         js(app, "document.getElementById('csend').click()");
         waitFor(app, "document.getElementById('sheet').hidden", "true");
-        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone.mp4&")).count());
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone." + ext + "&")).count());
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
     }
 
@@ -260,7 +265,10 @@ public class AppTest {
                 requests.add(request);
                 String type = "application/json";
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
-                if (request.contains("/api/clip/upload")) body = "{\"path\":\"telephone.mp4\",\"kind\":\"video\"}".getBytes(StandardCharsets.UTF_8);
+                if (request.contains("/api/clip/upload")) {
+                    String file = request.contains("ext=png") ? "telephone.png\",\"kind\":\"image" : "telephone.mp4\",\"kind\":\"video";
+                    body = ("{\"path\":\"" + file + "\"}").getBytes(StandardCharsets.UTF_8);
+                }
                 if (request.contains("/api/hello")) {
                     type = "text/plain";
                     body = Pc.proof(CODE, request.split("[= ]")[2]).getBytes(StandardCharsets.UTF_8);

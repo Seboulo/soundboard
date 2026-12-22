@@ -70,6 +70,16 @@ public class PcTest {
         }).start();
     }
 
+    /** Une adresse impossible fermait l'appli, puis à chaque ouverture. */
+    @Test
+    public void refusesImpossibleAddresses() {
+        for (String host : new String[] {"192.168.1.999", "192.168.1.256:7878", "192.168.1.20:0", "192.168.1.20:65536", "192.168.1.20:99999"}) {
+            assertNull(host, Pc.parse("http://" + host + "/?t=" + CODE));
+        }
+        assertEquals("http://192.168.1.20:65535", Pc.parse("http://192.168.1.20:65535/?t=" + CODE).base);
+        assertEquals("http://192.168.1.20", Pc.parse("http://192.168.001.020:80/?t=" + CODE).base);
+    }
+
     @Test
     public void refusesOtherLinks() {
         assertNull(Pc.parse(null));
