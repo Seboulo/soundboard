@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Mêmes fonds que la page (ui/phone.html, --bg). -->
+    <!-- Mêmes fonds que la page (ui/phone.html). -->
     <color name="bg">#16171b</color>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>

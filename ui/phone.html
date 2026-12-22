@@ -736,6 +736,7 @@
       $("grid").hidden = $("tabs").hidden = $("where").hidden = open;
       document.querySelector("footer").hidden = open;
       $("pair-back").hidden = !token;
+      $("dot").hidden = !token;
       if (open) $("sync-line").hidden = $("offline").hidden = true;
       else showWhere();
     }
