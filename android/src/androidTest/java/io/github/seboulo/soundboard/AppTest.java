@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.view.WindowInsets;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
@@ -92,16 +93,27 @@ public class AppTest {
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
     }
 
-    /** Ouvre la vidéo : sa vignette est là, elle avance, puis se ferme toute seule à la fin. */
+    /** Ouvre l'extrait en plein écran : sa vignette est là, il avance, puis se ferme tout seul à la fin. */
     private static void watch(ActivityScenario<MainActivity> app) throws Exception {
-        js(app, "[...document.querySelectorAll('.tab')].find((t) => t.textContent === 'Vidéos').click()");
-        waitFor(app, "document.querySelector('.video img').naturalWidth", "2");
-        js(app, "document.querySelector('.video').click()");
+        js(app, "[...document.querySelectorAll('.tab')].find((t) => t.textContent === 'Extraits').click()");
+        waitFor(app, "document.querySelector('.tile img').naturalWidth", "2");
+        js(app, "document.querySelector('.tile').click()");
         waitFor(app, "video.currentTime > 0 && video.videoWidth", "320");
+        waitForBars(app, false);
         assertEquals("\"Bravo\"", js(app, "document.getElementById('video-text').textContent"));
         waitFor(app, "document.getElementById('player').hidden", "true");
+        waitForBars(app, true);
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
         js(app, "document.querySelector('.tab').click()");
+    }
+
+    private static void waitForBars(ActivityScenario<MainActivity> app, boolean expected) {
+        AtomicReference<Boolean> seen = new AtomicReference<>();
+        for (long end = SystemClock.uptimeMillis() + 10_000; SystemClock.uptimeMillis() < end; SystemClock.sleep(50)) {
+            app.onActivity(a -> seen.set(a.web.getRootWindowInsets().isVisible(WindowInsets.Type.statusBars())));
+            if (seen.get() == expected) return;
+        }
+        assertEquals("barres d'Android", expected, seen.get());
     }
 
     private static void waitFor(ActivityScenario<MainActivity> app, String script, String expected) throws Exception {
@@ -160,7 +172,7 @@ public class AppTest {
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
                 if (request.contains("/api/slow")) SystemClock.sleep(4_000);
                 if (request.contains("/api/state")) body = STATE.getBytes(StandardCharsets.UTF_8);
-                if (request.contains("/api/image") || request.contains("/api/video/image")) {
+                if (request.contains("/api/image") || request.contains("/api/clip/image")) {
                     type = "application/octet-stream";
                     body = Base64.decode(PNG, Base64.DEFAULT);
                 }
@@ -168,7 +180,7 @@ public class AppTest {
                     type = "application/octet-stream";
                     body = wav();
                 }
-                if (request.contains("/api/video?")) {
+                if (request.contains("/api/clip?")) {
                     type = "application/octet-stream";
                     body = clip();
                 }
@@ -185,7 +197,7 @@ public class AppTest {
         private static final String STATE = "{\"sounds\":["
                 + "{\"id\":\"a\",\"name\":\"Bip\",\"color\":\"#4f46e5\",\"favorite\":true,\"img\":\"x\",\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false},"
                 + "{\"id\":\"b\",\"name\":\"Bell\",\"color\":\"#16a34a\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false}"
-                + "],\"videos\":[{\"id\":\"c\",\"v\":\"1\",\"title\":\"Bravo\",\"style\":\"\",\"kept\":true,\"from\":null}"
+                + "],\"clips\":[{\"id\":\"c\",\"v\":\"1\",\"title\":\"Bravo\",\"style\":\"\",\"kept\":true,\"from\":null}"
                 + "],\"playing\":[],\"in_room\":false,\"stop_previous\":true,\"room\":{\"members\":[],\"target\":null}}";
 
         /** Une image de 2 × 2 pixels. */

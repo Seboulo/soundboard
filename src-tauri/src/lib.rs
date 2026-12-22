@@ -195,8 +195,8 @@ fn apply_phone(app: &AppHandle) {
     let handler: phone::Handler = std::sync::Arc::new(move |req| match req {
         phone::Request::Sound(id) => phone_sound(&handle, &id),
         phone::Request::Image(id) => phone_image(&handle, &id),
-        phone::Request::Video(id) => clip::phone_file(&handle, &id, false).map(phone::Reply::File),
-        phone::Request::VideoImage(id) => clip::phone_file(&handle, &id, true).map(phone::Reply::File),
+        phone::Request::Clip(id) => clip::phone_file(&handle, &id, false).map(phone::Reply::File),
+        phone::Request::ClipImage(id) => clip::phone_file(&handle, &id, true).map(phone::Reply::File),
         req => phone_request(&handle, req).map(phone::Reply::Json),
     });
     // Port déjà pris (vieille copie de l'appli restée ouverte, autre
@@ -280,19 +280,19 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             let giphy = config.settings.giphy_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             drop(config);
             let room = state.extras.room.status();
-            let videos: Vec<_> = clip::phone_videos(&state)
+            let clips: Vec<_> = clip::phone_clips(&state)
                 .into_iter()
                 .map(|v| {
                     serde_json::json!({
                         "id": v.id, "v": v.version, "title": v.clip.title, "style": v.clip.style,
-                        "kept": v.kept, "from": v.clip.from,
+                        "kept": v.kept, "from": v.clip.from, "photo": v.clip.kind == "image",
                     })
                 })
                 .collect();
             Ok(serde_json::json!({
                 "version": app.package_info().version.to_string(),
                 "sounds": sounds, "tabs": tabs, "playing": playing, "stop_previous": stop_previous,
-                "videos": videos, "in_room": in_room, "giphy": giphy, "room": room,
+                "clips": clips, "in_room": in_room, "giphy": giphy, "room": room,
             }))
         }
         phone::Request::Play(id) => {
@@ -336,9 +336,9 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
-        phone::Request::VideoSend { id, title, to } => {
-            let r = clip::phone_video(&state, &id)?.clip;
-            let send = clip::send_clip(app.clone(), r.path, None, title, to, r.start_s, r.end_s, r.volume, Some(r.style));
+        phone::Request::ClipResend { id, title, to } => {
+            let r = clip::phone_clip(&state, &id)?.clip;
+            let send = clip::send_clip(app.clone(), r.path, r.sound_id, title, to, r.start_s, r.end_s, r.volume, Some(r.style));
             tauri::async_runtime::block_on(send)?;
             Ok(serde_json::json!({ "ok": true }))
         }
@@ -347,8 +347,8 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
         | phone::Request::Manifest
         | phone::Request::Sound(_)
         | phone::Request::Image(_)
-        | phone::Request::Video(_)
-        | phone::Request::VideoImage(_) => Err("introuvable".into()),
+        | phone::Request::Clip(_)
+        | phone::Request::ClipImage(_) => Err("introuvable".into()),
         phone::Request::Stop => {
             state.audio.stop_all();
             clip::close(app);

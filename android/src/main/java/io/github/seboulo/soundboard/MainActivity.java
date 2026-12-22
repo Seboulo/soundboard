@@ -7,7 +7,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -53,6 +58,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         web.setWebViewClient(new Client());
+        web.addJavascriptInterface(new Bridge(), "Appli");
         setContentView(web);
         pc = Pc.parse(prefs().getString("pc", null));
         // Activité recréée (thème changé) : le lien a déjà été lu.
@@ -86,6 +92,7 @@ public class MainActivity extends Activity {
     }
 
     private void open() {
+        fullScreen(false); // la page repart de zéro
         web.loadUrl("https://" + HOST + "/?app=" + BuildConfig.VERSION_NAME + (pc == null ? "" : "&t=" + pc.token));
     }
 
@@ -122,6 +129,22 @@ public class MainActivity extends Activity {
         open();
     }
 
+    /** Cache les barres d'Android pendant un extrait. */
+    private void fullScreen(boolean on) {
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController bars = decor.getWindowInsetsController();
+            if (bars == null) return;
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (on) bars.hide(WindowInsets.Type.systemBars());
+            else bars.show(WindowInsets.Type.systemBars());
+        } else {
+            int hidden = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            int now = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(on ? now | hidden : now & ~hidden);
+        }
+    }
+
     private static WebResourceResponse answer(int status, String reason, String type, InputStream body) {
         return new WebResourceResponse(type, "utf-8", status, reason, Collections.singletonMap("Cache-Control", "no-store"), body);
     }
@@ -148,6 +171,14 @@ public class MainActivity extends Activity {
             return answer(status, status < 400 ? "OK" : "Refus", type, body);
         } catch (IOException e) {
             return error(504, "PC absent", "Le PC ne répond pas");
+        }
+    }
+
+    /** Ce que la page demande à l'appli ({@code window.Appli}). */
+    private class Bridge {
+        @JavascriptInterface
+        public void fullScreen(boolean on) {
+            runOnUiThread(() -> MainActivity.this.fullScreen(on));
         }
     }
 

@@ -100,22 +100,22 @@
     @keyframes run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
     .empty { text-align: center; color: var(--muted); padding: 48px 24px; margin: 0; }
 
-    .videos { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-    .video {
+    .clips { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .tile {
       position: relative; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 14px; overflow: hidden;
       background: #2a2a2d; color: #fff; text-align: left;
     }
-    .video img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .video .play, .player .play {
+    .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .tile .play, .player .play {
       position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px; padding: 9px 8px 9px 10px; border-radius: 50%;
       background: rgba(0, 0, 0, .5); color: #fff; fill: currentColor;
     }
-    .video .name {
+    .tile .name {
       position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 8px; background: linear-gradient(transparent, rgba(0, 0, 0, .7));
       font-size: 13.5px; font-weight: 600; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     }
-    .video .name small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
-    .video.missing { opacity: .45; }
+    .tile .name small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+    .tile.missing { opacity: .45; }
 
     .player { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: grid; place-items: center; overflow: hidden; }
     .player .frame { position: relative; width: min(100vw, 100vh * var(--ratio)); width: min(100vw, 100dvh * var(--ratio)); aspect-ratio: var(--ratio); }
@@ -214,7 +214,7 @@
       overflow-wrap: anywhere; pointer-events: none; }
     .meme.top { bottom: auto; top: 8px; }
     .meme.small { font-size: 15px; }
-    /* Une vidéo déjà choisie : rien d'autre à chercher. */
+    /* Un extrait déjà choisi : rien d'autre à chercher. */
     .sheet.chosen #src, .sheet.chosen [data-pane] { display: none; }
     .lbl { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
     @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
@@ -251,7 +251,7 @@
       <a class="btn primary" data-apk>Installer</a>
     </div>
     <div class="notice" id="app-tip" hidden>
-      <div><b>L'appli Android</b><p>Elle garde tes sons et tes vidéos dans le téléphone et les joue partout, même quand le PC est éteint.</p>
+      <div><b>L'appli Android</b><p>Elle garde tes sons et tes extraits dans le téléphone et les joue partout, même quand le PC est éteint.</p>
         <div class="row"><a class="btn" data-apk>1. Installer</a><a class="btn primary" data-pair>2. Relier à ce PC</a></div></div>
       <button type="button" class="x" id="app-tip-x" aria-label="Fermer"><svg class="ico"><use href="#i-close"/></svg></button>
     </div>
@@ -271,7 +271,7 @@
   <section class="pair" id="pair" hidden>
     <svg><use href="#i-logo"/></svg>
     <h2>Relie l'appli à ton PC</h2>
-    <p>Tes sons et tes vidéos se copient dans le téléphone, puis marchent partout, même sans le PC.</p>
+    <p>Tes sons et tes extraits se copient dans le téléphone, puis marchent partout, même sans le PC.</p>
     <p class="steps">Sur le PC, ouvre la soundboard, va dans <b>Réglages → Téléphone</b> et active l'option. Le téléphone doit être sur le même réseau.</p>
     <button type="button" class="btn primary big" data-scan>Scanner le QR code</button>
     <p class="or">ou colle l'adresse affichée sous le QR code</p>
@@ -337,9 +337,9 @@
     const APP_VERSION = query.get("app") || "";
     const APK = "https://github.com/Seboulo/soundboard/releases/latest/download/Soundboard.apk";
     const FAV = "\u0000fav";
-    const VIDEOS = "\u0000videos";
+    const CLIPS = "\u0000clips";
     let sounds = [];
-    let videos = []; // « Mes extraits », puis les derniers envoyés et reçus
+    let clips = []; // « Mes extraits », puis les derniers envoyés et reçus
     let tabOrder = [];
     let room = { members: [], target: null };
     let inRoom = false;
@@ -380,7 +380,7 @@
     }
 
     // ---------- Copies gardées dans le téléphone ----------
-    // Une copie par version : « id:version », « img/id:version », « video/id:version »…
+    // Une copie par version : « id:version », « img/id:version », « clip/id:version »…
     let here = APP; // jouer sur ce téléphone (rien ne part dans Discord)
     try { here = (localStorage.getItem("where") || (APP ? "here" : "pc")) === "here"; } catch {}
     /** L'appli garde tout, même réglée sur « Sur le PC » : elle doit marcher sans lui. */
@@ -388,8 +388,8 @@
 
     const soundItem = (s) => ({ id: s.id, key: `${s.id}:${s.v}`, path: "/api/sound", params: { id: s.id } });
     const imageItem = (s) => ({ id: `img/${s.id}`, key: `img/${s.id}:${s.img}`, path: "/api/image", params: { id: s.id, v: s.img } });
-    const videoItem = (v) => ({ id: `video/${v.id}`, key: `video/${v.id}:${v.v}`, path: "/api/video", params: { id: v.id, v: v.v } });
-    const frameItem = (v) => ({ id: `frame/${v.id}`, key: `frame/${v.id}:${v.v}`, path: "/api/video/image", params: { id: v.id, v: v.v } });
+    const clipItem = (v) => ({ id: `clip/${v.id}`, key: `clip/${v.id}:${v.v}`, path: "/api/clip", params: { id: v.id, v: v.v } });
+    const frameItem = (v) => ({ id: `frame/${v.id}`, key: `frame/${v.id}:${v.v}`, path: "/api/clip/image", params: { id: v.id, v: v.v } });
     const idOf = (key) => key.slice(0, key.lastIndexOf(":"));
 
     const request = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
@@ -438,7 +438,7 @@
     let copying = null; // { done, total } pendant une copie
     let synced = false;
     let noStore = false; // plus de place dans le téléphone
-    let noRoom = false; // plus de place pour les vidéos, copiées en dernier
+    let noRoom = false; // plus de place pour les extraits, copiés en dernier
     const refused = new Set(); // fichiers que le PC n'a pas pu donner
     /** Copie ce qui est nouveau ou modifié et oublie ce qui a disparu. */
     async function sync() {
@@ -449,12 +449,12 @@
         try {
           have = await store("readonly").then((st) => request(st.getAllKeys()));
         } catch { noStore = true; return; }
-        const pictures = APP ? [...sounds.filter((s) => s.img).map(imageItem), ...videos.map(frameItem)] : [];
-        const items = [...sounds.map(soundItem), ...pictures, ...(APP ? videos.map(videoItem) : [])];
+        const pictures = APP ? [...sounds.filter((s) => s.img).map(imageItem), ...clips.map(frameItem)] : [];
+        const items = [...sounds.map(soundItem), ...pictures, ...(APP ? clips.map(clipItem) : [])];
         const ids = new Set(items.map((i) => i.id));
         for (const key of have) if (!ids.has(idOf(key))) await forget(key);
         const saved = new Set(have);
-        const missing = items.filter((i) => !saved.has(i.key) && !refused.has(i.key) && !(noRoom && i.path === "/api/video"));
+        const missing = items.filter((i) => !saved.has(i.key) && !refused.has(i.key) && !(noRoom && i.path === "/api/clip"));
         const list = lastSounds;
         for (const [done, item] of missing.entries()) {
           // Liste changée en route : on repart avec la nouvelle, les sons d'abord.
@@ -473,7 +473,7 @@
           try {
             await store("readwrite").then((st) => request(st.put(data, item.key)));
           } catch {
-            if (item.path !== "/api/video") { noStore = true; return; }
+            if (item.path !== "/api/clip") { noStore = true; return; }
             noRoom = true;
             break;
           }
@@ -502,23 +502,23 @@
     function showStatus() {
       const n = sounds.length;
       const copied = (items) => items.filter((i) => !refused.has(i.key)).length;
-      const clips = APP ? videos.length : 0;
-      const [soundsHere, clipsHere] = [copied(sounds.map(soundItem)), clips && copied(videos.map(videoItem))];
-      const lost = n - soundsHere + clips - clipsHere;
+      const [soundsHere, clipsHere] = [copied(sounds.map(soundItem)), APP ? copied(clips.map(clipItem)) : 0];
+      const also = clipsHere ? " et tes extraits" : "";
+      const lost = n - soundsHere + (APP ? clips.length - clipsHere : 0);
       let [label, kind, text] = ["Connecté", "ok", here ? "Les sons se jouent sur ce téléphone." : "Les sons se jouent sur le PC."];
       if (gone()) {
         [label, kind] = ["PC absent", APP && here ? "" : "off"];
         const check = "PC allumé, soundboard ouverte, téléphone sur le même réseau.";
         text = APP
-          ? `${clips ? "Tes sons et tes vidéos marchent" : "Tes sons marchent"} sans le PC. Pour les mettre à jour : ${check} Toujours absent ? Scanne à nouveau le QR code.`
+          ? `Tes sons${also} marchent sans le PC. Pour les mettre à jour : ${check} Toujours absent ? Scanne à nouveau le QR code.`
           : `Vérifie : ${check} Toujours rien ? Rescanne le QR code (Réglages → Téléphone sur le PC).`;
       } else if (!linked) [label, kind, text] = ["Connexion…", "", "Recherche du PC…"];
-      else if (copying) [label, kind, text] = [`Copie ${copying.done + 1}/${copying.total}`, "busy", `Tes sons${clips ? " et tes vidéos" : ""} se copient dans le téléphone. Garde la page ouverte.`];
+      else if (copying) [label, kind, text] = [`Copie ${copying.done + 1}/${copying.total}`, "busy", `Tes sons${also} se copient dans le téléphone. Garde la page ouverte.`];
       else if (keepsCopies() && noStore) text = "Pas assez de place dans le téléphone pour copier les sons : ils sont lus depuis le PC.";
       else if (keepsCopies() && synced) {
-        [label, text] = ["À jour", `${plural(soundsHere, "son")}${clipsHere && !noRoom ? ` et ${plural(clipsHere, "vidéo")}` : ""} dans le téléphone.`];
+        [label, text] = ["À jour", `${plural(soundsHere, "son")}${clipsHere && !noRoom ? ` et ${plural(clipsHere, "extrait")}` : ""} dans le téléphone.`];
         if (lost) text += ` ${plural(lost, "fichier n'a pas pu être copié", "fichiers n'ont pas pu être copiés")}.`;
-        if (noRoom) text += " Plus assez de place pour toutes les vidéos : les autres sont lues depuis le PC.";
+        if (noRoom) text += " Plus assez de place pour tous les extraits : les autres sont lus depuis le PC.";
       }
       $("status").textContent = label;
       $("status").className = `status ${kind}`;
@@ -599,13 +599,14 @@
       }
     }
 
-    // ---------- Vidéos : toujours sur ce téléphone, en plein écran ----------
-    let watching = null; // vidéo ouverte
+    // ---------- Extraits : toujours sur ce téléphone, en plein écran ----------
+    let watching = null; // extrait ouvert
     const video = $("video");
-    async function openVideo(v) {
+    async function openClip(v) {
       stopAllLocal();
       watching = v;
       const mine = () => watching === v;
+      window.Appli?.fullScreen(true);
       $("video-text").textContent = v.title;
       $("video-text").className = memeClass(v.style);
       $("video-send").hidden = !inRoom || gone();
@@ -615,19 +616,20 @@
       $("video-paused").hidden = true;
       $("player").hidden = false;
       try {
-        const data = await fileData(videoItem(v), "Cette vidéo");
+        const data = await fileData(clipItem(v), "Cet extrait");
         if (!mine()) return;
         video.src = URL.createObjectURL(new Blob([data], { type: "video/mp4" }));
         await video.play();
       } catch (e) {
         // NotAllowedError : trop longue à venir, le téléphone attend un appui.
         if (!mine() || e.name === "NotAllowedError") return;
-        closeVideo();
-        showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire cette vidéo" : e.message);
+        closeClip();
+        showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire cet extrait" : e.message);
       }
     }
-    function closeVideo() {
+    function closeClip() {
       watching = null;
+      window.Appli?.fullScreen(false);
       $("player").hidden = true;
       if (!video.src) return;
       URL.revokeObjectURL(video.src);
@@ -643,7 +645,7 @@
     };
     video.onplay = () => ($("video-paused").hidden = true);
     video.onpause = () => ($("video-paused").hidden = !watching || video.ended);
-    video.onended = closeVideo;
+    video.onended = closeClip;
     let progress = 0;
     video.onplaying = function step() {
       cancelAnimationFrame(progress);
@@ -652,11 +654,11 @@
       progress = requestAnimationFrame(step);
     };
     $("player").onclick = () => { if (video.src) video.paused ? video.play().catch(() => {}) : video.pause(); };
-    $("video-close").onclick = (e) => { e.stopPropagation(); closeVideo(); };
+    $("video-close").onclick = (e) => { e.stopPropagation(); closeClip(); };
     $("video-send").onclick = (e) => {
       e.stopPropagation();
       const v = watching;
-      closeVideo();
+      closeClip();
       openSheet(true, v);
     };
     document.addEventListener("visibilitychange", () => { if (document.hidden) video.pause(); });
@@ -734,17 +736,18 @@
       return b;
     }
 
-    function videoElement(v) {
+    function clipElement(v) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "video";
+      b.className = "tile";
       b.dataset.id = v.id;
-      b.setAttribute("aria-label", v.title || "Vidéo");
+      b.setAttribute("aria-label", v.title || (v.photo ? "Photo" : "Vidéo"));
       const img = document.createElement("img");
       img.alt = "";
       img.onerror = () => (img.hidden = true);
       setImage(img, frameItem(v));
-      b.append(img, icon("play", "play"));
+      b.append(img);
+      if (!v.photo) b.append(icon("play", "play"));
       if (v.title || v.from) {
         const name = document.createElement("span");
         name.className = "name";
@@ -756,7 +759,7 @@
         name.append(v.title);
         b.append(name);
       }
-      b.onclick = () => openVideo(v);
+      b.onclick = () => openClip(v);
       return b;
     }
 
@@ -770,8 +773,8 @@
     function render() {
       const cats = categories();
       const hasFav = sounds.some((s) => s.favorite);
-      if (tab && !(tab === FAV ? hasFav : tab === VIDEOS ? videos.length : cats.includes(tab))) tab = null;
-      const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...(videos.length ? [["Vidéos", VIDEOS]] : []), ...cats.map((c) => [c, c])];
+      if (tab && !(tab === FAV ? hasFav : tab === CLIPS ? clips.length : cats.includes(tab))) tab = null;
+      const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...(clips.length ? [["Extraits", CLIPS]] : []), ...cats.map((c) => [c, c])];
       $("tabs").hidden = tabs.length < 2;
       $("tabs").replaceChildren(...tabs.map(([label, value]) => {
         const b = document.createElement("button");
@@ -784,7 +787,7 @@
 
       const grid = (list, element = padElement) => {
         const div = document.createElement("div");
-        div.className = element === padElement ? "grid" : "grid videos";
+        div.className = element === padElement ? "grid" : "grid clips";
         div.append(...list.map(element));
         return div;
       };
@@ -798,9 +801,9 @@
         head.append(label, count);
         parts.push(head, grid(list, element));
       };
-      if (tab === VIDEOS) {
-        group("Mes extraits", videos.filter((v) => v.kept), videoElement);
-        group("Derniers envoyés et reçus", videos.filter((v) => !v.kept), videoElement);
+      if (tab === CLIPS) {
+        group("Mes extraits", clips.filter((v) => v.kept), clipElement);
+        group("Derniers envoyés et reçus", clips.filter((v) => !v.kept), clipElement);
       } else if (!sounds.length) {
         const p = document.createElement("p");
         p.className = "empty";
@@ -832,15 +835,15 @@
     }
     function markMissing() {
       const lost = (list, item) => new Set(list.filter((x) => refused.has(item(x).key)).map((x) => x.id));
-      const [pads, clips] = [lost(sounds, soundItem), lost(videos, videoItem)];
+      const [pads, tiles] = [lost(sounds, soundItem), lost(clips, clipItem)];
       all(".pad").forEach((pad) => pad.classList.toggle("missing", here && pads.has(pad.dataset.id)));
-      all(".video").forEach((tile) => tile.classList.toggle("missing", clips.has(tile.dataset.id)));
+      all(".tile").forEach((tile) => tile.classList.toggle("missing", tiles.has(tile.dataset.id)));
     }
 
     // ---------- Suivre le PC ----------
     function apply(state) {
       sounds = state.sounds;
-      videos = state.videos || [];
+      clips = state.clips || [];
       tabOrder = state.tabs || [];
       stopPrevious = state.stop_previous;
     }
@@ -868,8 +871,8 @@
           inRoom = state.in_room;
           room = state.room || room;
           renderRoom();
-          const { sounds: list, videos: clips, tabs, stop_previous } = state;
-          const saved = JSON.stringify({ sounds: list, videos: clips, tabs, stop_previous });
+          const { sounds: list, clips: extras, tabs, stop_previous } = state;
+          const saved = JSON.stringify({ sounds: list, clips: extras, tabs, stop_previous });
           if (saved !== lastSounds) {
             lastSounds = saved;
             apply(state);
@@ -891,14 +894,16 @@
     $("stop").onclick = () => here ? stopAllLocal() : api("/api/stop", {}, "POST").then(refresh, (e) => showError(e.message));
     let lastRandom = null;
     $("random").onclick = () => {
-      if (here || tab === VIDEOS) {
-        // Un son arrêté, et pas deux fois le même de suite.
-        const free = tab === VIDEOS ? videos : visible().filter((s) => !local.has(s.id));
+      if (here || tab === CLIPS) {
+        // Un son arrêté, dont on a le fichier, et pas deux fois le même de suite.
+        const all = tab === CLIPS ? clips : visible();
+        const item = tab === CLIPS ? clipItem : soundItem;
+        const free = all.filter((s) => !local.has(s.id) && !refused.has(item(s).key));
         const list = free.length > 1 ? free.filter((s) => s.id !== lastRandom) : free;
         const s = list[Math.floor(Math.random() * list.length)];
         if (!s) return;
         lastRandom = s.id;
-        return tab === VIDEOS ? openVideo(s) : playHere(s);
+        return tab === CLIPS ? openClip(s) : playHere(s);
       }
       const cat = tab && tab !== FAV ? tab : "";
       api("/api/random", { cat }, "POST").then(refresh, (e) => showError(e.message));
@@ -928,21 +933,21 @@
     $("status").onclick = () => openPanel("pc-sheet");
     /** Touche retour d'Android : vrai si elle a fermé quelque chose. */
     function goBack() {
-      if (watching) closeVideo();
+      if (watching) closeClip();
       else if (!$("sheet-bg").hidden) openPanel(null);
       else return false;
       return true;
     }
 
     // ---------- Extraits ----------
-    /** `chosen` : une vidéo de l'onglet « Vidéos », déjà prête à partir. */
+    /** `chosen` : un extrait de l'onglet « Extraits », déjà prêt à partir. */
     function openSheet(open, chosen = null) {
       openPanel(open ? "sheet" : null);
       if (!open) return;
       $("sheet").classList.toggle("chosen", !!chosen);
       if (chosen || picked?.chosen) {
         $("ctitle").value = chosen ? chosen.title : "";
-        setPicked(chosen && { kind: "video", chosen }, null, "Vidéo prête");
+        setPicked(chosen && { kind: "video", chosen }, null, "Extrait prêt");
         const img = $("ready-img");
         img.removeAttribute("src");
         if (chosen) setImage(img, frameItem(chosen)).then(() => ($("ready-msg").hidden = !(img.hidden = !img.src)));
@@ -1092,7 +1097,7 @@
       if (!picked) return;
       if (!room.members.length) throw new Error("Aucun pote en ligne dans le salon");
       const to = { title: $("ctitle").value, to: $("cto").value };
-      if (picked.chosen) await api("/api/video/send", { id: picked.chosen.id, ...to }, "POST");
+      if (picked.chosen) await api("/api/clip/resend", { id: picked.chosen.id, ...to }, "POST");
       else await api("/api/clip/send", { media: picked.path, ...to, start: picked.kind === "video" ? $("cstart").value : "" }, "POST");
       if (navigator.vibrate) navigator.vibrate(30);
       openSheet(false);
