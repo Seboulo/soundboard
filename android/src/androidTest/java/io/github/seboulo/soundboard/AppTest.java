@@ -12,12 +12,15 @@ import android.util.Base64;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -50,6 +53,7 @@ public class AppTest {
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
             assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));
             play(app, "Bip");
+            watch(app);
 
             // Une demande longue (récupérer une vidéo) ne bloque pas les autres.
             js(app, "window.order = ''; fetch('/api/slow').then(() => order += 'lent'); fetch('/api/state?t=" + CODE + "').then(() => order += 'vif ')");
@@ -70,6 +74,7 @@ public class AppTest {
             play(app, "Bip");
             play(app, "Bell");
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
+            watch(app);
 
             // Retour ferme le panneau, puis range l'appli.
             js(app, "document.getElementById('status').click()");
@@ -85,6 +90,18 @@ public class AppTest {
         waitFor(app, "local.size === 1 && !![...local.values()][0].audio && [...local.values()][0].audio.currentTime > 0", "true");
         waitFor(app, "local.size", "0");
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
+    }
+
+    /** Ouvre la vidéo : sa vignette est là, elle avance, puis se ferme toute seule à la fin. */
+    private static void watch(ActivityScenario<MainActivity> app) throws Exception {
+        js(app, "[...document.querySelectorAll('.tab')].find((t) => t.textContent === 'Vidéos').click()");
+        waitFor(app, "document.querySelector('.video img').naturalWidth", "2");
+        js(app, "document.querySelector('.video').click()");
+        waitFor(app, "video.currentTime > 0 && video.videoWidth", "320");
+        assertEquals("\"Bravo\"", js(app, "document.getElementById('video-text').textContent"));
+        waitFor(app, "document.getElementById('player').hidden", "true");
+        assertEquals("true", js(app, "document.getElementById('error').hidden"));
+        js(app, "document.querySelector('.tab').click()");
     }
 
     private static void waitFor(ActivityScenario<MainActivity> app, String script, String expected) throws Exception {
@@ -143,13 +160,17 @@ public class AppTest {
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
                 if (request.contains("/api/slow")) SystemClock.sleep(4_000);
                 if (request.contains("/api/state")) body = STATE.getBytes(StandardCharsets.UTF_8);
-                if (request.contains("/api/image")) {
+                if (request.contains("/api/image") || request.contains("/api/video/image")) {
                     type = "application/octet-stream";
                     body = Base64.decode(PNG, Base64.DEFAULT);
                 }
                 if (request.contains("/api/sound")) {
                     type = "application/octet-stream";
                     body = wav();
+                }
+                if (request.contains("/api/video?")) {
+                    type = "application/octet-stream";
+                    body = clip();
                 }
                 OutputStream out = s.getOutputStream();
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + body.length
@@ -164,10 +185,21 @@ public class AppTest {
         private static final String STATE = "{\"sounds\":["
                 + "{\"id\":\"a\",\"name\":\"Bip\",\"color\":\"#4f46e5\",\"favorite\":true,\"img\":\"x\",\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false},"
                 + "{\"id\":\"b\",\"name\":\"Bell\",\"color\":\"#16a34a\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false}"
+                + "],\"videos\":[{\"id\":\"c\",\"v\":\"1\",\"title\":\"Bravo\",\"style\":\"\",\"kept\":true,\"from\":null}"
                 + "],\"playing\":[],\"in_room\":false,\"stop_previous\":true,\"room\":{\"members\":[],\"target\":null}}";
 
         /** Une image de 2 × 2 pixels. */
         private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP476AARAwQCgAp7gV9rRjazwAAAABJRU5ErkJggg==";
+
+        /** Trois secondes de vidéo H.264 et AAC, faites avec les réglages du PC (`phone_args`). */
+        private static byte[] clip() throws IOException {
+            try (InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("clip.mp4")) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] part = new byte[8_192];
+                for (int n = in.read(part); n > 0; n = in.read(part)) out.write(part, 0, n);
+                return out.toByteArray();
+            }
+        }
 
         /** Trois secondes de son, mono 8 kHz 16 bits : le temps de le voir jouer sur un émulateur lent. */
         private static byte[] wav() {

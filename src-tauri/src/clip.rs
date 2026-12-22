@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::room::Msg;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use tauri::{LogicalSize, WebviewUrl, WebviewWindowBuilder};
 
@@ -209,6 +210,87 @@ pub fn clip_favorite(state: State<AppState>, path: String, on: bool) -> Result<V
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(index, data).map_err(|e| e.to_string())?;
     Ok(list)
+}
+
+/// Une vidéo proposée au téléphone.
+pub(crate) struct PhoneVideo {
+    pub id: String,
+    /// Change avec le passage et le volume : le téléphone reprend la vidéo.
+    pub version: String,
+    /// De « Mes extraits » (sinon : de l'historique).
+    pub kept: bool,
+    pub clip: Recent,
+}
+
+/// Les vidéos de « Mes extraits », puis celles de l'historique, la plus
+/// récente d'abord. Une vidéo gardée ou renvoyée est une copie du même nom :
+/// elle n'est proposée qu'une fois.
+fn videos_for_phone(kept: Vec<Recent>, mut history: Vec<Recent>, normalize: bool) -> Vec<PhoneVideo> {
+    history.sort_by_key(|r| std::cmp::Reverse(r.at));
+    let mut seen = HashSet::new();
+    let kept = kept.into_iter().map(|r| (true, r));
+    let history = history.into_iter().map(|r| (false, r));
+    kept.chain(history)
+        .filter(|(_, r)| r.kind == "video")
+        .filter_map(|(kept, clip)| {
+            let name = Path::new(&clip.path).file_name()?.to_string_lossy().into_owned();
+            let id = crate::share::key_of(name.as_bytes());
+            let key = serde_json::json!([clip.start_s, clip.end_s, clip.volume, normalize]);
+            seen.insert(name).then(|| PhoneVideo { id, version: crate::share::key_of(key.to_string().as_bytes()), kept, clip })
+        })
+        .collect()
+}
+
+pub(crate) fn phone_videos(state: &AppState) -> Vec<PhoneVideo> {
+    let normalize = state.config.lock_ok().settings.normalize;
+    let mut history = load_recents(state);
+    history.extend(load_list(&received_file(state)));
+    videos_for_phone(load_favorites(state), history, normalize)
+}
+
+pub(crate) fn phone_video(state: &AppState, id: &str) -> Result<PhoneVideo, String> {
+    phone_videos(state).into_iter().find(|v| v.id == id).ok_or_else(|| "cette vidéo n'est plus sur le PC".into())
+}
+
+/// Fichiers préparés pour le téléphone gardés sur le PC.
+const PHONE_KEEP: usize = 40;
+
+/// Une vidéo pour le téléphone (son passage seul, dans un format que tous
+/// lisent, au niveau des sons), ou son image pour la tuile.
+pub(crate) fn phone_file(app: &AppHandle, id: &str, image: bool) -> Result<fs::File, String> {
+    // Une préparation à la fois : le PC est peut-être en pleine partie.
+    static ONE: Mutex<()> = Mutex::new(());
+    let state = app.state::<AppState>();
+    let PhoneVideo { version, clip, .. } = phone_video(&state, id)?;
+    let dir = clips_dir(&state).join("telephone");
+    let out = dir.join(format!("{id}-{version}.{}", if image { "jpg" } else { "mp4" }));
+    let _one = ONE.lock_ok();
+    if !out.exists() {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let tools = state.data_dir().join("tools");
+        let ff = tauri::async_runtime::block_on(youtube::ensure_ffmpeg(&tools, |_| {}))?;
+        // Renommé une fois complet : une préparation coupée n'est jamais servie.
+        let part = dir.join("en-cours");
+        let media = Path::new(&clip.path);
+        let start = clip.start_s.unwrap_or(0.0).clamp(0.0, 36_000.0);
+        if image {
+            // Une demi-seconde après le début : la première image est souvent noire.
+            youtube::run_ffmpeg(&ff, youtube::frame_args(media, start + 0.5, &part), &part)
+                .or_else(|_| youtube::run_ffmpeg(&ff, youtube::frame_args(media, start, &part), &part))?;
+        } else {
+            let side = video_sound(media.parent().unwrap_or(Path::new("")), media);
+            let start_ms = (start * 1000.0) as u64;
+            let dur_ms = video_end(start_ms, clip.end_s).map_or(30_000, |e| e - start_ms);
+            let lufs = state.config.lock_ok().settings.normalize.then_some(crate::PHONE_LUFS);
+            let volume = clip.volume.unwrap_or(1.0).clamp(0.0, 2.0);
+            let side = (side != media).then_some(side.as_path());
+            let args = youtube::phone_args(media, side, start, dur_ms as f64 / 1000.0, lufs, volume, &part);
+            youtube::run_ffmpeg(&ff, args, &part)?;
+        }
+        fs::rename(&part, &out).map_err(|e| e.to_string())?;
+        trim_dir(&dir, PHONE_KEEP);
+    }
+    fs::File::open(&out).map_err(|e| e.to_string())
 }
 
 fn add_to_list(file: &Path, recent: Recent) {
@@ -2124,6 +2206,25 @@ mod tests {
         fs::write(dir.join("abc-son.m4a"), b"a").unwrap();
         assert_eq!(video_sound(&dir, &video), dir.join("abc-son.m4a"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_phone_gets_each_video_once() {
+        let clip = |path: &str, at: u64| -> Recent {
+            serde_json::from_value(serde_json::json!({ "path": path, "kind": if path.ends_with("png") { "image" } else { "video" }, "title": "", "at": at })).unwrap()
+        };
+        let list = |kept: Vec<Recent>, history: Vec<Recent>| videos_for_phone(kept, history, true);
+        let got = list(
+            vec![clip("favoris/a.mp4", 1)],
+            vec![clip("envoi/a.mp4", 9), clip("envoi/b.mp4", 3), clip("envoi/photo.png", 8), clip("recus/c.mp4", 5), clip("recus/b.mp4", 2)],
+        );
+        let seen: Vec<_> = got.iter().map(|v| (v.kept, v.clip.path.as_str())).collect();
+        assert_eq!(seen, [(true, "favoris/a.mp4"), (false, "recus/c.mp4"), (false, "envoi/b.mp4")]);
+        // Un autre passage : même vidéo, nouvelle version à copier.
+        let mut other = clip("favoris/a.mp4", 1);
+        other.start_s = Some(4.0);
+        let other = list(vec![other], vec![]).remove(0);
+        assert!(other.id == got[0].id && other.version != got[0].version);
     }
 
     #[test]

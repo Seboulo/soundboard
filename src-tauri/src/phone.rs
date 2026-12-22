@@ -43,6 +43,11 @@ pub enum Request {
     ClipUpload { ext: String, data: Vec<u8> },
     /// Extraits : envoyer ce qui a été préparé.
     ClipSend { media: String, title: String, to: Option<String>, start: Option<f64>, sound: Option<String> },
+    /// Une vidéo de « Mes extraits » ou de l'historique, et son image.
+    Video(String),
+    VideoImage(String),
+    /// L'envoyer à un pote (None : à tout le salon).
+    VideoSend { id: String, title: String, to: Option<String> },
 }
 
 /// Fichier envoyé depuis le téléphone (image, GIF ou vidéo) : 14 Mo au plus.
@@ -51,7 +56,7 @@ const MAX_UPLOAD: u64 = 14 * 1024 * 1024;
 /// Ce que l'app répond.
 pub enum Reply {
     Json(Value),
-    /// Fichier d'origine (son ou image), envoyé tel quel.
+    /// Fichier du PC (son, image ou vidéo), envoyé tel quel.
     File(std::fs::File),
     /// Son recalculé (découpe, effets), en WAV.
     Wav(Vec<u8>),
@@ -126,8 +131,8 @@ fn param<'a>(params: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
     params.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// Identifiant de son demandé, s'il a une forme valable.
-fn sound_id(params: &[(&str, &str)]) -> Option<String> {
+/// Identifiant demandé (son ou vidéo), s'il a une forme valable.
+fn item_id(params: &[(&str, &str)]) -> Option<String> {
     param(params, "id")
         .filter(|id| id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         .map(str::to_string)
@@ -149,9 +154,9 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         (Method::Get, "/api/state") => Some(Some(Request::State)),
         (Method::Get, "/icon.png") => Some(Some(Request::Icon)),
         (Method::Get, "/manifest.webmanifest") => Some(Some(Request::Manifest)),
-        (Method::Post, "/api/play") => sound_id(&params).map(|id| Some(Request::Play(id))),
-        (Method::Get, "/api/sound") => sound_id(&params).map(|id| Some(Request::Sound(id))),
-        (Method::Get, "/api/image") => sound_id(&params).map(|id| Some(Request::Image(id))),
+        (Method::Post, "/api/play") => item_id(&params).map(|id| Some(Request::Play(id))),
+        (Method::Get, "/api/sound") => item_id(&params).map(|id| Some(Request::Sound(id))),
+        (Method::Get, "/api/image") => item_id(&params).map(|id| Some(Request::Image(id))),
         (Method::Post, "/api/stop") => Some(Some(Request::Stop)),
         (Method::Post, "/api/random") => Some(Some(Request::Random(
             param(&params, "cat").map(percent_decode).filter(|c| !c.is_empty()),
@@ -179,6 +184,12 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
                 start: get("start").and_then(|s| s.parse().ok()),
                 sound: get("sound"),
             })
+        }),
+        (Method::Get, "/api/video") => item_id(&params).map(|id| Some(Request::Video(id))),
+        (Method::Get, "/api/video/image") => item_id(&params).map(|id| Some(Request::VideoImage(id))),
+        (Method::Post, "/api/video/send") => item_id(&params).map(|id| {
+            let get = |k: &str| param(&params, k).map(percent_decode).filter(|v| !v.is_empty());
+            Some(Request::VideoSend { id, title: get("title").unwrap_or_default(), to: get("to") })
         }),
         _ => None,
     };
@@ -326,6 +337,15 @@ mod tests {
         );
         assert_eq!(route(&Method::Get, "/api/sound?t=abc123&id=../x", t), Ok(None));
         assert_eq!(route(&Method::Get, "/api/sound?id=1f2e-3d", t), Err(()));
+        assert_eq!(route(&Method::Get, "/api/video?t=abc123&id=a1", t), Ok(Some(Some(Request::Video("a1".into())))));
+        assert_eq!(route(&Method::Get, "/api/video/image?t=abc123&id=a1", t), Ok(Some(Some(Request::VideoImage("a1".into())))));
+        assert_eq!(route(&Method::Get, "/api/video?t=abc123&id=..%2Fx", t), Ok(None));
+        assert_eq!(route(&Method::Get, "/api/video?id=a1", t), Err(()));
+        assert_eq!(route(&Method::Get, "/api/video/send?t=abc123&id=a1", t), Ok(None));
+        assert_eq!(
+            route(&Method::Post, "/api/video/send?t=abc123&id=a1&title=Quand+%C3%A7a&to=", t),
+            Ok(Some(Some(Request::VideoSend { id: "a1".into(), title: "Quand ça".into(), to: None })))
+        );
         // Jouer demande un POST.
         assert_eq!(route(&Method::Get, "/api/play?t=abc123&id=a", t), Ok(None));
         assert_eq!(

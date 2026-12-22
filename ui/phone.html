@@ -100,6 +100,42 @@
     @keyframes run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
     .empty { text-align: center; color: var(--muted); padding: 48px 24px; margin: 0; }
 
+    .videos { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .video {
+      position: relative; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 14px; overflow: hidden;
+      background: #2a2a2d; color: #fff; text-align: left;
+    }
+    .video img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .video .play, .player .play {
+      position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px; padding: 9px 8px 9px 10px; border-radius: 50%;
+      background: rgba(0, 0, 0, .5); color: #fff; fill: currentColor;
+    }
+    .video .name {
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 8px; background: linear-gradient(transparent, rgba(0, 0, 0, .7));
+      font-size: 13.5px; font-weight: 600; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    }
+    .video .name small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+    .video.missing { opacity: .45; }
+
+    .player { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: grid; place-items: center; overflow: hidden; }
+    .player .frame { position: relative; width: min(100vw, 100vh * var(--ratio)); width: min(100vw, 100dvh * var(--ratio)); aspect-ratio: var(--ratio); }
+    .player video { width: 100%; height: 100%; display: block; }
+    #video-paused { position: absolute; inset: 0; pointer-events: none; }
+    .player .play { width: 64px; height: 64px; margin: -32px; padding: 16px 14px 16px 18px; }
+    .player .meme { font-size: 32px; bottom: 16px; }
+    .player .meme.top { bottom: auto; top: 16px; }
+    .player .meme.small { font-size: 21px; }
+    .player button { position: absolute; border: 0; background: rgba(60, 60, 64, .75); color: #fff; }
+    .player .x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }
+    .player .send {
+      bottom: calc(20px + env(safe-area-inset-bottom)); left: 50%; translate: -50%; display: flex; align-items: center; gap: 8px;
+      min-height: 46px; padding: 0 18px; border-radius: 999px; font-weight: 600; white-space: nowrap;
+    }
+    @media (orientation: landscape) { .player .send { bottom: auto; top: 11px; left: 12px; translate: none; } }
+    .player .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: #fff; transform: scaleX(0); transform-origin: left; }
+    .player .wait { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: turn .8s linear infinite; }
+    @keyframes turn { to { transform: rotate(1turn); } }
+
     footer {
       position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; background: var(--bg);
       padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
@@ -174,7 +210,12 @@
     .ready img { max-width: 100%; max-height: 200px; display: block; }
     .ready .msg { padding: 14px; font-size: 14px; }
     .meme { position: absolute; left: 6px; right: 6px; bottom: 8px; text-align: center; text-transform: uppercase;
-      font: 900 22px/1.05 Impact, "Arial Black", sans-serif; color: #fff; -webkit-text-stroke: 1.2px #000; paint-order: stroke fill; }
+      font: 900 22px/1.05 Impact, "Arial Black", sans-serif; color: #fff; -webkit-text-stroke: 1.2px #000; paint-order: stroke fill;
+      overflow-wrap: anywhere; pointer-events: none; }
+    .meme.top { bottom: auto; top: 8px; }
+    .meme.small { font-size: 15px; }
+    /* Une vidéo déjà choisie : rien d'autre à chercher. */
+    .sheet.chosen #src, .sheet.chosen [data-pane] { display: none; }
     .lbl { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
     @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
   </style>
@@ -187,6 +228,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z" stroke="none"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
   </svg>
@@ -209,7 +251,7 @@
       <a class="btn primary" data-apk>Installer</a>
     </div>
     <div class="notice" id="app-tip" hidden>
-      <div><b>L'appli Android</b><p>Elle garde tes sons dans le téléphone et les joue partout, même quand le PC est éteint.</p>
+      <div><b>L'appli Android</b><p>Elle garde tes sons et tes vidéos dans le téléphone et les joue partout, même quand le PC est éteint.</p>
         <div class="row"><a class="btn" data-apk>1. Installer</a><a class="btn primary" data-pair>2. Relier à ce PC</a></div></div>
       <button type="button" class="x" id="app-tip-x" aria-label="Fermer"><svg class="ico"><use href="#i-close"/></svg></button>
     </div>
@@ -229,12 +271,21 @@
   <section class="pair" id="pair" hidden>
     <svg><use href="#i-logo"/></svg>
     <h2>Relie l'appli à ton PC</h2>
-    <p>Tes sons se copient dans le téléphone, puis marchent partout, même sans le PC.</p>
+    <p>Tes sons et tes vidéos se copient dans le téléphone, puis marchent partout, même sans le PC.</p>
     <p class="steps">Sur le PC, ouvre la soundboard, va dans <b>Réglages → Téléphone</b> et active l'option. Le téléphone doit être sur le même réseau.</p>
     <button type="button" class="btn primary big" data-scan>Scanner le QR code</button>
     <p class="or">ou colle l'adresse affichée sous le QR code</p>
     <form class="row" data-paste><input class="field" inputmode="url" placeholder="http://192.168…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Relier</button></form>
   </section>
+
+  <div class="player" id="player" hidden>
+    <div class="frame" id="frame"><video id="video" playsinline></video><div class="meme" id="video-text"></div></div>
+    <div class="wait" id="video-wait"></div>
+    <div id="video-paused" hidden><svg class="ico play"><use href="#i-play"/></svg></div>
+    <button type="button" class="x" id="video-close" aria-label="Fermer"><svg class="ico"><use href="#i-close"/></svg></button>
+    <button type="button" class="send" id="video-send"><svg class="ico"><use href="#i-send"/></svg>Envoyer à un pote</button>
+    <div class="bar" id="video-bar"></div>
+  </div>
 
   <div class="toast" id="error" role="alert" hidden></div>
 
@@ -286,7 +337,9 @@
     const APP_VERSION = query.get("app") || "";
     const APK = "https://github.com/Seboulo/soundboard/releases/latest/download/Soundboard.apk";
     const FAV = "\u0000fav";
+    const VIDEOS = "\u0000videos";
     let sounds = [];
+    let videos = []; // « Mes extraits », puis les derniers envoyés et reçus
     let tabOrder = [];
     let room = { members: [], target: null };
     let inRoom = false;
@@ -327,7 +380,7 @@
     }
 
     // ---------- Copies gardées dans le téléphone ----------
-    // Sons et images, une copie par version : « id:version », « img/id:version ».
+    // Une copie par version : « id:version », « img/id:version », « video/id:version »…
     let here = APP; // jouer sur ce téléphone (rien ne part dans Discord)
     try { here = (localStorage.getItem("where") || (APP ? "here" : "pc")) === "here"; } catch {}
     /** L'appli garde tout, même réglée sur « Sur le PC » : elle doit marcher sans lui. */
@@ -335,6 +388,8 @@
 
     const soundItem = (s) => ({ id: s.id, key: `${s.id}:${s.v}`, path: "/api/sound", params: { id: s.id } });
     const imageItem = (s) => ({ id: `img/${s.id}`, key: `img/${s.id}:${s.img}`, path: "/api/image", params: { id: s.id, v: s.img } });
+    const videoItem = (v) => ({ id: `video/${v.id}`, key: `video/${v.id}:${v.v}`, path: "/api/video", params: { id: v.id, v: v.v } });
+    const frameItem = (v) => ({ id: `frame/${v.id}`, key: `frame/${v.id}:${v.v}`, path: "/api/video/image", params: { id: v.id, v: v.v } });
     const idOf = (key) => key.slice(0, key.lastIndexOf(":"));
 
     const request = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
@@ -383,6 +438,7 @@
     let copying = null; // { done, total } pendant une copie
     let synced = false;
     let noStore = false; // plus de place dans le téléphone
+    let noRoom = false; // plus de place pour les vidéos, copiées en dernier
     const refused = new Set(); // fichiers que le PC n'a pas pu donner
     /** Copie ce qui est nouveau ou modifié et oublie ce qui a disparu. */
     async function sync() {
@@ -393,13 +449,16 @@
         try {
           have = await store("readonly").then((st) => request(st.getAllKeys()));
         } catch { noStore = true; return; }
-        const items = [...sounds.map(soundItem), ...(APP ? sounds.filter((s) => s.img).map(imageItem) : [])];
+        const pictures = APP ? [...sounds.filter((s) => s.img).map(imageItem), ...videos.map(frameItem)] : [];
+        const items = [...sounds.map(soundItem), ...pictures, ...(APP ? videos.map(videoItem) : [])];
         const ids = new Set(items.map((i) => i.id));
         for (const key of have) if (!ids.has(idOf(key))) await forget(key);
         const saved = new Set(have);
-        const missing = items.filter((i) => !saved.has(i.key) && !refused.has(i.key));
+        const missing = items.filter((i) => !saved.has(i.key) && !refused.has(i.key) && !(noRoom && i.path === "/api/video"));
+        const list = lastSounds;
         for (const [done, item] of missing.entries()) {
-          if (!keepsCopies()) return;
+          // Liste changée en route : on repart avec la nouvelle, les sons d'abord.
+          if (!keepsCopies() || lastSounds !== list) return;
           copying = { done, total: missing.length };
           showStatus();
           let data;
@@ -410,16 +469,19 @@
             refused.add(item.key);
             continue;
           }
-          const image = item.path === "/api/image";
-          if (image) data = await thumbnail(data);
+          if (item.path === "/api/image") data = await thumbnail(data);
           try {
             await store("readwrite").then((st) => request(st.put(data, item.key)));
-          } catch { noStore = true; return; }
+          } catch {
+            if (item.path !== "/api/video") { noStore = true; return; }
+            noRoom = true;
+            break;
+          }
           // L'ancienne version ne part qu'une fois la nouvelle copiée.
           for (const key of have) if (idOf(key) === item.id) await forget(key);
-          if (image) {
+          if (pictures.includes(item)) {
             imageUrls.delete(item.key); // l'ancienne image y était peut-être
-            all(`.pad img[data-id="${item.params.id}"]`).forEach(setImage);
+            for (const img of all("#grid img")) if (img.dataset.key === item.key) setImage(img, item);
           }
         }
         synced = true;
@@ -439,20 +501,24 @@
     const gone = () => fails >= 2; // un raté passe inaperçu
     function showStatus() {
       const n = sounds.length;
-      const lost = sounds.filter((s) => refused.has(soundItem(s).key)).length;
+      const copied = (items) => items.filter((i) => !refused.has(i.key)).length;
+      const clips = APP ? videos.length : 0;
+      const [soundsHere, clipsHere] = [copied(sounds.map(soundItem)), clips && copied(videos.map(videoItem))];
+      const lost = n - soundsHere + clips - clipsHere;
       let [label, kind, text] = ["Connecté", "ok", here ? "Les sons se jouent sur ce téléphone." : "Les sons se jouent sur le PC."];
       if (gone()) {
         [label, kind] = ["PC absent", APP && here ? "" : "off"];
         const check = "PC allumé, soundboard ouverte, téléphone sur le même réseau.";
         text = APP
-          ? `Tes sons marchent sans le PC. Pour les mettre à jour : ${check} Toujours absent ? Scanne à nouveau le QR code.`
+          ? `${clips ? "Tes sons et tes vidéos marchent" : "Tes sons marchent"} sans le PC. Pour les mettre à jour : ${check} Toujours absent ? Scanne à nouveau le QR code.`
           : `Vérifie : ${check} Toujours rien ? Rescanne le QR code (Réglages → Téléphone sur le PC).`;
       } else if (!linked) [label, kind, text] = ["Connexion…", "", "Recherche du PC…"];
-      else if (copying) [label, kind, text] = [`Copie ${copying.done + 1}/${copying.total}`, "busy", "Tes sons se copient dans le téléphone. Garde la page ouverte."];
+      else if (copying) [label, kind, text] = [`Copie ${copying.done + 1}/${copying.total}`, "busy", `Tes sons${clips ? " et tes vidéos" : ""} se copient dans le téléphone. Garde la page ouverte.`];
       else if (keepsCopies() && noStore) text = "Pas assez de place dans le téléphone pour copier les sons : ils sont lus depuis le PC.";
       else if (keepsCopies() && synced) {
-        [label, text] = ["À jour", `${plural(n - lost, "son copié", "sons copiés")} dans le téléphone.`];
-        if (lost) text += ` ${plural(lost, "fichier manque", "fichiers manquent")} sur le PC.`;
+        [label, text] = ["À jour", `${plural(soundsHere, "son")}${clipsHere && !noRoom ? ` et ${plural(clipsHere, "vidéo")}` : ""} dans le téléphone.`];
+        if (lost) text += ` ${plural(lost, "fichier n'a pas pu être copié", "fichiers n'ont pas pu être copiés")}.`;
+        if (noRoom) text += " Plus assez de place pour toutes les vidéos : les autres sont lues depuis le PC.";
       }
       $("status").textContent = label;
       $("status").className = `status ${kind}`;
@@ -467,16 +533,18 @@
     let ctx = null;
     let out = null;
 
-    async function soundData(s) {
-      const item = soundItem(s);
+    /** La copie du téléphone, sinon le fichier du PC. */
+    async function fileData(item, what) {
       const saved = await find(item.key);
       if (saved) return saved;
       try {
-        return await download(item);
+        const data = await download(item);
+        refused.delete(item.key); // il est revenu : la prochaine copie le prendra
+        return data;
       } catch (e) {
         const old = await findAny(item);
         if (old) return old;
-        throw e.refused ? e : new Error("Ce son n'est pas encore copié et le PC ne répond pas");
+        throw e.refused ? e : new Error(`${what} n'est pas encore dans le téléphone et le PC ne répond pas`);
       }
     }
 
@@ -511,7 +579,7 @@
           out.connect(ctx.destination);
         }
         ctx.resume();
-        const data = await soundData(s);
+        const data = await fileData(soundItem(s), "Ce son");
         if (p.cancelled) return;
         const audio = new Audio(URL.createObjectURL(new Blob([data])));
         audio.loop = s.loop;
@@ -530,6 +598,68 @@
         showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire ce fichier" : e.message);
       }
     }
+
+    // ---------- Vidéos : toujours sur ce téléphone, en plein écran ----------
+    let watching = null; // vidéo ouverte
+    const video = $("video");
+    async function openVideo(v) {
+      stopAllLocal();
+      watching = v;
+      const mine = () => watching === v;
+      $("video-text").textContent = v.title;
+      $("video-text").className = memeClass(v.style);
+      $("video-send").hidden = !inRoom || gone();
+      $("video-bar").style.transform = "";
+      $("frame").style.visibility = "hidden"; // sa forme n'est pas encore connue
+      $("video-wait").hidden = false;
+      $("video-paused").hidden = true;
+      $("player").hidden = false;
+      try {
+        const data = await fileData(videoItem(v), "Cette vidéo");
+        if (!mine()) return;
+        video.src = URL.createObjectURL(new Blob([data], { type: "video/mp4" }));
+        await video.play();
+      } catch (e) {
+        // NotAllowedError : trop longue à venir, le téléphone attend un appui.
+        if (!mine() || e.name === "NotAllowedError") return;
+        closeVideo();
+        showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire cette vidéo" : e.message);
+      }
+    }
+    function closeVideo() {
+      watching = null;
+      $("player").hidden = true;
+      if (!video.src) return;
+      URL.revokeObjectURL(video.src);
+      video.removeAttribute("src");
+      video.load();
+    }
+    const memeClass = (style) => `meme${/haut/.test(style) ? " top" : ""}${/petit/.test(style) ? " small" : ""}`;
+    video.onloadedmetadata = () => {
+      $("frame").style.setProperty("--ratio", video.videoWidth / video.videoHeight || 1);
+      $("frame").style.visibility = "";
+      $("video-wait").hidden = true;
+      $("video-paused").hidden = !video.paused;
+    };
+    video.onplay = () => ($("video-paused").hidden = true);
+    video.onpause = () => ($("video-paused").hidden = !watching || video.ended);
+    video.onended = closeVideo;
+    let progress = 0;
+    video.onplaying = function step() {
+      cancelAnimationFrame(progress);
+      if (!watching || video.paused) return;
+      if (video.duration) $("video-bar").style.transform = `scaleX(${video.currentTime / video.duration})`;
+      progress = requestAnimationFrame(step);
+    };
+    $("player").onclick = () => { if (video.src) video.paused ? video.play().catch(() => {}) : video.pause(); };
+    $("video-close").onclick = (e) => { e.stopPropagation(); closeVideo(); };
+    $("video-send").onclick = (e) => {
+      e.stopPropagation();
+      const v = watching;
+      closeVideo();
+      openSheet(true, v);
+    };
+    document.addEventListener("visibilitychange", () => { if (document.hidden) video.pause(); });
 
     function showWhere() {
       all("#where button").forEach((b) => b.classList.toggle("on", (b.dataset.where === "here") === here));
@@ -557,10 +687,8 @@
     }
 
     const imageUrls = new Map(); // copies affichées, dans l'appli
-    async function setImage(img) {
-      const s = sounds.find((x) => x.id === img.dataset.id);
-      if (!s) return;
-      const item = imageItem(s);
+    async function setImage(img, item) {
+      img.dataset.key = item.key;
       if (!APP) return (img.src = `${item.path}?${new URLSearchParams({ t: token, ...item.params })}`);
       if (!imageUrls.has(item.key)) {
         const data = await findAny(item);
@@ -583,10 +711,9 @@
       if (s.img) {
         const img = document.createElement("img");
         img.alt = "";
-        img.dataset.id = s.id;
         img.onerror = plain;
         pic.append(img);
-        setImage(img);
+        setImage(img, imageItem(s));
       } else plain();
       const name = document.createElement("span");
       name.className = "name" + (s.name.split(/\s+/).some((w) => w.length > 11) ? " long" : "");
@@ -607,6 +734,32 @@
       return b;
     }
 
+    function videoElement(v) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "video";
+      b.dataset.id = v.id;
+      b.setAttribute("aria-label", v.title || "Vidéo");
+      const img = document.createElement("img");
+      img.alt = "";
+      img.onerror = () => (img.hidden = true);
+      setImage(img, frameItem(v));
+      b.append(img, icon("play", "play"));
+      if (v.title || v.from) {
+        const name = document.createElement("span");
+        name.className = "name";
+        if (v.from) {
+          const from = document.createElement("small");
+          from.textContent = `de ${v.from}`;
+          name.append(from);
+        }
+        name.append(v.title);
+        b.append(name);
+      }
+      b.onclick = () => openVideo(v);
+      return b;
+    }
+
     function setTab(value) {
       tab = value;
       try { value ? localStorage.setItem("tab", value) : localStorage.removeItem("tab"); } catch {}
@@ -617,8 +770,8 @@
     function render() {
       const cats = categories();
       const hasFav = sounds.some((s) => s.favorite);
-      if (tab && !(tab === FAV ? hasFav : cats.includes(tab))) tab = null;
-      const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...cats.map((c) => [c, c])];
+      if (tab && !(tab === FAV ? hasFav : tab === VIDEOS ? videos.length : cats.includes(tab))) tab = null;
+      const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...(videos.length ? [["Vidéos", VIDEOS]] : []), ...cats.map((c) => [c, c])];
       $("tabs").hidden = tabs.length < 2;
       $("tabs").replaceChildren(...tabs.map(([label, value]) => {
         const b = document.createElement("button");
@@ -629,14 +782,26 @@
         return b;
       }));
 
-      const grid = (list) => {
+      const grid = (list, element = padElement) => {
         const div = document.createElement("div");
-        div.className = "grid";
-        div.append(...list.map(padElement));
+        div.className = element === padElement ? "grid" : "grid videos";
+        div.append(...list.map(element));
         return div;
       };
       const parts = [];
-      if (!sounds.length) {
+      const group = (label, list, element) => {
+        if (!list.length) return;
+        const head = document.createElement("div");
+        head.className = "group";
+        const count = document.createElement("small");
+        count.textContent = list.length;
+        head.append(label, count);
+        parts.push(head, grid(list, element));
+      };
+      if (tab === VIDEOS) {
+        group("Mes extraits", videos.filter((v) => v.kept), videoElement);
+        group("Derniers envoyés et reçus", videos.filter((v) => !v.kept), videoElement);
+      } else if (!sounds.length) {
         const p = document.createElement("p");
         p.className = "empty";
         p.textContent = linked ? "Ajoute des sons sur le PC : ils apparaîtront ici." : "";
@@ -645,15 +810,8 @@
         parts.push(grid(visible()));
       } else {
         // « Tous » : un groupe par onglet, comme sur le PC.
-        for (const [label, list] of [...cats.map((c) => [c, sounds.filter((s) => s.category === c)]), ["Sans onglet", sounds.filter((s) => !s.category)]]) {
-          if (!list.length) continue;
-          const head = document.createElement("div");
-          head.className = "group";
-          const count = document.createElement("small");
-          count.textContent = list.length;
-          head.append(label, count);
-          parts.push(head, grid(favFirst(list)));
-        }
+        for (const c of cats) group(c, favFirst(sounds.filter((s) => s.category === c)));
+        group("Sans onglet", favFirst(sounds.filter((s) => !s.category)));
       }
       $("grid").replaceChildren(...parts);
       markPlaying();
@@ -673,13 +831,16 @@
       $("stop").classList.toggle("on", now.size > 0);
     }
     function markMissing() {
-      const lost = new Set(sounds.filter((s) => refused.has(soundItem(s).key)).map((s) => s.id));
-      all(".pad").forEach((pad) => pad.classList.toggle("missing", here && lost.has(pad.dataset.id)));
+      const lost = (list, item) => new Set(list.filter((x) => refused.has(item(x).key)).map((x) => x.id));
+      const [pads, clips] = [lost(sounds, soundItem), lost(videos, videoItem)];
+      all(".pad").forEach((pad) => pad.classList.toggle("missing", here && pads.has(pad.dataset.id)));
+      all(".video").forEach((tile) => tile.classList.toggle("missing", clips.has(tile.dataset.id)));
     }
 
     // ---------- Suivre le PC ----------
     function apply(state) {
       sounds = state.sounds;
+      videos = state.videos || [];
       tabOrder = state.tabs || [];
       stopPrevious = state.stop_previous;
     }
@@ -707,8 +868,8 @@
           inRoom = state.in_room;
           room = state.room || room;
           renderRoom();
-          const { sounds: list, tabs, stop_previous } = state;
-          const saved = JSON.stringify({ sounds: list, tabs, stop_previous });
+          const { sounds: list, videos: clips, tabs, stop_previous } = state;
+          const saved = JSON.stringify({ sounds: list, videos: clips, tabs, stop_previous });
           if (saved !== lastSounds) {
             lastSounds = saved;
             apply(state);
@@ -730,14 +891,14 @@
     $("stop").onclick = () => here ? stopAllLocal() : api("/api/stop", {}, "POST").then(refresh, (e) => showError(e.message));
     let lastRandom = null;
     $("random").onclick = () => {
-      if (here) {
+      if (here || tab === VIDEOS) {
         // Un son arrêté, et pas deux fois le même de suite.
-        const free = visible().filter((s) => !local.has(s.id));
+        const free = tab === VIDEOS ? videos : visible().filter((s) => !local.has(s.id));
         const list = free.length > 1 ? free.filter((s) => s.id !== lastRandom) : free;
         const s = list[Math.floor(Math.random() * list.length)];
         if (!s) return;
         lastRandom = s.id;
-        return playHere(s);
+        return tab === VIDEOS ? openVideo(s) : playHere(s);
       }
       const cat = tab && tab !== FAV ? tab : "";
       api("/api/random", { cat }, "POST").then(refresh, (e) => showError(e.message));
@@ -767,15 +928,25 @@
     $("status").onclick = () => openPanel("pc-sheet");
     /** Touche retour d'Android : vrai si elle a fermé quelque chose. */
     function goBack() {
-      if ($("sheet-bg").hidden) return false;
-      openPanel(null);
+      if (watching) closeVideo();
+      else if (!$("sheet-bg").hidden) openPanel(null);
+      else return false;
       return true;
     }
 
     // ---------- Extraits ----------
-    function openSheet(open) {
+    /** `chosen` : une vidéo de l'onglet « Vidéos », déjà prête à partir. */
+    function openSheet(open, chosen = null) {
       openPanel(open ? "sheet" : null);
       if (!open) return;
+      $("sheet").classList.toggle("chosen", !!chosen);
+      if (chosen || picked?.chosen) {
+        $("ctitle").value = chosen ? chosen.title : "";
+        setPicked(chosen && { kind: "video", chosen }, null, "Vidéo prête");
+        const img = $("ready-img");
+        img.removeAttribute("src");
+        if (chosen) setImage(img, frameItem(chosen)).then(() => ($("ready-msg").hidden = !(img.hidden = !img.src)));
+      }
       $("cto").replaceChildren(new Option(`Tout le salon (${room.members.length} en ligne)`, ""), new Option("Tout le salon et moi (test)", "*moi"), ...room.members.map((m) => new Option(m.name, m.id)));
       $("cto").value = room.target || "";
     }
@@ -792,8 +963,9 @@
       if (preview) $("ready-img").src = preview;
       $("ready-msg").hidden = !!preview;
       $("ready-msg").textContent = msg || "";
-      $("start-lbl").hidden = $("cstart").hidden = !(p && p.kind === "video");
+      $("start-lbl").hidden = $("cstart").hidden = !(p && p.kind === "video" && !p.chosen);
       $("csend").disabled = !p;
+      $("meme").className = memeClass(p?.chosen?.style);
       $("meme").textContent = $("ctitle").value;
     }
     $("ctitle").oninput = () => ($("meme").textContent = $("ctitle").value);
@@ -919,10 +1091,9 @@
     $("csend").onclick = (e) => busy(e.currentTarget, async () => {
       if (!picked) return;
       if (!room.members.length) throw new Error("Aucun pote en ligne dans le salon");
-      await api("/api/clip/send", {
-        media: picked.path, title: $("ctitle").value, to: $("cto").value,
-        start: picked.kind === "video" ? $("cstart").value : "",
-      }, "POST");
+      const to = { title: $("ctitle").value, to: $("cto").value };
+      if (picked.chosen) await api("/api/video/send", { id: picked.chosen.id, ...to }, "POST");
+      else await api("/api/clip/send", { media: picked.path, ...to, start: picked.kind === "video" ? $("cstart").value : "" }, "POST");
       if (navigator.vibrate) navigator.vibrate(30);
       openSheet(false);
       setPicked(null);

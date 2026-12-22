@@ -306,6 +306,20 @@ pub fn normalize_clip(ffmpeg_dir: &Path, video: &Path, audio: Option<&Path>, sta
     run_ffmpeg(ffmpeg_dir, normalize_args(video, audio, start_s, dur_s, with_sound, out), out)
 }
 
+/// Comme `normalize_args`, pour le haut-parleur d'un téléphone : son au niveau
+/// `lufs` (None : niveau d'origine), puis volume choisi pour l'extrait, sans
+/// saturer.
+pub fn phone_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut a = normalize_args(video, audio, start_s, dur_s, true, out);
+    let out = a.pop().expect("le fichier à écrire");
+    let level = lufs.map(|l| format!("loudnorm=I={l}:TP=-1.5:LRA=11,")).unwrap_or_default();
+    let filter = format!("{level}volume={volume},alimiter=limit=0.9:level=false");
+    // loudnorm passe en 192 kHz : retour à 48 kHz.
+    a.extend(["-af", &filter, "-ar", "48000"].map(Into::into));
+    a.push(out);
+    a
+}
+
 /// Plus grand côté d'une photo allégée avant l'envoi (la carte chez le pote
 /// fait 480 points de large au plus : 1280 reste net sur un écran très fin).
 const PHOTO_LONG_SIDE: u32 = 1280;
@@ -953,6 +967,14 @@ mod tests {
         assert!(info.contains("avg_frame_rate=30/1"), "{info}");
         let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
         assert!((d - 4.0).abs() < 0.2, "{d}");
+        // Pour le téléphone : même passage, au niveau demandé (sinus à -18 dB).
+        let phone = dir.join("telephone");
+        run_ffmpeg(ff, phone_args(&src, None, 2.0, 4.0, Some(-16.0), 0.5, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).args(["-af", "ebur128", "-f", "null", "-"]).output().unwrap();
+        let log = String::from_utf8_lossy(&probe.stderr).to_string();
+        let lufs: f64 = log.rsplit("I:").next().and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
+        assert!((lufs + 22.0).abs() < 1.5, "{lufs}");
+        assert!(log.contains("48000 Hz") && log.contains("Duration: 00:00:04"), "{log}");
         // Début après la fin : erreur claire, pas de fichier vide.
         assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &out).is_err());
         assert!(!out.exists());
