@@ -77,6 +77,4 @@ jobs:
           arch: x86_64
           working-directory: android
           disable-animations: true
-          script: |
-            ./gradlew --no-daemon connectedDebugAndroidTest || (adb logcat -d | grep -i "chromium\|AndroidRuntime" | tail -40; exit 1)
-            for n in a b c d e f; do adb pull /data/local/tmp/$n.png; echo "SHOT-$n"; base64 -w 2000 $n.png | sed "s/^/IMG$n /"; done
+          script: ./gradlew --no-daemon connectedDebugAndroidTest

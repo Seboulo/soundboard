@@ -46,10 +46,6 @@ public class AppTest {
     public void soundsAreCopiedThenPlayedWithoutThePc() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         FakePc pc = new FakePc();
-        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(new Intent(Intent.ACTION_MAIN).setClass(context, MainActivity.class))) {
-            waitFor(app, "document.getElementById('pair').hidden", "false");
-            shot("a");
-        }
         Uri link = Uri.parse("soundboard://pair").buildUpon().appendQueryParameter("url", pc.link()).build();
         Intent pair = new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class);
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(pair)) {
@@ -57,9 +53,6 @@ public class AppTest {
             // L'image est copiée avec les sons, et l'emoji trouvé d'après le nom.
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
             assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));
-            js(app, "document.querySelectorAll('.pad')[1].click()");
-            shot("b");
-            js(app, "stopAllLocal()");
             play(app, "Bip");
             watch(app);
 
@@ -87,27 +80,9 @@ public class AppTest {
             // Retour ferme le panneau, puis range l'appli.
             js(app, "document.getElementById('status').click()");
             assertEquals("false", js(app, "document.getElementById('pc-sheet').hidden"));
-            shot("e");
             app.onActivity(MainActivity::onBackPressed);
             waitFor(app, "document.getElementById('pc-sheet').hidden", "true");
         }
-        shell("cmd uimode night yes");
-        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(start)) {
-            waitFor(app, STATUS, "\"PC absent\"");
-            shot("f");
-        }
-    }
-
-    private static void shell(String command) throws Exception {
-        try (android.os.ParcelFileDescriptor f = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command)) {
-            new java.io.FileInputStream(f.getFileDescriptor()).read();
-        }
-    }
-
-    private static void shot(String name) throws Exception {
-        SystemClock.sleep(700);
-        shell("screencap -p /data/local/tmp/" + name + ".png");
-        SystemClock.sleep(1_200);
     }
 
     /** Appuie sur un pad : il s'allume, puis s'éteint à la fin du son, sans erreur. */
@@ -122,13 +97,9 @@ public class AppTest {
     private static void watch(ActivityScenario<MainActivity> app) throws Exception {
         js(app, "[...document.querySelectorAll('.tab')].find((t) => t.textContent === 'Extraits').click()");
         waitFor(app, "document.querySelector('.tile img').naturalWidth", "2");
-        shot("c");
         js(app, "document.querySelector('.tile').click()");
         waitFor(app, "video.currentTime > 0 && video.videoWidth", "320");
         waitForBars(app, false);
-        js(app, "video.pause()");
-        shot("d");
-        js(app, "video.play()");
         assertEquals("\"Bravo\"", js(app, "document.getElementById('video-text').textContent"));
         waitFor(app, "document.getElementById('player').hidden", "true");
         waitForBars(app, true);
