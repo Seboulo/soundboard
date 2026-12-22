@@ -182,13 +182,14 @@ public class AppTest {
         /** Une image de 2 × 2 pixels. */
         private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP476AARAwQCgAp7gV9rRjazwAAAABJRU5ErkJggg==";
 
-        /** Une seconde de son, mono 8 kHz 16 bits. */
+        /** Trois secondes de son, mono 8 kHz 16 bits : le temps de le voir jouer sur un émulateur lent. */
         private static byte[] wav() {
-            int samples = 8_000;
+            int rate = 8_000;
+            int samples = 3 * rate;
             ByteBuffer b = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN);
             b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + samples * 2);
             b.put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1);
-            b.putInt(samples).putInt(samples * 2).putShort((short) 2).putShort((short) 16);
+            b.putInt(rate).putInt(rate * 2).putShort((short) 2).putShort((short) 16);
             b.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(samples * 2);
             for (int i = 0; i < samples; i++) b.putShort((short) (Math.sin(i * 0.3) * 8_000));
             return b.array();
