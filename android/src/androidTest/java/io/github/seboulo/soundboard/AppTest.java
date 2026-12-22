@@ -107,6 +107,43 @@ public class AppTest {
         js(app, "document.querySelector('.tab').click()");
     }
 
+    /** Provisoire : ouvre et rejoue plusieurs fois, et note l'état quand un son ne part pas. */
+    @Test
+    public void diag() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        FakePc pc = new FakePc();
+        Uri link = Uri.parse("soundboard://pair").buildUpon().appendQueryParameter("url", pc.link()).build();
+        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class))) {
+            waitFor(app, STATUS, "\"À jour\"");
+        }
+        pc.close();
+        int bad = 0;
+        for (int i = 0; i < 14; i++) {
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(new Intent(Intent.ACTION_MAIN).setClass(context, MainActivity.class))) {
+                waitFor(app, "document.querySelectorAll('.pad').length", "2");
+                if (i % 2 == 1) waitFor(app, STATUS, "\"PC absent\"");
+                for (int k = 0; k < 2; k++) {
+                    js(app, "window.trace = []; ['play','playing','pause','waiting','stalled','error','ended'].forEach((e) => 0); document.querySelectorAll('.pad')[" + k + "].click()");
+                    StringBuilder log = new StringBuilder();
+                    boolean ok = false;
+                    for (int t = 0; t < 30 && !ok; t++) {
+                        SystemClock.sleep(100);
+                        String s = js(app, "(() => { const p = [...local.values()][0]; const a = p && p.audio; return [local.size, ctx && ctx.state, ctx && ctx.currentTime.toFixed(2), a && a.currentTime.toFixed(2), a && a.paused, a && a.readyState, a && a.error && a.error.message, document.hidden, document.getElementById('error').hidden ? '' : document.getElementById('error').textContent].join(' ') })()");
+                        ok = "true".equals(js(app, "local.size === 1 && !![...local.values()][0].audio && [...local.values()][0].audio.currentTime > 0"));
+                        if (t % 5 == 0 || ok) log.append(t).append(": ").append(s).append(" | ");
+                    }
+                    if (!ok) bad++;
+                    android.util.Log.i("DIAG", "tour " + i + " pad " + k + (ok ? " ok " : " RATE ") + log);
+                    for (int t = 0; t < 60 && !"0".equals(js(app, "local.size")); t++) SystemClock.sleep(100);
+                    android.util.Log.i("DIAG", "tour " + i + " pad " + k + " fin " + js(app, "local.size"));
+                    js(app, "stopAllLocal()");
+                }
+                if (i % 3 == 0) watch(app);
+            }
+        }
+        android.util.Log.i("DIAG", "rates " + bad);
+    }
+
     private static void waitForBars(ActivityScenario<MainActivity> app, boolean expected) {
         AtomicReference<Boolean> seen = new AtomicReference<>();
         for (long end = SystemClock.uptimeMillis() + 10_000; SystemClock.uptimeMillis() < end; SystemClock.sleep(50)) {
