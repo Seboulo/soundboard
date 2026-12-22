@@ -40,8 +40,8 @@
     body {
       margin: 0; background: var(--bg); color: var(--text); user-select: none; -webkit-user-select: none;
       font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
-      padding-bottom: calc(88px + env(safe-area-inset-bottom));
     }
+    #home { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
     button, input, select { font: inherit; color: inherit; }
     button, a.btn { transition: transform .1s, background .15s; }
     button:active, a.btn:active { transform: scale(.97); }
@@ -100,7 +100,7 @@
     @keyframes run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
     .empty { text-align: center; color: var(--muted); padding: 48px 24px; margin: 0; }
 
-    .clips { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .clips { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); }
     .tile {
       position: relative; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 14px; overflow: hidden;
       background: #2a2a2d; color: #fff; text-align: left;
@@ -187,7 +187,7 @@
     .sheet .row { flex-wrap: nowrap; }
     .sheet .foot { font-size: 13px; }
 
-    .pair { max-width: 420px; margin: 0 auto; padding: 12vh 24px 24px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    .pair { max-width: 420px; margin: 0 auto; padding: 10vh 24px 20px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
     .pair > svg { width: 76px; height: 76px; margin: 0 auto 6px; }
     .pair h2 { margin: 0; font-size: 24px; letter-spacing: -.4px; }
     .pair p { margin: 0; color: var(--muted); }
