@@ -620,6 +620,13 @@ pub async fn clip_from_link(app: AppHandle, url: String, start_s: Option<f64>, c
             }
         };
         youtube::update_in_background(&exe);
+        // Publication Instagram avec seulement une photo : on envoie la photo
+        // (avec un son à choisir, comme une image).
+        if matches!(&got, Err(e) if e == youtube::NO_VIDEO) && youtube::is_instagram(&url) {
+            status("Pas de vidéo dans cette publication : on prend la photo…");
+            let (image, ext, title) = youtube::instagram_image(&exe, &url).await?;
+            return keep_for_sending(&app, &image, ext, title, None);
+        }
         let got = got?;
         let ext_of = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase();
         let ext = ext_of(&got.video);
