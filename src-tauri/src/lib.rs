@@ -328,8 +328,10 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             let pick = tauri::async_runtime::block_on(clip::clip_from_link(app.clone(), url, None, None))?;
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
-        phone::Request::ClipUpload { ext, data } => {
-            let pick = clip::from_upload(app, &ext, &data)?;
+        phone::Request::ClipUpload { ext, file } => {
+            let pick = clip::from_upload(app, &ext, &file);
+            let _ = fs::remove_file(&file);
+            let pick = pick?;
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
         phone::Request::ClipSend { media, title, to, start, sound } => {

@@ -256,9 +256,19 @@ const NORMALIZE_LONG_SIDE: u32 = 854;
 /// plus, débit plafonné (30 s font 5 Mo au plus, souvent bien moins). Le passage choisi est coupé ici :
 /// chez le pote, la vidéo commence à 0, sans saut à faire.
 pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, audio, start_s.max(0.0), dur_s.clamp(0.5, 30.0), with_sound, out)
+}
+
+/// Vidéo filmée avec le téléphone, trop lourde pour le salon : mêmes réglages,
+/// ses 80 premières secondes (13 Mo au plus). Le passage se choisit ensuite.
+pub fn shrink_video_args(video: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, None, 0.0, 80.0, true, out)
+}
+
+fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
     let n = NORMALIZE_LONG_SIDE;
-    let start = format!("{:.3}", start_s.max(0.0));
-    let dur = format!("{:.3}", dur_s.clamp(0.5, 30.0));
+    let start = format!("{start_s:.3}");
+    let dur = format!("{dur_s:.3}");
     let mut a: Vec<std::ffi::OsString> = Vec::new();
     let mut push = |x: &str| a.push(x.into());
     for x in ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", &start, "-t", &dur, "-i"] {
@@ -1013,6 +1023,10 @@ mod tests {
         let lufs: f64 = log.rsplit("I:").next().and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
         assert!((lufs + 22.0).abs() < 1.5, "{lufs}");
         assert!(log.contains("48000 Hz") && log.contains("Duration: 00:00:04"), "{log}");
+        // Vidéo entière du téléphone : les 8 secondes y sont.
+        run_ffmpeg(ff, shrink_video_args(&src, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).output().unwrap();
+        assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: 00:00:08"));
         // Une photo et un GIF, aux côtés impairs : en vidéo, avec un son de
         // 8 s ou 6 s en silence.
         let probe = |p: &Path| {

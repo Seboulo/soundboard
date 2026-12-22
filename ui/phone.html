@@ -59,6 +59,17 @@
     .status.busy::before { background: var(--accent); }
     .status.off::before { background: var(--danger); }
 
+    .title h1 { flex: 1; min-width: 0; }
+    .round { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--fill); display: grid; place-items: center; }
+    .round .ico { width: 17px; height: 17px; }
+    .search { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+    .search label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 11px; background: var(--fill); color: var(--muted); }
+    .search .ico { width: 17px; height: 17px; }
+    .search input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--text); outline: none; font-size: 16px; user-select: text; -webkit-user-select: text; }
+    .search input::-webkit-search-cancel-button { display: none; }
+    .search button { border: 0; background: none; padding: 8px 0; color: var(--accent); font-weight: 500; }
+    @media (max-width: 350px) { h1 { font-size: 22px; } }
+
     .seg { display: flex; gap: 2px; padding: 2px; border-radius: 11px; background: var(--fill); }
     .seg button { flex: 1; border: 0; border-radius: 9px; background: none; padding: 8px 4px; font-size: 14px; font-weight: 500; }
     .seg button.on { background: var(--thumb); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
@@ -145,6 +156,7 @@
       border: 0; border-radius: 14px; background: var(--fill); font-weight: 600;
     }
     footer .clip { flex: 0 0 56px; }
+    @media (max-width: 350px) { footer button { padding: 0 8px; gap: 8px; white-space: nowrap; } }
     footer .stop.on { background: var(--danger); color: #fff; }
 
     .notice {
@@ -228,6 +240,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z" stroke="none"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
@@ -235,7 +248,8 @@
 
   <div id="home">
     <header>
-      <div class="title"><h1>Soundboard</h1><button type="button" class="status" id="status"></button></div>
+      <div class="title"><h1>Soundboard</h1><button type="button" class="round" id="search-open" aria-label="Chercher un son" hidden><svg class="ico"><use href="#i-search"/></svg></button><button type="button" class="status" id="status"></button></div>
+      <form class="search" id="search-row" hidden><label><svg class="ico"><use href="#i-search"/></svg><input type="search" id="search" placeholder="Chercher un son…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label><button type="button" id="search-close">Annuler</button></form>
       <div class="seg" id="where">
         <button type="button" data-where="pc">Sur le PC</button>
         <button type="button" data-where="here">Sur ce téléphone</button>
@@ -307,7 +321,7 @@
     <div class="seg" id="src">
       <button type="button" data-src="link" class="on">Vidéo</button>
       <button type="button" data-src="gif">GIF</button>
-      <button type="button" data-src="file">Fichier</button>
+      <button type="button" data-src="file">Galerie</button>
     </div>
     <div data-pane="link"><div class="row"><input id="link" type="search" placeholder="Mots-clés ou lien YouTube, TikTok…"><button class="btn" id="get-link">OK</button></div>
       <div class="vids" id="vids"></div></div>
@@ -315,7 +329,8 @@
       <div class="row"><input id="gifq" type="search" placeholder="Chercher un GIF…"><button class="btn" id="get-gifs">OK</button></div>
       <div class="gifs" id="gifs" style="margin-top:10px"></div>
     </div>
-    <div data-pane="file" hidden><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm"></div>
+    <div data-pane="file" hidden><label class="btn big">Choisir une photo ou une vidéo<input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime" hidden></label>
+      <p class="foot" style="margin-top:10px">Une longue vidéo est coupée à 1 min 20.</p></div>
     <div class="ready" id="ready" hidden><img id="ready-img" alt="" hidden><div class="msg" id="ready-msg"></div><div class="meme" id="meme"></div></div>
     <div class="lbl">Texte en gros (facultatif)</div>
     <input id="ctitle" maxlength="60" placeholder="QUAND KEVIN RATE SON TIR">
@@ -352,9 +367,9 @@
     const all = (selector) => document.querySelectorAll(selector);
     const plural = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
-    function api(path, params = {}, method = "GET") {
+    function api(path, params = {}, method = "GET", file = null) {
       const q = new URLSearchParams({ t: token, ...params });
-      return fetch(`${path}?${q}`, { method, cache: "no-store" }).then(async (r) => {
+      return fetch(`${path}?${q}`, { method, body: file, cache: "no-store" }).then(async (r) => {
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.error || `erreur ${r.status}`);
         return body;
@@ -523,6 +538,7 @@
       $("status").textContent = label;
       $("status").className = `status ${kind}`;
       $("pc-text").textContent = text;
+      $("clip").hidden = !inRoom || !linked || gone();
       $("offline").hidden = !gone() || (APP && here);
       $("offline-text").textContent = here ? `Les sons déjà copiés marchent tant que cette page reste ouverte. ${text}` : text;
     }
@@ -683,8 +699,25 @@
       const extra = [...used].filter((c) => !tabOrder.includes(c)).sort((a, b) => a.localeCompare(b, "fr"));
       return [...tabOrder.filter((c) => used.has(c)), ...extra];
     }
+    let search = null; // texte cherché, ou null quand la recherche est fermée
+    const fold = (text) => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const matches = (...texts) => texts.some((t) => fold(t).includes(fold(search.trim())));
+    function setSearch(value) {
+      search = value;
+      $("search-row").hidden = search === null;
+      document.querySelector(".title").hidden = search !== null;
+      if (search === null) $("search").value = "";
+      render();
+      scrollTo(0, 0);
+    }
+    $("search-open").onclick = () => { setSearch(""); $("search").focus(); };
+    $("search-close").onclick = () => setSearch(null);
+    $("search").oninput = () => setSearch($("search").value);
+    $("search-row").onsubmit = (e) => { e.preventDefault(); $("search").blur(); };
+
     const favFirst = (list) => [...list.filter((s) => s.favorite), ...list.filter((s) => !s.favorite)];
     function visible() {
+      if (search !== null) return favFirst(sounds.filter((s) => matches(s.name, s.category)));
       return favFirst(sounds.filter((s) => !tab || (tab === FAV ? s.favorite : s.category === tab)));
     }
 
@@ -724,16 +757,17 @@
       bar.className = "bar";
       b.append(pic, name, bar);
       if (s.favorite) b.append(icon("star", "fav"));
-      b.onclick = () => {
-        if (navigator.vibrate) navigator.vibrate(15);
-        if (here) return playHere(s);
-        b.classList.add("playing");
-        api("/api/play", { id: s.id }, "POST").then(refresh, (e) => {
-          markPlaying();
-          showError(e.message);
-        });
-      };
+      b.onclick = () => press(s);
       return b;
+    }
+    function press(s) {
+      if (navigator.vibrate) navigator.vibrate(15);
+      if (here) return playHere(s);
+      for (const pad of all(".pad")) if (pad.dataset.id === s.id) pad.classList.add("playing");
+      api("/api/play", { id: s.id }, "POST").then(refresh, (e) => {
+        markPlaying();
+        showError(e.message);
+      });
     }
 
     function clipElement(v) {
@@ -775,7 +809,8 @@
       const hasFav = sounds.some((s) => s.favorite);
       if (tab && !(tab === FAV ? hasFav : tab === CLIPS ? clips.length : cats.includes(tab))) tab = null;
       const tabs = [["Tous", null], ...(hasFav ? [["Favoris", FAV]] : []), ...(clips.length ? [["Extraits", CLIPS]] : []), ...cats.map((c) => [c, c])];
-      $("tabs").hidden = tabs.length < 2;
+      $("tabs").hidden = tabs.length < 2 || search !== null;
+      $("search-open").hidden = !sounds.length;
       $("tabs").replaceChildren(...tabs.map(([label, value]) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -801,7 +836,17 @@
         head.append(label, count);
         parts.push(head, grid(list, element));
       };
-      if (tab === CLIPS) {
+      if (search?.trim()) {
+        const found = visible();
+        if (found.length) parts.push(grid(found));
+        group("Extraits", clips.filter((v) => matches(v.title, v.from)), clipElement);
+        if (!parts.length) {
+          const p = document.createElement("p");
+          p.className = "empty";
+          p.textContent = `Rien ne correspond à « ${search.trim()} ».`;
+          parts.push(p);
+        }
+      } else if (search === null && tab === CLIPS) {
         group("Mes extraits", clips.filter((v) => v.kept), clipElement);
         group("Derniers envoyés et reçus", clips.filter((v) => !v.kept), clipElement);
       } else if (!sounds.length) {
@@ -809,7 +854,7 @@
         p.className = "empty";
         p.textContent = linked ? "Ajoute des sons sur le PC : ils apparaîtront ici." : "";
         parts.push(p);
-      } else if (tab || !cats.length) {
+      } else if ((tab && search === null) || !cats.length) {
         parts.push(grid(visible()));
       } else {
         // « Tous » : un groupe par onglet, comme sur le PC.
@@ -885,6 +930,8 @@
         sync();
       } catch {
         fails++;
+        // Éteint, ou la box lui a donné une autre adresse : l'appli le cherche.
+        if (fails === 2 || fails % 40 === 0) window.Appli?.findPc();
         showStatus();
       } finally {
         refreshing = false;
@@ -894,16 +941,17 @@
     $("stop").onclick = () => here ? stopAllLocal() : api("/api/stop", {}, "POST").then(refresh, (e) => showError(e.message));
     let lastRandom = null;
     $("random").onclick = () => {
-      if (here || tab === CLIPS) {
+      const inClips = tab === CLIPS && search === null;
+      if (here || inClips || search !== null) {
         // Un son arrêté, dont on a le fichier, et pas deux fois le même de suite.
-        const all = tab === CLIPS ? clips : visible();
-        const item = tab === CLIPS ? clipItem : soundItem;
+        const all = inClips ? clips : visible();
+        const item = inClips ? clipItem : soundItem;
         const free = all.filter((s) => !local.has(s.id) && !refused.has(item(s).key));
         const list = free.length > 1 ? free.filter((s) => s.id !== lastRandom) : free;
         const s = list[Math.floor(Math.random() * list.length)];
         if (!s) return;
         lastRandom = s.id;
-        return tab === CLIPS ? openClip(s) : playHere(s);
+        return inClips ? openClip(s) : press(s);
       }
       const cat = tab && tab !== FAV ? tab : "";
       api("/api/random", { cat }, "POST").then(refresh, (e) => showError(e.message));
@@ -911,7 +959,7 @@
 
     // ---------- Salon : chez qui jouer ----------
     function renderRoom() {
-      $("room").hidden = $("clip").hidden = !inRoom || here;
+      $("room").hidden = !inRoom || here;
       const sel = $("target");
       // Ne pas reconstruire la liste pendant qu'on la consulte (toutes les 1,5 s).
       const key = room.members.map((m) => m.id + m.name).join("|");
@@ -935,6 +983,7 @@
     function goBack() {
       if (watching) closeClip();
       else if (!$("sheet-bg").hidden) openPanel(null);
+      else if (search !== null) setSearch(null);
       else return false;
       return true;
     }
@@ -1074,19 +1123,21 @@
     });
     $("gifq").onkeydown = (e) => { if (e.key === "Enter") $("get-gifs").click(); };
     $("link").onkeydown = (e) => { if (e.key === "Enter") $("get-link").click(); };
+    // Dans l'appli, c'est elle qui joint le fichier choisi à la demande (MainActivity).
+    const fileTypes = { "image/jpeg": "jpg", "video/quicktime": "mov" };
     $("file").onchange = async () => {
       const f = $("file").files[0];
+      $("file").value = ""; // le même fichier peut être repris
       if (!f) return;
-      if (f.size > 14 * 1024 * 1024) return showError("Fichier trop lourd (14 Mo au plus)");
-      const ext = (f.name.split(".").pop() || "").toLowerCase();
+      if (f.size > 250 * 1024 * 1024) return showError("Fichier trop lourd (250 Mo au plus)");
+      const ext = fileTypes[f.type] || (f.name.includes(".") ? f.name.split(".").pop() : f.type.split("/").pop()).toLowerCase();
+      setPicked(null);
       $("ready").hidden = false;
       $("ready-msg").hidden = false;
-      $("ready-msg").textContent = "Envoi du fichier au PC…";
+      $("ready-msg").textContent = f.size > 14 * 1024 * 1024 ? "Envoi au PC, qui allège le fichier… (jusqu'à une minute)" : "Envoi du fichier au PC…";
+      $("cstart").value = "0";
       try {
-        const q = new URLSearchParams({ t: token, ext });
-        const r = await fetch(`/api/clip/upload?${q}`, { method: "POST", body: f });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(body.error || `erreur ${r.status}`);
+        const body = await api("/api/clip/upload", { ext }, "POST", APP ? null : f);
         setPicked(body, body.kind === "image" ? URL.createObjectURL(f) : null, "Vidéo prête");
       } catch (err) {
         setPicked(null);
@@ -1135,8 +1186,6 @@
       location.href = `soundboard://pair?url=${encodeURIComponent(url)}`;
     }));
     if (APP) {
-      // Un fichier choisi ne passe pas par l'appli : c'est possible depuis le navigateur.
-      document.querySelector('[data-src="file"]').hidden = true;
       navigator.storage?.persist?.().catch(() => {});
       try {
         const saved = JSON.parse(localStorage.getItem("state") || "null");
@@ -1152,7 +1201,11 @@
     // PC absent : on ne le cherche plus que toutes les 9 secondes.
     let tick = 0;
     setInterval(() => { if (!document.hidden && (!gone() || ++tick % 6 === 0)) refresh(); }, 1500);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (gone()) window.Appli?.findPc();
+      refresh();
+    });
   </script>
 </body>
 </html>

@@ -4,6 +4,7 @@
 //! sons.
 
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use tiny_http::{Header, Method, Response, Server};
@@ -40,7 +41,7 @@ pub enum Request {
     /// Extraits : préparer un GIF, une vidéo par lien, ou un fichier envoyé.
     ClipGif(String),
     ClipLink(String),
-    ClipUpload { ext: String, data: Vec<u8> },
+    ClipUpload { ext: String, file: PathBuf },
     /// Extraits : envoyer ce qui a été préparé.
     ClipSend { media: String, title: String, to: Option<String>, start: Option<f64>, sound: Option<String> },
     /// Un extrait gardé ou de l'historique, en vidéo, et son image.
@@ -50,8 +51,9 @@ pub enum Request {
     ClipResend { id: String, title: String, to: Option<String> },
 }
 
-/// Fichier envoyé depuis le téléphone (image, GIF ou vidéo) : 14 Mo au plus.
-const MAX_UPLOAD: u64 = 14 * 1024 * 1024;
+/// Photo ou vidéo envoyée depuis le téléphone (allégée ensuite, voir
+/// `clip::from_upload`) : une minute filmée en pèse souvent une centaine de Mo.
+const MAX_UPLOAD: u64 = 250 * 1024 * 1024;
 
 /// Ce que l'app répond.
 pub enum Reply {
@@ -174,7 +176,7 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         (Method::Post, "/api/clip/upload") => param(&params, "ext")
             .map(str::to_ascii_lowercase)
             .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .map(|ext| Some(Request::ClipUpload { ext, data: Vec::new() })),
+            .map(|ext| Some(Request::ClipUpload { ext, file: PathBuf::new() })),
         (Method::Post, "/api/clip/send") => param(&params, "media").map(|m| {
             let get = |k: &str| param(&params, k).map(percent_decode).filter(|v| !v.is_empty());
             Some(Request::ClipSend {
@@ -196,18 +198,40 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
     Ok(action)
 }
 
+/// L'appli du téléphone cherche ce PC à une nouvelle adresse (`/api/hello`).
+/// Elle n'envoie pas le code, qui pourrait tomber chez un autre appareil :
+/// elle donne un nombre au hasard, et cette réponse montre qu'on a le code
+/// sans le dire. Même calcul dans l'appli (Pc.java).
+fn proof(token: &str, nonce: &str) -> String {
+    crate::share::key_of(format!("{token}:{nonce}").as_bytes())
+}
+
+fn hello(method: &Method, url: &str, token: &str) -> Option<String> {
+    let (path, params) = parse_url(url);
+    let nonce = param(&params, "n").filter(|n| n.len() == 32 && n.bytes().all(|c| c.is_ascii_alphanumeric()))?;
+    (*method == Method::Get && path == "/api/hello" && !token.is_empty()).then(|| proof(token, nonce))
+}
+
 fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
+    if let Some(proof) = hello(request.method(), request.url(), token) {
+        return send(request, 200, "text/plain", proof);
+    }
     let mut route = route(request.method(), request.url(), token);
-    // Fichier envoyé par le téléphone : lu ici, avec une limite de taille.
-    if let Ok(Some(Some(Request::ClipUpload { data, .. }))) = &mut route {
+    // Fichier envoyé par le téléphone : reçu ici, avec une limite de taille.
+    if let Ok(Some(Some(Request::ClipUpload { ext, file }))) = &mut route {
         use std::io::Read;
-        let mut body = Vec::new();
-        let read = request.as_reader().take(MAX_UPLOAD + 1).read_to_end(&mut body);
-        if read.is_err() || body.len() as u64 > MAX_UPLOAD {
-            let e = serde_json::json!({ "error": "fichier trop lourd (14 Mo au plus)" }).to_string();
-            return send(request, 400, "application/json", e);
+        *file = std::env::temp_dir().join(format!("soundboard-{}.{ext}", new_token()));
+        let mut body = request.as_reader().take(MAX_UPLOAD + 1);
+        let got = std::fs::File::create(&*file).and_then(|mut f| std::io::copy(&mut body, &mut f));
+        let error = match got {
+            Ok(size) if size <= MAX_UPLOAD => None,
+            Ok(_) => Some("fichier trop lourd (250 Mo au plus)".to_string()),
+            Err(e) => Some(format!("fichier mal reçu ({e})")),
+        };
+        if let Some(e) = error {
+            let _ = std::fs::remove_file(&*file);
+            return send(request, 400, "application/json", serde_json::json!({ "error": e }).to_string());
         }
-        *data = body;
     }
     match route {
         Err(()) => send(
@@ -353,6 +377,17 @@ mod tests {
             Ok(Some(Some(Request::Random(Some("Mèmes fun".into())))))
         );
         assert_eq!(route(&Method::Post, "/api/random?cat=&t=abc123", t), Ok(Some(Some(Request::Random(None)))));
+    }
+
+    /// La même valeur est vérifiée dans l'appli (PcTest.java).
+    #[test]
+    fn proves_the_token_without_giving_it() {
+        let (t, n) = ("0123456789abcdef0123456789abcdef", "00112233445566778899aabbccddeeff");
+        let url = format!("/api/hello?n={n}");
+        assert_eq!(hello(&Method::Get, &url, t).unwrap(), "54570ef5e1f2e7ffd67401ca");
+        assert_eq!(hello(&Method::Get, &url, ""), None);
+        assert_eq!(hello(&Method::Get, "/api/hello?n=court", t), None);
+        assert_eq!(hello(&Method::Get, &format!("/api/state?n={n}"), t), None);
     }
 
     #[test]

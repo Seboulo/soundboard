@@ -629,14 +629,36 @@ fn keep_for_sending(
 }
 
 /// Fichier envoyé depuis la page du téléphone.
-pub fn from_upload(app: &AppHandle, ext: &str, data: &[u8]) -> Result<ClipPick, String> {
-    let ext = match ext {
-        "jpeg" => "jpg",
-        "mov" | "m4v" => return Err("vidéo iPhone (MOV) non prise en charge : envoie un MP4, ou un lien".into()),
-        e => e,
+pub fn from_upload(app: &AppHandle, ext: &str, file: &Path) -> Result<ClipPick, String> {
+    let ext = if ext == "jpeg" { "jpg" } else { ext };
+    // MOV : vidéo d'iPhone, que l'appli du pote ne lit pas telle quelle.
+    let mov = matches!(ext, "mov" | "m4v");
+    let kind = if mov { "video" } else { kind_of(ext).ok_or("choisis une image (PNG, JPG, GIF, WebP) ou une vidéo (MP4, WebM, MOV)")? };
+    let read = |p: &Path| fs::read(p).map_err(|e| e.to_string());
+    let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
+    if size <= MAX_MEDIA && !mov {
+        return keep_for_sending(app, &read(file)?, ext, String::new(), None);
+    }
+    // Trop lourd pour le salon : allégé d'abord.
+    if ext == "gif" {
+        return Err("GIF trop lourd (14 Mo au plus)".into());
+    }
+    let tools = app.state::<AppState>().data_dir().join("tools");
+    let ff = tauri::async_runtime::block_on(youtube::ensure_ffmpeg(&tools, |_| {}))?;
+    let ext = if kind == "video" { "mp4" } else { "jpg" };
+    let small = file.with_extension(format!("leger.{ext}"));
+    let args = if kind == "video" {
+        youtube::shrink_video_args(file, &small)
+    } else {
+        youtube::shrink_image_args(file, photo_turn(&read(file)?).unwrap_or(""), &small)
     };
-    kind_of(ext).ok_or("choisis une image (PNG, JPG, GIF, WebP) ou une vidéo (MP4, WebM)")?;
-    keep_for_sending(app, data, ext, String::new(), None)
+    let t = Instant::now();
+    let pick = youtube::run_ffmpeg(&ff, args, &small).and_then(|()| read(&small)).and_then(|d| {
+        journal::write(&format!("Téléphone : fichier allégé en {:.1} s ({} Mo → {:.1} Mo)", t.elapsed().as_secs_f32(), size >> 20, d.len() as f64 / 1_048_576.0));
+        keep_for_sending(app, &d, ext, String::new(), None)
+    });
+    let _ = fs::remove_file(&small);
+    pick
 }
 
 /// GIF choisi dans la recherche GIPHY.

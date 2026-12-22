@@ -1,13 +1,19 @@
 package io.github.seboulo.soundboard;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.Base64;
+import android.view.MotionEvent;
 import android.view.WindowInsets;
 
 import androidx.test.core.app.ActivityScenario;
@@ -18,11 +24,10 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.io.BufferedReader;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -65,6 +70,7 @@ public class AppTest {
             SystemClock.sleep(1_000);
             assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/play?t=" + CODE + "&id=a")).count());
             js(app, "document.querySelector('[data-where=here]').click()");
+            sendFromGallery(app, pc);
         }
 
         pc.close();
@@ -82,6 +88,67 @@ public class AppTest {
             assertEquals("false", js(app, "document.getElementById('pc-sheet').hidden"));
             app.onActivity(MainActivity::onBackPressed);
             waitFor(app, "document.getElementById('pc-sheet').hidden", "true");
+        }
+
+        // La box a donné une autre adresse au PC : l'appli le retrouve et s'en souvient.
+        FakePc moved = new FakePc("127.0.0.2", pc.server.getLocalPort());
+        for (int i = 0; i < 2; i++) {
+            try (ActivityScenario<MainActivity> app = ActivityScenario.launch(start)) {
+                waitFor(app, STATUS, "\"À jour\"");
+            }
+        }
+        assertEquals(1, moved.requests.stream().filter(r -> r.startsWith("GET /api/hello?")).count());
+        moved.close();
+    }
+
+    /** « Galerie » : une vidéo du téléphone arrive entière au PC, puis part chez un pote. */
+    private static void sendFromGallery(ActivityScenario<MainActivity> app, FakePc pc) throws Exception {
+        Instrumentation android = InstrumentationRegistry.getInstrumentation();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Video.Media.DISPLAY_NAME, "soundboard-essai.mp4");
+        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        Uri video = android.getTargetContext().getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+        try (OutputStream out = android.getTargetContext().getContentResolver().openOutputStream(video)) {
+            out.write(FakePc.clip());
+        }
+        // À la place de la galerie : ce choix, tout de suite.
+        Instrumentation.ActivityMonitor gallery = new Instrumentation.ActivityMonitor() {
+            @Override
+            public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                if (!Intent.ACTION_GET_CONTENT.equals(intent.getAction())) return null;
+                return new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(video));
+            }
+        };
+        android.addMonitor(gallery);
+        try {
+            js(app, "document.getElementById('clip').click(); document.querySelector('[data-src=file]').click()");
+            touch(app, "[data-pane=file] label");
+            waitFor(app, "document.getElementById('ready-msg').textContent", "\"Vidéo prête\"");
+        } finally {
+            android.removeMonitor(gallery);
+            android.getTargetContext().getContentResolver().delete(video, null, null);
+        }
+        assertArrayEquals(FakePc.clip(), pc.uploaded);
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/upload?t=" + CODE + "&ext=mp4 ")).count());
+        js(app, "document.getElementById('csend').click()");
+        waitFor(app, "document.getElementById('sheet').hidden", "true");
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone.mp4&")).count());
+        assertEquals("true", js(app, "document.getElementById('error').hidden"));
+    }
+
+    /** Un vrai doigt : la page n'a le droit d'ouvrir la galerie que comme ça. */
+    private static void touch(ActivityScenario<MainActivity> app, String selector) throws Exception {
+        String at = js(app, "(() => { const r = document.querySelector('" + selector + "').getBoundingClientRect();"
+                + "return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio; })()");
+        String[] xy = at.replace("\"", "").split(" ");
+        long start = SystemClock.uptimeMillis();
+        for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            app.onActivity(a -> {
+                MotionEvent e = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, Float.parseFloat(xy[0]), Float.parseFloat(xy[1]), 0);
+                a.web.dispatchTouchEvent(e);
+                e.recycle();
+            });
+            SystemClock.sleep(60);
         }
     }
 
@@ -154,9 +221,15 @@ public class AppTest {
 
     private static class FakePc {
         final List<String> requests = new CopyOnWriteArrayList<>();
-        private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        volatile byte[] uploaded;
+        private final ServerSocket server;
 
         FakePc() throws IOException {
+            this("127.0.0.1", 0);
+        }
+
+        FakePc(String address, int port) throws IOException {
+            server = new ServerSocket(port, 50, InetAddress.getByName(address));
             new Thread(() -> {
                 while (!server.isClosed()) {
                     try {
@@ -179,13 +252,19 @@ public class AppTest {
 
         private void answer(Socket socket) {
             try (Socket s = socket) {
-                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-                String request = in.readLine();
-                if (request == null) return;
-                for (String line = in.readLine(); line != null && !line.isEmpty(); ) line = in.readLine();
+                InputStream in = new BufferedInputStream(s.getInputStream());
+                String request = line(in);
+                if (request.isEmpty()) return;
+                while (!line(in).isEmpty()) ;
+                if (request.contains("/api/clip/upload")) uploaded = chunks(in);
                 requests.add(request);
                 String type = "application/json";
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                if (request.contains("/api/clip/upload")) body = "{\"path\":\"telephone.mp4\",\"kind\":\"video\"}".getBytes(StandardCharsets.UTF_8);
+                if (request.contains("/api/hello")) {
+                    type = "text/plain";
+                    body = Pc.proof(CODE, request.split("[= ]")[2]).getBytes(StandardCharsets.UTF_8);
+                }
                 if (request.contains("/api/slow")) SystemClock.sleep(4_000);
                 if (request.contains("/api/state")) body = STATE.getBytes(StandardCharsets.UTF_8);
                 if (request.contains("/api/image") || request.contains("/api/clip/image")) {
@@ -210,11 +289,28 @@ public class AppTest {
             }
         }
 
+        private static String line(InputStream in) throws IOException {
+            StringBuilder line = new StringBuilder();
+            for (int c = in.read(); c >= 0 && c != '\n'; c = in.read()) if (c != '\r') line.append((char) c);
+            return line.toString();
+        }
+
+        /** Un envoi dont la taille n'est pas annoncée : des morceaux, chacun précédé de la sienne. */
+        private static byte[] chunks(InputStream in) throws IOException {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            for (int n = Integer.parseInt(line(in), 16); n > 0; n = Integer.parseInt(line(in), 16)) {
+                for (int i = 0; i < n; i++) out.write(in.read());
+                line(in);
+            }
+            line(in);
+            return out.toByteArray();
+        }
+
         private static final String STATE = "{\"sounds\":["
                 + "{\"id\":\"a\",\"name\":\"Bip\",\"color\":\"#4f46e5\",\"favorite\":true,\"img\":\"x\",\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false},"
                 + "{\"id\":\"b\",\"name\":\"Bell\",\"color\":\"#16a34a\",\"favorite\":false,\"v\":\"1\",\"gain\":0.5,\"loop\":false,\"keep\":false}"
                 + "],\"clips\":[{\"id\":\"c\",\"v\":\"1\",\"title\":\"Bravo\",\"style\":\"\",\"kept\":true,\"from\":null}"
-                + "],\"playing\":[],\"in_room\":false,\"stop_previous\":true,\"room\":{\"members\":[],\"target\":null}}";
+                + "],\"playing\":[],\"in_room\":true,\"stop_previous\":true,\"room\":{\"members\":[{\"id\":\"z\",\"name\":\"Kev\"}],\"target\":null}}";
 
         /** Une image de 2 × 2 pixels. */
         private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP476AARAwQCgAp7gV9rRjazwAAAABJRU5ErkJggg==";

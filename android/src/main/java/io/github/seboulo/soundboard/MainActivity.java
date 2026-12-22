@@ -13,6 +13,8 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -29,8 +31,14 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * La page du téléphone (ui/phone.html), rangée dans l'appli pour s'ouvrir même
@@ -41,8 +49,15 @@ public class MainActivity extends Activity {
     /** Domaine réservé par Google à cet usage : il ne mène nulle part sur Internet. */
     static final String HOST = "appassets.androidplatform.net";
 
+    private static final int CHOOSE_FILE = 1;
+
     WebView web;
     private volatile Pc pc;
+    private final AtomicBoolean searching = new AtomicBoolean();
+    /** La page attend un fichier de la galerie. */
+    private ValueCallback<Uri[]> chooser;
+    /** Le dernier fichier choisi : la page demande son envoi, l'appli le joint. */
+    private volatile Uri chosen;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -58,6 +73,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Files());
         web.addJavascriptInterface(new Bridge(), "Appli");
         setContentView(web);
         pc = Pc.parse(prefs().getString("pc", null));
@@ -79,6 +95,16 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("goBack()", closed -> {
             if (!"true".equals(closed)) moveTaskToBack(true);
         });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != CHOOSE_FILE || chooser == null) return;
+        Uri file = result == RESULT_OK && data != null ? data.getData() : null;
+        if (file != null) chosen = file;
+        chooser.onReceiveValue(file == null ? null : new Uri[] {file});
+        chooser = null;
     }
 
     @Override
@@ -124,9 +150,45 @@ public class MainActivity extends Activity {
             say("Ce n'est pas le QR code de la soundboard");
             return;
         }
+        keep(found);
+        open();
+    }
+
+    private void keep(Pc found) {
         pc = found;
         prefs().edit().putString("pc", found.link()).apply();
-        open();
+    }
+
+    /** Le PC ne répond plus : il a peut-être changé d'adresse. */
+    private void findPc() {
+        Pc lost = pc;
+        if (lost == null || !searching.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                Pc found = lost.search(addresses());
+                runOnUiThread(() -> {
+                    // Relié à un autre PC entre-temps, ou appli fermée.
+                    if (found == null || pc != lost || isDestroyed()) return;
+                    keep(found);
+                    web.evaluateJavascript("refresh()", null);
+                });
+            } catch (IOException | InterruptedException e) {
+                // Pas de réseau : la page redemandera.
+            } finally {
+                searching.set(false);
+            }
+        }).start();
+    }
+
+    /** Les adresses du téléphone sur ses réseaux. */
+    private static List<String> addresses() throws IOException {
+        List<String> found = new ArrayList<>();
+        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                if (address instanceof Inet4Address) found.add(address.getHostAddress());
+            }
+        }
+        return found;
     }
 
     /** Cache les barres d'Android pendant un extrait. */
@@ -158,9 +220,11 @@ public class MainActivity extends Activity {
     private WebResourceResponse forward(WebResourceRequest request) {
         Pc target = pc;
         Uri url = request.getUrl();
-        try {
+        // Android ne donne pas à l'appli ce que la page envoie : le fichier est relu ici.
+        Uri file = "/api/clip/upload".equals(url.getPath()) ? chosen : null;
+        try (InputStream upload = file == null ? null : getContentResolver().openInputStream(file)) {
             if (target == null) throw new IOException("aucun PC");
-            HttpURLConnection c = target.send(request.getMethod(), url.getEncodedPath() + "?" + url.getEncodedQuery());
+            HttpURLConnection c = target.send(request.getMethod(), url.getEncodedPath() + "?" + url.getEncodedQuery(), upload);
             int status = c.getResponseCode();
             // Une redirection ne vient pas de la soundboard (portail d'un Wi-Fi public…).
             if (status >= 300 && status < 400) throw new IOException("redirection");
@@ -179,6 +243,32 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void fullScreen(boolean on) {
             runOnUiThread(() -> MainActivity.this.fullScreen(on));
+        }
+
+        @JavascriptInterface
+        public void findPc() {
+            MainActivity.this.findPc();
+        }
+    }
+
+    private class Files extends WebChromeClient {
+        /** « Choisir une photo ou une vidéo » : la galerie d'Android, sans autorisation à donner. */
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (chooser != null) chooser.onReceiveValue(null);
+            chooser = callback;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
+            try {
+                startActivityForResult(pick, CHOOSE_FILE);
+            } catch (ActivityNotFoundException e) {
+                chooser = null;
+                say("Aucune galerie sur ce téléphone");
+                return false;
+            }
+            return true;
         }
     }
 
