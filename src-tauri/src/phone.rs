@@ -473,12 +473,19 @@ mod tests {
     /// Un réglage changé ne doit pas déplacer la page sur un autre port.
     #[test]
     fn restarts_on_the_same_port() {
+        use std::io::{Read, Write};
         let start = |port| PhoneServer::start(port, "abc123".into(), Arc::new(|_| Ok(Reply::Json(Value::Null))));
         let mut phone = start(0).unwrap();
         let port = phone.port;
         for _ in 0..20 {
             drop(phone);
             phone = start(port).unwrap();
+            // Et c'est bien le nouveau qui répond, dès la première demande.
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "GET /api/state?t=abc123 HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         }
     }
 
