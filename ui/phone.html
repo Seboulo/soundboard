@@ -124,6 +124,16 @@
     .seg button.on { background: var(--accent); color: #fff; }
     #where { margin-bottom: 8px; }
     .sync { margin: -2px 0 8px; font-size: 13px; color: var(--muted); }
+    .link { border: 0; background: none; padding: 0 4px; font: inherit; font-weight: 600; color: var(--accent); }
+    .pair { margin: 8px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .pair h2 { margin: 0; font-size: 18px; }
+    .pair ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+    .pair input {
+      flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--panel);
+      border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; user-select: text;
+    }
+    a.btn { text-decoration: none; }
+    .notice .row { margin-top: 8px; flex-wrap: wrap; }
     .row { display: flex; gap: 8px; }
     .btn { border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; background: var(--panel); color: var(--text); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -154,7 +164,7 @@
       <button type="button" data-where="pc">Sur le PC</button>
       <button type="button" data-where="here">Sur ce téléphone</button>
     </div>
-    <p class="sync" id="sync" hidden></p>
+    <p class="sync" id="sync-line" hidden><span id="sync"></span> <button type="button" class="link" id="relink" hidden>Relier au PC</button></p>
     <label class="room" id="room" hidden>👥 Jouer <select id="target"></select></label>
     <nav class="tabs" id="tabs"></nav>
   </header>
@@ -167,6 +177,23 @@
     <span><b>Garde-la sous la main</b><small>Menu du navigateur → « Ajouter à l'écran d'accueil » : tu l'ouvriras d'un seul appui.</small></span>
     <button type="button" class="x" id="home-tip-x" aria-label="Fermer">✕</button>
   </div>
+  <div class="notice" id="app-tip" hidden>
+    <span>📲</span>
+    <span><b>L'appli Android</b><small>Elle garde tes sons dans le téléphone et les joue partout, même quand le PC est éteint.</small>
+      <span class="row"><a class="btn" id="app-get">1. Installer</a><a class="btn primary" id="app-pair">2. Relier à ce PC</a></span></span>
+    <button type="button" class="x" id="app-tip-x" aria-label="Fermer">✕</button>
+  </div>
+  <section class="pair" id="pair" hidden>
+    <h2>Relier l'appli à ton PC</h2>
+    <ol>
+      <li>Sur le PC, ouvre la soundboard : Réglages → Téléphone, et active l'option.</li>
+      <li>Scanne le QR code avec l'appareil photo du téléphone (même réseau que le PC).</li>
+      <li>Sur la page qui s'ouvre, appuie sur « Relier à ce PC ».</li>
+    </ol>
+    <small class="lbl">Ou colle ici l'adresse affichée sous le QR code :</small>
+    <div class="row"><input id="pair-url" type="url" placeholder="http://192.168…" autocomplete="off"><button type="button" class="btn primary" id="pair-ok">Relier</button></div>
+    <button type="button" class="btn" id="pair-back" hidden>Retour aux sons</button>
+  </section>
   <main id="grid"></main>
   <div class="error" id="error" hidden></div>
   <footer>
@@ -203,6 +230,10 @@
   <script>
     "use strict";
     const token = new URLSearchParams(location.search).get("t") || "";
+    // La même page sert dans le navigateur (servie par le PC) et dans l'appli
+    // Android (rangée dans l'appli, donc ouverte même sans le PC).
+    const APP = location.hostname === "appassets.androidplatform.net";
+    const APK = "https://github.com/Seboulo/soundboard/releases/latest/download/Soundboard.apk";
     const FAV = "\u0000fav";
     let sounds = [];
     let room = { members: [], target: null };
@@ -239,8 +270,8 @@
 
     // ---------- Jouer sur ce téléphone ----------
     // Les sons sont copiés du PC, puis joués ici : rien ne part dans Discord.
-    let here = false;
-    try { here = localStorage.getItem("where") === "here"; } catch {}
+    let here = APP;
+    try { here = (localStorage.getItem("where") || (APP ? "here" : "pc")) === "here"; } catch {}
     let stopPrevious = false;
     const local = new Map(); // id → lecture en cours (ou en préparation)
     let ctx = null;
@@ -263,21 +294,34 @@
       const r = await fetch(`/api/sound?${new URLSearchParams({ t: token, id: s.id })}`, { cache: "no-store" });
       if (!r.ok) {
         const e = new Error((await r.json().catch(() => ({}))).error || `erreur ${r.status}`);
-        e.refused = true;
+        // 400 et 404 : le PC répond, mais n'a pas ce son. Le reste : PC parti.
+        e.refused = r.status === 400 || r.status === 404;
         throw e;
       }
       return r.arrayBuffer();
     }
     async function soundData(s) {
-      const saved = await store("readonly").then((st) => request(st.get(keyOf(s)))).catch(() => null);
-      return saved || download(s);
+      const find = (key) => store("readonly").then((st) => request(st.get(key))).catch(() => null);
+      const saved = await find(keyOf(s));
+      if (saved) return saved;
+      try {
+        return await download(s);
+      } catch (e) {
+        // Son modifié mais pas encore recopié : l'ancienne copie vaut mieux que rien.
+        const old = await find(IDBKeyRange.bound(`${s.id}:`, `${s.id}:\uffff`));
+        if (old) return old;
+        throw e.refused ? e : new Error("Ce son n'est pas encore copié et le PC ne répond pas");
+      }
     }
+    const forget = (key) => store("readwrite").then((st) => request(st.delete(key)));
 
     let syncing = false;
     let noStore = false;
+    const NO_STORE = "Pas assez de place pour copier les sons : ils sont lus depuis le PC";
     const refused = new Set(); // sons que le PC n'a pas pu donner
     /** Copie les sons nouveaux ou modifiés et oublie ceux qui ont disparu. */
     async function sync() {
+      if (noStore) $("sync").textContent = NO_STORE;
       if (!here || syncing || noStore) return;
       syncing = true;
       try {
@@ -286,8 +330,9 @@
           have = new Set(await store("readonly").then((st) => request(st.getAllKeys())));
         } catch { noStore = true; }
         if (noStore) return;
-        const wanted = new Set(sounds.map(keyOf));
-        for (const key of have) if (!wanted.has(key)) await store("readwrite").then((st) => request(st.delete(key)));
+        const idOf = (key) => key.slice(0, key.lastIndexOf(":"));
+        const ids = new Set(sounds.map((s) => s.id));
+        for (const key of have) if (!ids.has(idOf(key))) await forget(key);
         const missing = sounds.filter((s) => !have.has(keyOf(s)) && !refused.has(keyOf(s)));
         const total = sounds.length;
         let done = total - missing.length;
@@ -305,6 +350,8 @@
           try {
             await store("readwrite").then((st) => request(st.put(data, keyOf(s))));
           } catch { noStore = true; return; } // téléphone plein : on lira depuis le PC
+          // L'ancienne version ne part qu'une fois la nouvelle copiée.
+          for (const key of have) if (idOf(key) === s.id) await forget(key);
           done++;
         }
         const failed = sounds.filter((s) => refused.has(keyOf(s))).length;
@@ -313,7 +360,7 @@
         showError(e.message);
       } finally {
         syncing = false;
-        if (noStore) $("sync").textContent = "Pas assez de place pour copier les sons : ils sont lus depuis le PC";
+        if (noStore) $("sync").textContent = NO_STORE;
       }
     }
 
@@ -364,13 +411,21 @@
         if (p.cancelled) return;
         stopLocal(s.id);
         render();
-        showError(e instanceof TypeError ? "Ce son n'est pas encore copié et le PC ne répond pas" : e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire ce fichier" : e.message);
+        showError(e.name === "NotSupportedError" ? "Ce téléphone ne sait pas lire ce fichier" : e.message);
       }
     }
 
     function showWhere() {
       document.querySelectorAll("#where button").forEach((b) => b.classList.toggle("on", (b.dataset.where === "here") === here));
-      $("sync").hidden = $("offline-here").hidden = !here;
+      $("sync-line").hidden = $("offline-here").hidden = !here;
+      showOffline();
+    }
+    /** PC injoignable. Dans l'appli, c'est normal loin de chez soi : une ligne suffit. */
+    function showOffline() {
+      const gone = fails >= 2;
+      $("offline").hidden = !gone || (APP && here);
+      $("relink").hidden = !(APP && gone);
+      if (APP && here && gone) $("sync").textContent = "PC absent, sons gardés dans le téléphone.";
     }
     document.querySelectorAll("#where button").forEach((b) => (b.onclick = () => {
       here = b.dataset.where === "here";
@@ -432,12 +487,17 @@
 
     let last = "";
     let fails = 0;
+    let refreshing = false;
     async function refresh() {
+      if (refreshing || (APP && !token)) return;
+      refreshing = true;
       try {
         const state = await api("/api/state");
+        // Sur un autre réseau, un autre appareil peut répondre à l'adresse du PC.
+        if (!Array.isArray(state.sounds)) throw new Error("réponse inattendue");
         fails = 0;
         $("dot").classList.remove("off");
-        $("offline").hidden = true;
+        showOffline();
         const key = JSON.stringify(state);
         if (key === last) return sync();
         last = key;
@@ -446,13 +506,17 @@
         inRoom = state.in_room;
         playing = new Set(state.playing);
         room = state.room || room;
+        if (APP) try { localStorage.setItem("state", JSON.stringify({ sounds, stop_previous: stopPrevious })); } catch {}
         renderRoom();
         render();
         sync();
       } catch (e) {
         $("dot").classList.add("off");
         // Un raté passe inaperçu ; au deuxième, on explique quoi vérifier.
-        if (++fails >= 2) $("offline").hidden = false;
+        fails++;
+        showOffline();
+      } finally {
+        refreshing = false;
       }
     }
 
@@ -646,20 +710,63 @@
       $("ctitle").value = "";
     });
 
-    // Astuce « écran d'accueil » : pas dans l'appli posée sur l'écran d'accueil, ni une fois fermée.
+    // Astuces du navigateur : l'appli sur Android, l'écran d'accueil ailleurs.
+    const android = /Android/i.test(navigator.userAgent);
     const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-    let tipSeen = false;
-    try { tipSeen = !!localStorage.getItem("homeTip"); } catch {}
-    $("home-tip").hidden = standalone || tipSeen;
-    $("home-tip-x").onclick = () => {
-      $("home-tip").hidden = true;
-      try { localStorage.setItem("homeTip", "1"); } catch {}
+    function tip(id, storage, show) {
+      let seen = false;
+      try { seen = !!window[storage].getItem(id); } catch {}
+      $(id).hidden = !show || seen;
+      $(`${id}-x`).onclick = () => {
+        $(id).hidden = true;
+        try { window[storage].setItem(id, "1"); } catch {}
+      };
+    }
+    tip("home-tip", "localStorage", !APP && !android && !standalone);
+    // Revient à chaque visite : il sert aussi à relier l'appli à nouveau.
+    tip("app-tip", "sessionStorage", !APP && android);
+    $("app-get").href = APK;
+    const pairLink = `pair?url=${encodeURIComponent(`${location.origin}/?t=${token}`)}`;
+    // Appli pas encore installée : le navigateur la télécharge.
+    $("app-pair").href = `intent://${pairLink}#Intent;scheme=soundboard;package=io.github.seboulo.soundboard;S.browser_fallback_url=${encodeURIComponent(APK)};end`;
+
+    // ---------- Appli Android ----------
+    function showPair(open) {
+      $("pair").hidden = !open;
+      $("grid").hidden = $("tabs").hidden = $("where").hidden = open;
+      document.querySelector("footer").hidden = open;
+      $("pair-back").hidden = !token;
+      if (open) $("sync-line").hidden = $("offline").hidden = true;
+      else showWhere();
+    }
+    $("relink").onclick = () => showPair(true);
+    $("pair-back").onclick = () => showPair(false);
+    $("pair-ok").onclick = () => {
+      const url = $("pair-url").value.trim();
+      if (!/^http:\/\/[\d.]+(:\d+)?\/\?t=\w+$/.test(url)) return showError("Colle l'adresse complète, avec le code après « ?t= »");
+      location.href = `soundboard://pair?url=${encodeURIComponent(url)}`; // reçu par l'appli
     };
+    if (APP) {
+      // Un fichier choisi ne passe pas par l'appli : c'est possible depuis le navigateur.
+      document.querySelector('[data-src="file"]').hidden = true;
+      navigator.storage?.persist?.().catch(() => {});
+      try {
+        const saved = JSON.parse(localStorage.getItem("state") || "null");
+        if (Array.isArray(saved?.sounds)) { sounds = saved.sounds; stopPrevious = saved.stop_previous; }
+      } catch {}
+    }
 
     showWhere();
+    if (APP && !token) showPair(true);
+    if (sounds.length) {
+      $("sync").textContent = "Recherche du PC…";
+      render();
+    }
     refresh();
     // Page en arrière-plan ou écran éteint : on ne demande plus rien au PC.
-    setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+    // PC absent : on ne le cherche plus que toutes les 9 secondes.
+    let tick = 0;
+    setInterval(() => { if (!document.hidden && (fails < 2 || ++tick % 6 === 0)) refresh(); }, 1500);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   </script>
 </body>

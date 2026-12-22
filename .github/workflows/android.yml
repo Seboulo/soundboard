@@ -1,0 +1,80 @@
+name: Appli Android
+
+on:
+  pull_request:
+    paths: ["android/**", "ui/phone.html", ".github/workflows/android.yml"]
+  # Appelé par release.yml, une fois la version publiée.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      # Android refuse une mise à jour signée avec une autre clé : une version
+      # publiée est toujours signée avec le secret ANDROID_KEYSTORE.
+      - name: Clé de signature
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/android.keystore"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/android.keystore" >> "$GITHUB_ENV"
+          elif [ "${{ inputs.release }}" = "true" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE absent : l'appli Android n'est pas jointe à cette version."
+            exit 1
+          else
+            echo "::warning::Secret ANDROID_KEYSTORE absent : APK de test, à désinstaller avant d'installer une version publiée."
+          fi
+
+      - name: Tests et APK
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then
+            cp build/outputs/apk/release/*-release.apk Soundboard.apk
+          else
+            cp build/outputs/apk/debug/*-debug.apk Soundboard.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soundboard-android
+          path: android/Soundboard.apk
+
+      - name: Joindre à la version publiée
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v$(jq -r .version ../src-tauri/tauri.conf.json)" Soundboard.apk --clobber
+
+      # L'appli dans un Android virtuel, avec un faux PC.
+      - name: Accès à KVM
+        if: ${{ !inputs.release }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Essai dans un Android virtuel
+        if: ${{ !inputs.release }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          working-directory: android
+          disable-animations: true
+          script: ./gradlew --no-daemon connectedDebugAndroidTest
