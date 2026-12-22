@@ -49,6 +49,9 @@ public class AppTest {
             // L'image est copiée avec les sons, et l'emoji trouvé d'après le nom.
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
             assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));
+            js(app, "document.querySelectorAll('.pad')[1].click()");
+            shot("a");
+            js(app, "stopAllLocal()");
             play(app, "Bip");
 
             // Une demande longue (récupérer une vidéo) ne bloque pas les autres.
@@ -74,9 +77,19 @@ public class AppTest {
             // Retour ferme le panneau, puis range l'appli.
             js(app, "document.getElementById('status').click()");
             assertEquals("false", js(app, "document.getElementById('pc-sheet').hidden"));
+            shot("b");
             app.onActivity(MainActivity::onBackPressed);
             waitFor(app, "document.getElementById('pc-sheet').hidden", "true");
         }
+    }
+
+    private static void shot(String name) throws Exception {
+        SystemClock.sleep(600);
+        try (android.os.ParcelFileDescriptor f = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                .executeShellCommand("screencap -p /data/local/tmp/" + name + ".png")) {
+            new java.io.FileInputStream(f.getFileDescriptor()).read();
+        }
+        SystemClock.sleep(1_000);
     }
 
     /** Appuie sur un pad : il s'allume, puis s'éteint à la fin du son, sans erreur. */
