@@ -78,7 +78,8 @@
       position: relative; overflow: hidden; height: 96px; display: flex; flex-direction: column; justify-content: space-between;
       align-items: flex-start; padding: 10px 11px; border-radius: 14px; text-align: left; color: var(--ink);
       background: color-mix(in srgb, var(--c) var(--tint-amount), var(--pad-base));
-      border: 1px solid color-mix(in srgb, var(--c) 28%, var(--pad-base));
+      border: 1px solid;
+      border-color: color-mix(in srgb, var(--c) 28%, var(--pad-base)); /* à part : ignoré dans `border` par des WebView un peu anciennes */
     }
     .pad:active { transform: scale(.95); }
     .pad .icon { height: 34px; display: grid; place-items: center; font-size: 26px; line-height: 1; }
