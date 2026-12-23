@@ -96,6 +96,10 @@ fn discord_recording() -> bool {
     let Ok(devices) = DeviceEnumerator::new().and_then(|e| e.get_device_collection(&Direction::Capture)) else {
         return false;
     };
+    // Notre propre micro est toujours une session active : sans l'écarter,
+    // chaque coup d'œil (toutes les 3 s) listait tous les processus de Windows.
+    let me = std::process::id();
+    let mut unknown = Vec::new();
     let count = devices.get_nbr_devices().unwrap_or(0);
     for i in 0..count {
         let Ok(sessions) = devices
@@ -112,12 +116,16 @@ fn discord_recording() -> bool {
             }
             // L'identifiant contient le chemin du programme (…\Discord.exe).
             let id = session.get_session_identifier().unwrap_or_default().to_lowercase();
-            if id.contains("discord") || session.get_process_id().is_ok_and(crate::replay::is_discord) {
+            if id.contains("discord") {
                 return true;
+            }
+            match session.get_process_id() {
+                Ok(pid) if pid != me && pid != 0 => unknown.push(pid),
+                _ => {}
             }
         }
     }
-    false
+    crate::replay::any_discord(&unknown)
 }
 
 #[cfg(not(windows))]

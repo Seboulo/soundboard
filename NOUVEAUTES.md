@@ -1,6 +1,19 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.8.0 :
+- Appli Android : installe « Soundboard.apk » (ci-dessous) sur ton téléphone. Tes sons et tes extraits y sont copiés et se jouent même PC éteint. Relie-la au PC avec le QR code de Réglages > Téléphone. Elle retrouve le PC s'il change d'adresse, envoie une photo ou une vidéo de ta galerie à un pote, et cherche dans tes sons.
+- Télécommande du téléphone : jouer un son sur le haut-parleur du téléphone ou sur le PC, page à poser sur l'écran d'accueil, message clair quand le PC ne répond pas.
+- Ajout par lien : barre d'avancement et ✕ pour annuler. Plusieurs liens collés d'un coup sont ajoutés l'un après l'autre. À l'ajout, tu choisis l'onglet, le nom et l'emoji.
+- Volume d'un son réglable depuis le menu « ⋯ » ou le clic droit, entendu en direct. Le clic droit sur une tuile ouvre ce menu.
+- Plusieurs sons sélectionnés : favori, couleur, volume, export ou suppression en une fois (Annuler remet tout).
+- Barre « En cours » : temps restant et ✕ pour couper chaque son.
+- Raccourci déjà pris : « Le donner à ce son ». Recherche dans les réglages. Emoji et couleur par onglet. Le clic droit sur les onglets de la barre latérale remarche.
+- « Sons joués chez moi » : les 30 derniers sons que tes potes ont joués chez toi, à ajouter en un clic. Volume par pote, de 0 à 150 %.
+- Envoyer : les publications Instagram avec seulement une photo partent comme image.
+- Plus fluide : la recherche reste rapide avec des centaines de sons, le son d'arrivée consomme moins.
+- Corrigé : un appareil du Wi-Fi ne peut plus faire planter l'appli via la télécommande.
+
 Nouveautés de la 3.7.0 :
 - Son d'arrivée : quand tu rejoins un salon vocal Discord, le son choisi part tout seul et tout le monde l'entend. Choisis-le dans Réglages > Sons, ou « ⋯ » sur un son → « Jouer en arrivant dans Discord ».
 - Bip de censure : choisis une touche dans Réglages > Raccourcis. Tant que tu la tiens, ta voix est remplacée par un bip dans Discord.

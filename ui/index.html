@@ -13,6 +13,7 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
       <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/></symbol>
       <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20v-8M12 20V5M19 20v-5"/></symbol>
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
@@ -129,12 +130,20 @@
   <main>
     <div id="selection-bar" class="selection-bar" hidden>
       <span id="selection-count"></span>
+      <button id="selection-all" type="button" class="ghost">Tout sélectionner</button>
       <form id="selection-form" hidden>
         <label for="selection-target">Ranger dans</label>
         <input id="selection-target" list="categories" maxlength="30" placeholder="Nom de l'onglet" autocomplete="off">
         <button class="primary">Ranger</button>
       </form>
-      <button id="selection-cancel" type="button" class="ghost">Annuler</button>
+      <div id="selection-tools" class="selection-tools" hidden>
+        <button type="button" data-sel="fav"><svg class="ico"><use href="#i-star"/></svg><span>Favori</span></button>
+        <button type="button" data-sel="color"><span class="sel-dot" aria-hidden="true"></span>Couleur</button>
+        <button type="button" data-sel="volume"><svg class="ico"><use href="#i-volume"/></svg>Volume</button>
+        <button type="button" data-sel="export"><svg class="ico"><use href="#i-upload"/></svg>Exporter</button>
+        <button type="button" data-sel="delete" class="sel-delete"><svg class="ico"><use href="#i-trash"/></svg>Supprimer</button>
+      </div>
+      <button id="selection-cancel" type="button" class="ghost">Terminé</button>
     </div>
     <div id="grid" class="grid"></div>
     <div id="search-empty" class="empty" hidden>
@@ -329,6 +338,19 @@
 
   <div id="drop-overlay" class="drop-overlay" hidden><p>Lâche tes fichiers pour les ajouter</p></div>
   <div id="toast" class="toast" hidden></div>
+  <!-- Sons en cours : temps restant et ✕ pour en arrêter un seul, quel que soit l'onglet ouvert. -->
+  <div id="now-bar" class="now-bar" role="group" aria-label="Sons en cours" hidden></div>
+
+  <!-- Ajout d'un son par lien : avancement et ✕ pour annuler. Dans la
+       fenêtre « Ajouter » quand elle est ouverte, sinon en bas de l'écran. -->
+  <div id="import-bar" class="import-bar" role="status" hidden>
+    <div class="import-row">
+      <span class="import-label"></span>
+      <span class="import-pct"></span>
+      <button type="button" class="icon ghost import-cancel" title="Annuler l'ajout" aria-label="Annuler l'ajout"><svg class="ico"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="import-track"><div class="import-fill"></div></div>
+  </div>
 
   <!-- Édition d'un son -->
   <dialog id="dlg-sound" class="wide sheet">
@@ -482,6 +504,7 @@
       <header class="set-head"><h2>Réglages</h2></header>
       <div class="set-body">
         <nav class="set-nav">
+          <label class="set-search"><svg class="ico"><use href="#i-search"/></svg><input id="set-search" type="search" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off"></label>
           <button type="button" data-tab="sound" class="on"><svg class="ico"><use href="#i-volume"/></svg> Sons</button>
           <button type="button" data-tab="mic"><svg class="ico"><use href="#i-mic"/></svg> Micro</button>
           <button type="button" data-tab="keys"><svg class="ico"><use href="#i-keyboard"/></svg> Raccourcis</button>
@@ -491,6 +514,7 @@
           <label class="adv-toggle" title="Montre les réglages techniques (filtres du micro, normalisation, clés…)"><input type="checkbox" class="switch" data-action="advanced"> Réglages avancés</label>
         </nav>
         <div class="set-panes">
+        <div id="set-results" class="set-results" hidden></div>
         <section data-pane="sound">
           <h3>Sorties</h3>
           <div class="set-card">
@@ -616,7 +640,7 @@
           <label class="set-row"><span class="txt"><b>Rejouer les 30 dernières secondes</b><small>Crée un son de ce qui vient de se dire.</small></span><input name="replay_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
-          <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (clic droit ou ✎ sur le son). Retour arrière efface un raccourci.</p>
+          <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (✎ sur le son). Retour arrière efface un raccourci.</p>
         </section>
         <section data-pane="friends" hidden>
           <h3>Salon entre potes</h3>
@@ -637,7 +661,7 @@
               </select>
             </label>
             <p class="hint" id="room-state"></p>
-            <div class="set-row"><span class="txt"><b>Bloquer un pote</b><small>Ses sons et ses extraits ne te parviennent plus. Ça ne le prévient pas.</small></span></div>
+            <div class="set-row"><span class="txt"><b>Volume de chaque pote</b><small>Baisse celui qui envoie toujours trop fort : ses sons et ses extraits chez toi. « Bloquer » : plus rien ne te parvient, sans le prévenir.</small></span><button type="button" data-action="played">Sons joués chez moi</button></div>
             <div id="block-list" class="link-list"></div>
           </div>
           <h3>Packs que je suis</h3>
@@ -658,9 +682,10 @@
             <div id="phone-info" class="phone-info" hidden>
               <div id="phone-qr" class="phone-qr"></div>
               <div class="phone-text">
-                <p>Scanne ce QR code avec l'appareil photo de ton téléphone, ou ouvre :</p>
+                <p>Scanne ce QR code avec l'appareil photo de ton téléphone (même Wi-Fi que le PC), ou ouvre :</p>
                 <code id="phone-url"></code>
                 <p class="hint">Au premier lancement, Windows demande d'autoriser l'app sur le réseau : accepte pour les « réseaux privés ». Garde ce lien pour toi : il permet de jouer tes sons.</p>
+                <p class="hint">Sur Android, la page propose aussi l'appli : elle garde tes sons dans le téléphone, même sans le PC. Ailleurs, menu du navigateur → « Ajouter à l'écran d'accueil » pour l'ouvrir d'un seul appui.</p>
                 <button type="button" data-action="phone-token">Nouveau code (invalide l'ancien lien)</button>
               </div>
             </div>
@@ -736,8 +761,11 @@
         <span class="value" id="online-volume-value"></span>
       </label>
       <div id="online-results" class="results"></div>
+      <label class="add-to">Ranger les sons ajoutés dans
+        <select id="online-tab"></select>
+      </label>
       <form id="link-form" class="search-row link-row">
-        <input name="link" type="url" placeholder="🔗 Ou colle un lien YouTube, Instagram, TikTok, X, Spotify, ou un lien direct vers un son (.mp3, .wav…)" autocomplete="off">
+        <textarea name="link" rows="1" placeholder="🔗 Ou colle un ou plusieurs liens : YouTube, Instagram, TikTok, X, Spotify, .mp3…" title="Un lien par ligne, ou séparés par des espaces" autocomplete="off" spellcheck="false"></textarea>
         <button>Ajouter</button>
       </form>
       <p class="hint">Astuce : tu peux aussi copier un lien (YouTube, Instagram, TikTok, X, Spotify ou son) et faire Ctrl+V directement dans la fenêtre principale. Pour les vidéos, l'app télécharge l'outil gratuit yt-dlp la première fois.</p>
@@ -875,6 +903,13 @@
     <form class="form" method="dialog">
       <h2>Nouvel onglet</h2>
       <label>Nom<input name="tab_name" maxlength="30" autocomplete="off" placeholder="Ex. : Mèmes, Musique, Réactions"></label>
+      <div id="tab-look" class="tab-look">
+        <div class="emoji-row">
+          <label>Emoji<input name="tab_emoji" class="emoji-input" maxlength="8" autocomplete="off" placeholder="📁"></label>
+          <div id="tab-emoji-picks" class="emoji-picks"></div>
+        </div>
+        <div class="color-field"><span class="color-lbl">Couleur</span><div id="tab-swatches" class="swatches"></div></div>
+      </div>
       <p class="hint" id="tab-hint"></p>
       <div class="actions">
         <div class="spacer"></div>
@@ -882,6 +917,36 @@
         <button type="submit" class="primary" value="save">Créer</button>
       </div>
     </form>
+  </dialog>
+  <!-- Sons tout juste ajoutés : onglet, nom et emoji, tout de suite -->
+  <dialog id="dlg-added">
+    <form class="form" method="dialog">
+      <h2></h2>
+      <p class="hint" id="added-errors" hidden></p>
+      <label class="add-to">Ranger dans
+        <select id="added-tab"></select>
+      </label>
+      <div id="added-list" class="added-list"></div>
+      <div class="actions">
+        <div class="spacer"></div>
+        <button type="button" data-action="cancel">Plus tard</button>
+        <button type="submit" class="primary" value="save">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- Derniers sons joués chez moi par les potes, et leur volume -->
+  <dialog id="dlg-played">
+    <div class="form">
+      <h2>Sons joués chez toi</h2>
+      <p class="hint">Les 30 derniers sons que tes potes ont lancés chez toi.</p>
+      <div id="played-list" class="link-list played-list"></div>
+      <h3 id="played-volumes-title">Volume de chaque pote</h3>
+      <div id="played-volumes" class="link-list"></div>
+      <div class="actions">
+        <div class="spacer"></div>
+        <button type="button" data-action="close">Fermer</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="dlg-ask" class="ask">
     <form class="form" method="dialog">
@@ -965,6 +1030,7 @@
     </div>
   </dialog>
 
+  <script src="emoji.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

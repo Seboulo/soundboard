@@ -354,6 +354,8 @@ function play(c) {
 function start(c) {
   if (!c) return;
   reset();
+  // Volume choisi pour ce pote (Réglages > Potes), en plus de celui de l'extrait.
+  c.volume = (c.volume ?? 1) * (c.gain ?? 1);
   current = c;
   if (c.ask) ask(c);
   else play(c);

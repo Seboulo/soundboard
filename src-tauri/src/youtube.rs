@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
@@ -256,9 +257,19 @@ const NORMALIZE_LONG_SIDE: u32 = 854;
 /// plus, débit plafonné (30 s font 5 Mo au plus, souvent bien moins). Le passage choisi est coupé ici :
 /// chez le pote, la vidéo commence à 0, sans saut à faire.
 pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, audio, start_s.max(0.0), dur_s.clamp(0.5, 30.0), with_sound, out)
+}
+
+/// Vidéo filmée avec le téléphone, trop lourde pour le salon : mêmes réglages,
+/// ses 80 premières secondes (13 Mo au plus). Le passage se choisit ensuite.
+pub fn shrink_video_args(video: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, None, 0.0, 80.0, true, out)
+}
+
+fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
     let n = NORMALIZE_LONG_SIDE;
-    let start = format!("{:.3}", start_s.max(0.0));
-    let dur = format!("{:.3}", dur_s.clamp(0.5, 30.0));
+    let start = format!("{start_s:.3}");
+    let dur = format!("{dur_s:.3}");
     let mut a: Vec<std::ffi::OsString> = Vec::new();
     let mut push = |x: &str| a.push(x.into());
     for x in ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", &start, "-t", &dur, "-i"] {
@@ -272,7 +283,7 @@ pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f
         }
         a.push(s.into());
     }
-    let scale = format!("scale=w='if(gt(iw\\,ih)\\,min({n}\\,iw)\\,-2)':h='if(gt(iw\\,ih)\\,-2\\,min({n}\\,ih))'");
+    let scale = format!("scale=w='if(gt(iw\\,ih)\\,trunc(min({n}\\,iw)/2)*2\\,-2)':h='if(gt(iw\\,ih)\\,-2\\,trunc(min({n}\\,ih)/2)*2)'");
     let mut push = |x: &str| a.push(x.into());
     push("-map");
     push("0:v:0");
@@ -304,6 +315,56 @@ pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f
 /// `normalize_args`) dans `out`.
 pub fn normalize_clip(ffmpeg_dir: &Path, video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Result<(), String> {
     run_ffmpeg(ffmpeg_dir, normalize_args(video, audio, start_s, dur_s, with_sound, out), out)
+}
+
+/// Son d'un extrait lu par un téléphone : au niveau `lufs` (None : celui
+/// d'origine), puis au volume choisi, sans saturer.
+fn phone_level(lufs: Option<f32>, volume: f32) -> String {
+    let level = lufs.map(|l| format!("loudnorm=I={l}:TP=-1.5:LRA=11,")).unwrap_or_default();
+    // loudnorm passe en 192 kHz : retour à 48 kHz.
+    format!("{level}volume={volume},alimiter=limit=0.9:level=false,aresample=48000")
+}
+
+/// Comme `normalize_args`, pour un téléphone. `passage` : début et durée (s).
+pub fn phone_args(video: &Path, audio: Option<&Path>, passage: (f64, f64), lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut a = normalize_args(video, audio, passage.0, passage.1, true, out);
+    let out = a.pop().expect("le fichier à écrire");
+    a.push("-af".into());
+    a.push(phone_level(lufs, volume).into());
+    a.push(out);
+    a
+}
+
+/// Une photo ou un GIF en vidéo, pour un téléphone : jusqu'au bout de son son
+/// (`sound` : fichier et passage), 6 secondes au moins, comme sur le PC.
+/// `turn` : filtre qui remet la photo à l'endroit.
+pub fn phone_photo_args(image: &Path, turn: &str, sound: Option<(&Path, (f64, f64))>, lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    let gif = image.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+    // Une photo est lue et réduite une seule fois, puis répétée.
+    let (input, repeat, rate): (&[&str], _, _) =
+        if gif { (&["-stream_loop", "-1"], "", ["-fpsmax", "30"]) } else { (&["-noautorotate"], ",loop=-1:1,setpts=N/10/TB", ["-r", "10"]) };
+    let mut a: Vec<std::ffi::OsString> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"].iter().chain(input).map(Into::into).collect();
+    a.push("-i".into());
+    a.push(image.into());
+    if let Some((path, (start, dur))) = sound {
+        a.extend(["-ss", &format!("{start:.3}"), "-t", &format!("{:.3}", dur.clamp(0.5, 30.0)), "-i"].map(Into::into));
+        a.push(path.into());
+    }
+    // Transparence sur fond noir, comme sur le PC ; H.264 veut des côtés pairs.
+    let turn = if turn.is_empty() { String::new() } else { format!("{turn},") };
+    let fit = format!("min(1\\,{PHOTO_LONG_SIDE}/max(iw\\,ih))/2)*2");
+    let vf = format!("{turn}scale=w='trunc(iw*{fit}':h='trunc(ih*{fit}',format=gbrap,premultiply=inplace=1,format=yuv420p{repeat}");
+    a.extend(["-map", "0:v:0", "-vf", &vf, "-c:v", "libx264", "-preset", "faster", "-crf", "24"].map(Into::into));
+    a.extend(rate.map(Into::into));
+    if sound.is_some() {
+        let af = format!("{},apad=whole_dur=6", phone_level(lufs, volume));
+        a.extend(["-map", "1:a:0", "-af", &af, "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-shortest"].map(Into::into));
+    } else {
+        a.extend(["-t", "6"].map(Into::into));
+    }
+    a.extend(["-movflags", "+faststart", "-f", "mp4"].map(Into::into));
+    a.push(out.into());
+    a
 }
 
 /// Plus grand côté d'une photo allégée avant l'envoi (la carte chez le pote
@@ -361,14 +422,16 @@ pub fn frame_args(src: &Path, at_s: f64, out: &Path) -> Vec<std::ffi::OsString> 
 pub fn run_ffmpeg(ffmpeg_dir: &Path, args: Vec<std::ffi::OsString>, out: &Path) -> Result<(), String> {
     let exe = ffmpeg_dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
     let _ = fs::remove_file(out);
+    // Un début après la fin de la vidéo donne un MP4 vide sans erreur ; une
+    // image toute noire, elle, est vraiment petite.
+    let least = if args.iter().any(|a| a == "image2") { 1 } else { 2048 };
     let res = command(&exe)
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("ffmpeg ne démarre pas ({e})"))?;
-    // Un début après la fin de la vidéo donne un MP4 vide sans erreur.
     let size = fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-    if !res.status.success() || size < 2048 {
+    if !res.status.success() || size < least {
         let _ = fs::remove_file(out);
         let err = String::from_utf8_lossy(&res.stderr);
         if err.contains("matches no streams") {
@@ -594,12 +657,106 @@ pub fn worth_retry(err: &str) -> bool {
     ["YouTube", "Instagram", "TikTok", "X"].iter().any(|site| err.starts_with(&format!("{site} : ")))
 }
 
+/// Erreur d'un import arrêté avec ✕ : l'interface ne l'affiche pas comme une panne.
+pub const CANCELLED: &str = "Import annulé";
+
+/// Arrête yt-dlp et ce qu'il a lancé : yt-dlp.exe démarre lui-même un second
+/// processus (et ffmpeg pour convertir), qui survivraient à un simple `kill`.
+fn stop_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Ce que yt-dlp a écrit.
+struct Run {
+    ok: bool,
+    /// Sortie standard sans les lignes d'avancement (titre, légende).
+    printed: String,
+    stderr: String,
+}
+
+/// Lance yt-dlp, envoie l'avancement (0 à 100) à `on_progress` et l'arrête
+/// dès que `cancel` passe à vrai (vérifié toutes les 100 ms) : `None` alors.
+fn run_cancellable(mut cmd: Command, cancel: &AtomicBool, on_progress: &impl Fn(f32)) -> Result<Option<Run>, String> {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
+    let mut stderr = child.stderr.take();
+    let err_reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(e) = stderr.as_mut() {
+            let _ = e.read_to_string(&mut s);
+        }
+        s
+    });
+    let (tx, rx) = channel();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut printed = String::new();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            stop_tree(&mut child);
+            return Ok(None);
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => match progress_of(&line) {
+                Some(p) => on_progress(p),
+                None => {
+                    printed.push_str(&line);
+                    printed.push('\n');
+                }
+            },
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(Some(Run { ok: status.success(), printed, stderr }))
+}
+
 /// Télécharge la piste audio d'une vidéo. Renvoie les données et le titre.
 ///
 /// Sans ffmpeg, seule une piste M4A (AAC) convient, car l'appli la lit
 /// telle quelle. Avec ffmpeg (nouvel essai), n'importe quelle piste est
 /// acceptée puis convertie en M4A : YouTube ne propose pas toujours de M4A.
-pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Path>) -> Result<(Vec<u8>, String), String> {
+/// `on_progress` reçoit l'avancement (0 à 100) ; `cancel` arrête tout
+/// (erreur `CANCELLED`).
+pub fn download_audio(
+    exe: &Path,
+    url: &str,
+    work_dir: &Path,
+    ffmpeg: Option<&Path>,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(f32),
+) -> Result<(Vec<u8>, String), String> {
     let Some(site) = sound_site(url) else {
         return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
@@ -616,34 +773,39 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
             cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"]);
         }
     }
-    let output = cmd
-        .args([
-            "--no-playlist",
-            "--no-warnings",
-            "--quiet",
-            "--no-simulate",
-            "--print",
-            // Instagram : « Video by compte » comme titre ; la légende du
-            // reel donne un nom bien plus parlant.
-            if site == "Instagram" { "%(description,title)s" } else { "title" },
-            "--max-filesize",
-            "60M",
-            "--match-filter",
-            // « <=? » : une vidéo dont le site ne donne pas la durée (souvent
-            // les reels Instagram) passe ; avec « <= », yt-dlp l'ignorait sans
-            // erreur et rien n'était téléchargé. La taille reste plafonnée.
-            &format!("duration <=? {MAX_DURATION_S}"),
-            "-o",
-        ])
-        .arg(work_dir.join("audio.%(ext)s"))
-        // Après « -- », le lien ne peut pas être pris pour une option.
-        .arg("--")
-        .arg(url.trim())
-        .output()
-        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
+    cmd.args([
+        "--no-playlist",
+        "--no-warnings",
+        "--quiet",
+        "--no-simulate",
+        // Avancement, une ligne par étape, sur la sortie standard.
+        "--progress",
+        "--newline",
+        "--progress-template",
+        "download:SBPCT %(progress._percent_str)s",
+        "--print",
+        // Instagram : « Video by compte » comme titre ; la légende du
+        // reel donne un nom bien plus parlant.
+        if site == "Instagram" { "%(description,title)s" } else { "title" },
+        "--max-filesize",
+        "60M",
+        "--match-filter",
+        // « <=? » : une vidéo dont le site ne donne pas la durée (souvent
+        // les reels Instagram) passe ; avec « <= », yt-dlp l'ignorait sans
+        // erreur et rien n'était téléchargé. La taille reste plafonnée.
+        &format!("duration <=? {MAX_DURATION_S}"),
+        "-o",
+    ])
+    .arg(work_dir.join("audio.%(ext)s"))
+    // Après « -- », le lien ne peut pas être pris pour une option.
+    .arg("--")
+    .arg(url.trim());
+    let Some(run) = run_cancellable(cmd, cancel, &on_progress)? else {
+        let _ = fs::remove_dir_all(work_dir);
+        return Err(CANCELLED.into());
+    };
+    if !run.ok {
+        let line = run.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("erreur inconnue");
         let line = line.trim().trim_start_matches("ERROR: ");
         crate::journal::write(&format!("yt-dlp (son) : {line}"));
         if line.contains("does not pass filter") {
@@ -670,7 +832,7 @@ pub fn download_audio(exe: &Path, url: &str, work_dir: &Path, ffmpeg: Option<&Pa
         }
         return Err(format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60));
     };
-    let title = sound_title(&String::from_utf8_lossy(&output.stdout), site);
+    let title = sound_title(&run.printed, site);
     let data = fs::read(&file).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(work_dir);
     Ok((data, title))
@@ -733,6 +895,75 @@ fn progress_of(line: &str) -> Option<f32> {
     line.trim().strip_prefix("SBPCT")?.trim().trim_end_matches('%').trim().parse().ok()
 }
 
+/// Publication Instagram sans vidéo (une ou plusieurs photos) : on prend
+/// alors la photo, avec `instagram_image`.
+pub const NO_VIDEO: &str = "cette publication Instagram n'a pas de vidéo";
+
+fn says_no_video(line: &str) -> bool {
+    line.to_lowercase().contains("there is no video in this post")
+}
+
+/// Image d'une publication Instagram qui n'est qu'une photo (la première,
+/// s'il y en a plusieurs). Renvoie l'image, son extension et la légende.
+pub async fn instagram_image(exe: &Path, url: &str) -> Result<(Vec<u8>, &'static str, String), String> {
+    let mut cmd = command(exe);
+    cmd.args([
+        "--no-warnings",
+        "--ignore-no-formats-error",
+        "--skip-download",
+        "-I",
+        "1",
+        "--print",
+        "thumbnail",
+        "--print",
+        "%(description,title)s",
+        "--",
+    ])
+    .arg(url.trim());
+    let out = tauri::async_runtime::spawn_blocking(move || cmd.output())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let Some(image_url) = instagram_image_url(&printed) else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("").trim_start_matches("ERROR: ");
+        crate::journal::write(&format!("photo Instagram introuvable : {line}"));
+        return Err(if instagram_needs_login(line) {
+            "cette publication est privée ou réservée à ceux qui sont connectés à Instagram : l'appli ne peut prendre que les publications publiques".into()
+        } else {
+            "photo de la publication introuvable : réessaie, ou prends une publication avec une vidéo".into()
+        });
+    };
+    let data = fetch(image_url, 8 * 1024 * 1024).await.map_err(|_| "photo de la publication impossible à télécharger : réessaie".to_string())?;
+    let ext = image_ext(&data).ok_or("la photo de la publication n'est pas dans un format pris en charge")?;
+    let caption: String = printed.lines().skip(1).collect::<Vec<_>>().join("\n");
+    let title = sound_title(&caption, "Instagram");
+    Ok((data, ext, if title == "Son Instagram" { "Photo Instagram".into() } else { title }))
+}
+
+/// Adresse de la photo (première ligne affichée), seulement sur les serveurs
+/// d'images d'Instagram : jamais une autre adresse.
+fn instagram_image_url(printed: &str) -> Option<&str> {
+    let line = printed.lines().next()?.trim();
+    let u = reqwest::Url::parse(line).ok()?;
+    let host = u.host_str()?;
+    (u.scheme() == "https" && ["cdninstagram.com", "fbcdn.net"].iter().any(|d| host.ends_with(&format!(".{d}")))).then_some(line)
+}
+
+/// Extension d'une image d'après ses premiers octets.
+fn image_ext(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if data.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if data.len() > 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
 /// Vidéo entière trop lourde : on peut alors n'en récupérer qu'un passage.
 pub const TOO_BIG: &str = "vidéo trop lourde (8 Mo au plus) : prends une vidéo plus courte";
 
@@ -768,6 +999,7 @@ pub fn download_video(exe: &Path, url: &str, work_dir: &Path, cut: Option<(f64, 
     };
     let title = match run_video(exe, url, work_dir, first, &on_progress) {
         Ok(t) => t,
+        Err(line) if says_no_video(&line) => return Err(NO_VIDEO.into()),
         Err(line) => match explain(&line) {
             Some(why) => return Err(why),
             None => run_video(exe, url, work_dir, Fetch::Simple, &on_progress).map_err(|line| {
@@ -953,6 +1185,35 @@ mod tests {
         assert!(info.contains("avg_frame_rate=30/1"), "{info}");
         let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
         assert!((d - 4.0).abs() < 0.2, "{d}");
+        // Pour le téléphone : même passage, au niveau demandé (sinus à -18 dB).
+        let phone = dir.join("telephone");
+        run_ffmpeg(ff, phone_args(&src, None, (2.0, 4.0), Some(-16.0), 0.5, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).args(["-af", "ebur128", "-f", "null", "-"]).output().unwrap();
+        let log = String::from_utf8_lossy(&probe.stderr).to_string();
+        let lufs: f64 = log.rsplit("I:").next().and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
+        assert!((lufs + 22.0).abs() < 1.5, "{lufs}");
+        assert!(log.contains("48000 Hz") && log.contains("Duration: 00:00:04"), "{log}");
+        // Vidéo entière du téléphone : les 8 secondes y sont.
+        run_ffmpeg(ff, shrink_video_args(&src, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).output().unwrap();
+        assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: 00:00:08"));
+        // Une photo et un GIF, aux côtés impairs : en vidéo, avec un son de
+        // 8 s ou 6 s en silence.
+        let probe = |p: &Path| {
+            let args = ["-v", "error", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "default=nw=1"];
+            String::from_utf8_lossy(&Command::new(ff.join("ffprobe")).args(args).arg(p).output().unwrap().stdout).to_string()
+        };
+        for (name, sound) in [("photo.png", Some((src.as_path(), (0.0, 30.0)))), ("anim.gif", None)] {
+            let image = dir.join(name);
+            let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=301x201:rate=10", "-frames:v", if sound.is_some() { "1" } else { "5" }];
+            assert!(Command::new(bin).args(args).arg(&image).status().unwrap().success());
+            run_ffmpeg(ff, phone_photo_args(&image, "", sound, Some(-16.0), 1.0, &phone), &phone).unwrap();
+            let info = probe(&phone);
+            assert!(info.contains("width=300") && info.contains("height=200"), "{info}");
+            assert_eq!(info.contains("codec_name=aac"), sound.is_some(), "{info}");
+            let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
+            assert!((d - if sound.is_some() { 8.0 } else { 6.0 }).abs() < 0.3, "{d}");
+        }
         // Début après la fin : erreur claire, pas de fichier vide.
         assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &out).is_err());
         assert!(!out.exists());
@@ -1004,6 +1265,41 @@ mod tests {
         assert_eq!(progress_of("SBPCT   42.3%"), Some(42.3));
         assert_eq!(progress_of("SBPCT 100.0%"), Some(100.0));
         assert_eq!(progress_of("Mon titre"), None);
+    }
+
+    #[cfg(unix)]
+    fn shell(script: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_progress_and_keeps_the_title() {
+        let seen = std::sync::Mutex::new(Vec::new());
+        let cancel = AtomicBool::new(false);
+        let run = run_cancellable(shell("echo 'SBPCT  12.0%'; echo 'Mon son'; echo 'SBPCT 100.0%'"), &cancel, &|p| seen.lock().unwrap().push(p))
+            .unwrap()
+            .unwrap();
+        assert!(run.ok);
+        assert_eq!(*seen.lock().unwrap(), vec![12.0, 100.0]);
+        assert_eq!(sound_title(&run.printed, "YouTube"), "Mon son");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_a_long_download() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let run = run_cancellable(shell("echo 'SBPCT 5%'; exec sleep 30"), &cancel, &|_| {}).unwrap();
+        assert!(run.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -1059,6 +1355,15 @@ mod tests {
         assert_eq!(sound_title("NA\n", "Instagram"), "Son Instagram");
         assert_eq!(sound_title("", "TikTok"), "Son TikTok");
         assert_eq!(sound_title(&"a".repeat(100), "X").chars().count(), 60);
+        assert!(says_no_video("[Instagram] BsOGulcndj-: There is no video in this post"));
+        assert!(!says_no_video("[Instagram] abc: This content is unreachable"));
+        assert_eq!(instagram_image_url("https://scontent-iad3-1.cdninstagram.com/v/t51/a.jpg?x=1\nlégende"), Some("https://scontent-iad3-1.cdninstagram.com/v/t51/a.jpg?x=1"));
+        assert_eq!(instagram_image_url("https://evil.com/a.jpg?cdninstagram.com"), None);
+        assert_eq!(instagram_image_url("http://scontent.cdninstagram.com/a.jpg"), None);
+        assert_eq!(instagram_image_url("NA"), None);
+        assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(image_ext(b"<html>"), None);
         assert!(instagram_needs_login("[Instagram] abc: Main webpage is locked behind the login page"));
         assert!(instagram_needs_login("[Instagram] abc: This content is unreachable"));
         assert!(!instagram_needs_login("[Instagram] abc: Unable to download webpage: timed out"));

@@ -375,6 +375,9 @@ pub struct Settings {
     pub clips_mode: String,
     /// Potes bloqués : leurs sons et extraits sont ignorés.
     pub room_blocked: Vec<BlockedFriend>,
+    /// Volume choisi pour chaque pote (sons et extraits qu'il envoie chez
+    /// toi) ; absent : 100 %.
+    pub friend_volumes: Vec<FriendVolume>,
     /// Packs de potes suivis par lien.
     pub subscriptions: Vec<Subscription>,
     /// Onglets que tu partages par lien.
@@ -387,6 +390,16 @@ pub struct BlockedFriend {
     pub id: String,
     /// Nom au moment du blocage (pour la liste des réglages).
     pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FriendVolume {
+    pub id: String,
+    /// Nom au moment du réglage (pour la liste quand il n'est pas en ligne).
+    pub name: String,
+    /// 0 à 1,5 (1 : comme il l'envoie).
+    pub volume: f32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -467,6 +480,7 @@ impl Default for Settings {
             room_accept: true,
             clips_mode: "ask".into(),
             room_blocked: Vec::new(),
+            friend_volumes: Vec::new(),
             subscriptions: Vec::new(),
             published: Vec::new(),
         }
@@ -480,9 +494,51 @@ pub struct Config {
     pub settings: Settings,
     /// Ordre des onglets choisi à la main ; garde aussi les onglets encore vides.
     pub categories: Vec<String>,
+    /// Emoji et couleur de chaque onglet, par nom.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tab_styles: std::collections::BTreeMap<String, TabStyle>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TabStyle {
+    pub emoji: Option<String>,
+    /// « #rrggbb ».
+    pub color: Option<String>,
 }
 
 impl Config {
+    /// Retire ce raccourci à tous les sons, sauf `keep` (« Le donner à ce son »).
+    pub fn free_sound_hotkey(&mut self, hotkey: &str, keep: Option<&str>) {
+        for s in self.sounds.iter_mut().filter(|s| Some(s.id.as_str()) != keep) {
+            if s.hotkey.as_deref() == Some(hotkey) {
+                s.hotkey = None;
+            }
+        }
+    }
+
+    /// Retire ce raccourci aux actions des réglages (tout arrêter, micro…).
+    pub fn free_setting_hotkey(&mut self, hotkey: &str) {
+        let s = &mut self.settings;
+        for slot in [&mut s.stop_hotkey, &mut s.mute_hotkey, &mut s.random_hotkey, &mut s.replay_hotkey, &mut s.bleep_hotkey] {
+            if slot.as_deref() == Some(hotkey) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Un onglet renommé garde son emoji et sa couleur ; regroupé avec un
+    /// autre, c'est l'habillage de cet autre qui reste. Sans nouveau nom
+    /// (onglet supprimé), l'habillage est oublié.
+    pub fn move_tab_style(&mut self, old: &str, new: Option<&str>) {
+        if new == Some(old) {
+            return;
+        }
+        if let (Some(style), Some(new)) = (self.tab_styles.remove(old), new) {
+            self.tab_styles.entry(new.to_string()).or_insert(style);
+        }
+    }
+
     /// Lit la config. Si le fichier est abîmé, il est mis de côté
     /// (`config.corrupt.json`) et la sauvegarde `config.json.bak` est
     /// reprise : la soundboard n'est jamais remplacée par une vide.
@@ -615,6 +671,40 @@ mod tests {
         .unwrap();
         c.settings.master_volume = 0.5;
         c
+    }
+
+    #[test]
+    fn a_hotkey_can_be_taken_from_a_sound_or_a_setting() {
+        let mut c = one_sound();
+        c.sounds.push(Sound { id: "b".into(), ..c.sounds[0].clone() });
+        for s in &mut c.sounds {
+            s.hotkey = Some("F5".into());
+        }
+        c.settings.mute_hotkey = Some("F5".into());
+        c.free_sound_hotkey("F5", Some("b"));
+        c.free_setting_hotkey("F5");
+        assert_eq!(c.sounds[0].hotkey, None);
+        assert_eq!(c.sounds[1].hotkey.as_deref(), Some("F5"));
+        assert_eq!(c.settings.mute_hotkey, None);
+        assert_eq!(c.settings.stop_hotkey.as_deref(), Some("Pause"), "les autres raccourcis restent");
+    }
+
+    #[test]
+    fn a_renamed_tab_keeps_its_look() {
+        let look = |e: &str| TabStyle { emoji: Some(e.into()), color: None };
+        let mut c = Config::default();
+        c.tab_styles.insert("Memes".into(), look("😂"));
+        c.tab_styles.insert("Jeux".into(), look("🎮"));
+        c.move_tab_style("Memes", Some("Mèmes"));
+        assert_eq!(c.tab_styles.get("Mèmes"), Some(&look("😂")));
+        c.move_tab_style("Mèmes", Some("Jeux"));
+        assert_eq!(c.tab_styles.len(), 1);
+        assert_eq!(c.tab_styles.get("Jeux"), Some(&look("🎮")), "regroupé : l'onglet d'arrivée garde le sien");
+        c.move_tab_style("Jeux", None);
+        assert!(c.tab_styles.is_empty());
+        // Une config d'avant n'a pas ces champs.
+        let old: Config = serde_json::from_str(r#"{"sounds":[],"settings":{}}"#).unwrap();
+        assert!(old.tab_styles.is_empty() && old.settings.friend_volumes.is_empty());
     }
 
     #[test]
