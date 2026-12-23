@@ -1,0 +1,368 @@
+// Essaie les gestes de l'interface avec un faux Tauri qui garde un état (sons,
+// onglets, réglages) : volume du menu, sélection, barre « En cours », raccourci
+// repris, recherche dans les réglages, onglets, liens en nombre, sons des potes.
+// Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { chromium } = require('playwright');
+const UI = path.join(__dirname, '..', 'ui');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const SHOTS = process.env.CAPTURES;
+
+// Exécuté dans la page : l'appli côté Rust, en miniature.
+function fakeApp() {
+  const sound = (id, name, more) => ({ id, name, path: `${id}.mp3`, hotkey: null, volume: 1, color: '#4dabf7', start_ms: 0, end_ms: null, category: null, emoji: null, favorite: false, looping: false, plays: 0, analysis: { duration_ms: 4000 }, fx: { speed: 1, pitch: 0, reverse: false, tone: 'normal', echo: 0, fade_in_ms: 0, fade_out_ms: 0 }, ...more });
+  const app = {
+    rev: 1, calls: [], trash: [], listeners: {}, links: 0,
+    config: {
+      sounds: [
+        sound('a', 'Bruh', { category: 'Memes', hotkey: 'F5', color: '#ff6b6b' }),
+        sound('b', 'Airhorn', { category: 'Memes', color: '#ffa94d', favorite: true }),
+        sound('c', 'Rire de fou', { category: 'Memes', color: '#ffd43b' }),
+        sound('d', 'Victoire', { category: 'Jeux', color: '#69db7c' }),
+        sound('e', 'Musique calme', { category: 'Musique', color: '#da77f2', analysis: { duration_ms: 95000 } }),
+        sound('f', 'Applaudissements', { color: '#748ffc' }),
+      ],
+      categories: ['Memes', 'Jeux', 'Musique'],
+      tab_styles: { Jeux: { emoji: '🎮', color: '#69db7c' }, Musique: { emoji: null, color: '#da77f2' } },
+      settings: { room_code: 'ABCD', setup_done: true, mic_enabled: true, stop_hotkey: 'Pause', mute_hotkey: 'F9', master_volume: 0.8, monitor_volume: 0.6, mic_volume: 1, gate_threshold: 0.6, loudness_target: -28, normalize: true, room_blocked: [], subscriptions: [], published: [], friend_volumes: [{ id: 'z', name: 'Tom', volume: 0.5 }] },
+    },
+    played: [
+      { id: 'p1', from: 'Max', title: 'Klaxon italien', at: Date.now() / 1000 - 240, have: false, available: true },
+      { id: 'p2', from: 'Léa', title: 'Bruh', at: Date.now() / 1000 - 3000, have: true, available: true },
+      { id: 'p3', from: 'Max', title: 'Vieux gag', at: Date.now() / 1000 - 5 * 86400, have: false, available: false },
+    ],
+  };
+  window.app = app;
+  app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
+  app.find = (id) => app.config.sounds.find((s) => s.id === id);
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
+  const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
+  const cmds = {
+    room_status: () => ({ on: true, connected: true, members: [{ id: 'm', name: 'Max', gift: true }, { id: 'l', name: 'Léa', gift: true }], target: null }),
+    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
+    edit_sounds: ({ patches }) => {
+      for (const { id, ...p } of patches) {
+        const s = app.find(id);
+        if (p.name?.trim() === '') delete p.name;
+        Object.assign(s, p);
+        for (const k of ['emoji', 'category']) if (s[k] === '') s[k] = null;
+      }
+      return snap();
+    },
+    update_sound: ({ sound: s, takeHotkey }) => {
+      if (takeHotkey) { free(s.hotkey, s.id); for (const k in app.config.settings) if (app.config.settings[k] === s.hotkey) app.config.settings[k] = null; }
+      Object.assign(app.find(s.id), s);
+      return snap();
+    },
+    update_settings: ({ settings, takeHotkeys }) => { Object.assign(app.config.settings, settings); takeHotkeys.forEach((h) => free(h)); return snap(); },
+    remove_sounds: ({ ids }) => { app.trash = app.config.sounds.map((s, i) => [s, i]).filter(([s]) => ids.includes(s.id)); app.config.sounds = app.config.sounds.filter((s) => !ids.includes(s.id)); return snap(); },
+    restore_sound: () => { for (const [s, i] of app.trash) app.config.sounds.splice(i, 0, s); return snap(); },
+    set_category: ({ ids, category }) => { ids.forEach((id) => (app.find(id).category = category || null)); return snap(); },
+    set_tabs: ({ names }) => { app.config.categories = names; return snap(); },
+    set_tab_style: ({ name, emoji, color }) => { app.config.tab_styles[name] = { emoji, color }; return snap(); },
+    rename_tab: ({ old, new: to }) => {
+      app.config.sounds.forEach((s) => { if (s.category === old) s.category = to; });
+      app.config.categories = app.config.categories.map((c) => (c === old ? to : c)).filter(Boolean);
+      if (app.config.tab_styles[old] && to) app.config.tab_styles[to] ??= app.config.tab_styles[old];
+      delete app.config.tab_styles[old];
+      return snap();
+    },
+    set_friend_volume: ({ id, name, volume }) => { const v = app.config.settings.friend_volumes.filter((f) => f.id !== id); app.config.settings.friend_volumes = volume === 1 ? v : [...v, { id, name, volume }]; return snap(); },
+    add_sounds: ({ paths }) => { paths.forEach((p) => add('f' + ++app.links, p.replace(/\..*/, ''))); return snap(); },
+    add_online: ({ name }) => { add('o' + ++app.links, name); return snap(); },
+    search_online: () => [{ name: 'Vine boom', url: 'u1' }, { name: 'Sad trombone', url: 'u2' }],
+    add_from_url: async ({ url }) => {
+      app.now = (app.now ?? 0) + 1; app.most = Math.max(app.most ?? 0, app.now);
+      await new Promise((r) => setTimeout(r, url.includes('lent') ? 1500 : 150));
+      app.now--;
+      if (url.includes('casse')) throw 'ce lien ne mène pas à un fichier audio';
+      add('u' + ++app.links, url.replace(/.*\/|\..*/g, ''));
+      return snap();
+    },
+    add_from_youtube: async () => { await new Promise((r) => setTimeout(r, 150)); return { id: add('y' + ++app.links, 'Vidéo'), snapshot: snap() }; },
+    room_history: () => app.played,
+    add_played: ({ id }) => { const p = app.played.find((x) => x.id === id); p.have = true; return { id: add('s' + ++app.links, p.title), snapshot: snap() }; },
+    get_waveform: () => Array(200).fill(0.5),
+    export_pack: ({ ids }) => ids.length,
+  };
+  window.__TAURI__ = {
+    core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => x },
+    event: { listen: async (name, f) => { (app.listeners[name] ??= []).push(f); return () => {}; } },
+    app: { getVersion: async () => '3.8.0' }, window: { getCurrentWindow: () => ({}) }, webviewWindow: {},
+  };
+}
+
+(async () => {
+  const server = http.createServer((req, res) => {
+    const file = path.join(UI, decodeURIComponent(req.url.split('?')[0]));
+    if (!file.startsWith(UI) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, r));
+  const browser = await chromium.launch();
+  let bad = 0;
+  // Chaque essai a sa page : un échec n'entraîne pas les suivants.
+  const test = async (name, run) => {
+    const p = await browser.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+    p.setDefaultTimeout(4000);
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    try {
+      await p.addInitScript(fakeApp);
+      await p.goto(`http://localhost:${server.address().port}/index.html`);
+      await p.waitForSelector('#grid .pad');
+      const t = {
+        p,
+        sound: (id) => p.evaluate((i) => window.app.find(i), id),
+        config: () => p.evaluate(() => window.app.config),
+        calls: (c) => p.evaluate((n) => window.app.calls.filter((x) => x[0] === n).map((x) => x[1]), c),
+        toast: () => p.textContent('#toast'),
+        shot: (file) => SHOTS && p.screenshot({ path: path.join(SHOTS, file + '.png') }),
+        slide: (sel, v) => p.$eval(sel, (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, v),
+      };
+      await run(t);
+      assert.deepStrictEqual(errs, [], 'erreurs dans la page');
+      console.log(`✓ ${name}`);
+    } catch (e) {
+      bad++;
+      console.log(`✗ ${name}\n  ${String(e.stack || e).split('\n').slice(0, 6).join('\n  ')}${errs.length ? `\n  page : ${errs.join(' | ')}` : ''}`);
+      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'echec.png') }).catch(() => {});
+    }
+    await p.close();
+  };
+  const pad = (id) => `#grid .pad[data-id="${id}"]`;
+  const eventually = async (f, what) => {
+    for (let i = 0; i < 40; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); }
+    assert.fail(what);
+  };
+
+  await Promise.all([
+    test('1. volume dans le menu du clic droit', async ({ p, sound, slide, shot }) => {
+      await p.click(pad('a'), { button: 'right' });
+      assert.strictEqual(await p.isVisible('#dlg-sound'), false, 'le clic droit ouvre le menu, pas la fiche');
+      await slide('.ctx-volume input', 1.4);
+      await eventually(async () => (await sound('a')).volume === 1.4, 'volume enregistré');
+      assert.match(await p.textContent('.ctx-volume b'), /140 % · amplifié/);
+      await shot('menu-volume');
+      await p.click('#ctx-menu >> text=Modifier…');
+      assert.strictEqual(await p.isVisible('#dlg-sound'), true);
+    }),
+    test('2. plusieurs sons : favori, couleur, volume, export, suppression annulable', async ({ p, config, sound, calls, slide, shot }) => {
+      const order = async () => (await config()).sounds.map((s) => s.id).join('');
+      for (const id of ['a', 'c', 'd']) await p.click(pad(id), { modifiers: ['Control'] });
+      await shot('selection');
+      await p.click('[data-sel="fav"]');
+      await eventually(async () => (await sound('d')).favorite, 'favori');
+      await p.click('[data-sel="color"]');
+      await p.click('.ctx-swatches [data-color="#38d9a9"]');
+      await eventually(async () => (await sound('c')).color === '#38d9a9', 'couleur');
+      await p.click('[data-sel="volume"]');
+      await slide('.ctx-volume input', 0.5);
+      await eventually(async () => (await sound('a')).volume === 0.5, 'volume');
+      assert.strictEqual((await sound('b')).volume, 1, 'les autres ne bougent pas');
+      await p.keyboard.press('Escape');
+      await p.click('[data-sel="export"]');
+      assert.deepStrictEqual((await calls('export_pack'))[0].ids, ['a', 'c', 'd']);
+      await p.click('[data-sel="delete"]');
+      await p.click('#dlg-ask button[value=delete]');
+      await eventually(async () => (await order()) === 'bef', 'supprimés');
+      await p.click('#toast button');
+      await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
+    }),
+    test('2 bis. tout sélectionner', async ({ p }) => {
+      await p.click('#btn-more');
+      await p.click('#btn-select');
+      await p.click('#selection-all');
+      assert.match(await p.textContent('#selection-count'), /6 sons/);
+      assert.strictEqual(await p.isVisible('#selection-all'), false);
+      await p.click('#selection-cancel');
+      assert.strictEqual(await p.isVisible('#selection-bar'), false);
+    }),
+    test('3. barre « En cours »', async ({ p, calls, shot }) => {
+      const play = (list) => p.evaluate((l) => window.app.emit('playing', l), list);
+      await play([{ id: 'a', elapsed_ms: 100, duration_ms: 4000, looping: false }]);
+      assert.strictEqual(await p.isVisible('#now-bar'), false, 'pas de clignotement au départ');
+      await play([{ id: 'a', elapsed_ms: 700, duration_ms: 900, looping: false }, { id: '__preview', elapsed_ms: 900, duration_ms: 9000, looping: false }]);
+      assert.strictEqual(await p.isVisible('#now-bar'), false, 'ni son très court, ni pré-écoute');
+      await p.evaluate(() => window.app.emit('room-played', ['Max', 'Klaxon', 'salon-1']));
+      await play([{ id: 'e', elapsed_ms: 12000, duration_ms: 95000, looping: false }, { id: 'b', elapsed_ms: 10, duration_ms: 4000, looping: true }, { id: 'salon-1', elapsed_ms: 900, duration_ms: null, looping: false }]);
+      const chips = await p.$$eval('.now-chip', (l) => l.map((c) => c.textContent));
+      assert.strictEqual(chips.length, 3);
+      assert.match(chips[0], /Musique calme1:23/);
+      assert.match(chips[1], /Airhornen boucle/);
+      assert.match(chips[2], /Klaxon \(Max\)/);
+      await p.click('.tab:has-text("Jeux")');
+      await shot('en-cours');
+      await p.click('.now-chip:has-text("Airhorn") button');
+      assert.deepStrictEqual(await calls('stop_sound'), [{ id: 'b' }]);
+      await play([]);
+      assert.strictEqual(await p.isVisible('#now-bar'), false);
+    }),
+    test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
+      // Depuis le menu : F5 est à « Bruh ».
+      await p.click(pad('b'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Choisir un raccourci');
+      await p.keyboard.press('F5');
+      await shot('raccourci-repris');
+      await p.click('#dlg-ask >> text=Le donner à ce son');
+      await eventually(async () => (await sound('b')).hotkey === 'F5', 'donné');
+      assert.strictEqual((await sound('a')).hotkey, null);
+      // Depuis la fiche : F9 coupe le micro.
+      await p.click(pad('c'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Modifier…');
+      await p.focus('#dlg-sound [name=hotkey]');
+      await p.keyboard.press('F9');
+      await p.click('#dlg-sound .hotkey-msg button');
+      assert.match(await p.textContent('#dlg-sound .hotkey-msg'), /Couper le micro.*n'aura plus/);
+      await p.click('#dlg-sound button[value=save]');
+      await eventually(async () => (await sound('c')).hotkey === 'F9', 'enregistré');
+      assert.strictEqual((await config()).settings.mute_hotkey, null);
+      // Depuis les réglages : F5 revient à « Son au hasard ».
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=keys]');
+      await p.focus('[name=random_hotkey]');
+      await p.keyboard.press('F5');
+      await p.click('#dlg-settings .hotkey-msg button');
+      await p.click('#dlg-settings button[value=save]');
+      await eventually(async () => (await config()).settings.random_hotkey === 'F5', 'réglage enregistré');
+      assert.strictEqual((await sound('b')).hotkey, null);
+    }),
+    test('4 bis. raccourci en double sans le reprendre : rien n’est retiré', async ({ p, sound }) => {
+      await p.click(pad('b'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Choisir un raccourci');
+      await p.keyboard.press('F5');
+      await p.click('#dlg-ask >> text=Annuler');
+      assert.strictEqual((await sound('a')).hotkey, 'F5');
+      assert.strictEqual((await sound('b')).hotkey, null);
+    }),
+    test('5. chercher un réglage', async ({ p, calls, shot }) => {
+      await p.click('#btn-settings');
+      await p.fill('#set-search', 'bip');
+      assert.match(await p.textContent('#set-results button'), /Bip de censure.*Raccourcis/);
+      await p.fill('#set-search', 'casque');
+      await shot('reglages-recherche');
+      await p.keyboard.press('Enter');
+      assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Entrée n’enregistre pas');
+      assert.strictEqual((await calls('update_settings')).length, 0);
+      assert.strictEqual(await p.isVisible('[name=monitor_device]'), true);
+      // Un réglage avancé caché est montré.
+      await p.fill('#set-search', 'VOIX LOINTAINES');
+      await p.click('#set-results button');
+      assert.strictEqual(await p.isVisible('[name=far_voices]'), true);
+      await p.fill('#set-search', 'zzz');
+      assert.match(await p.textContent('#set-results'), /Aucun réglage/);
+      await p.keyboard.press('Escape');
+      assert.strictEqual(await p.inputValue('#set-search'), '');
+      assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Échap vide d’abord la recherche');
+    }),
+    test('6. emoji et couleur d’un onglet', async ({ p, config, shot }) => {
+      await shot('onglets-avant');
+      await p.click('.tab:has-text("Memes")', { button: 'right' });
+      await p.click('#ctx-menu >> text=Modifier « Memes »');
+      await p.click('#tab-emoji-picks button:has-text("😂")');
+      await p.click('#tab-swatches [data-color="#ffa94d"]');
+      await p.fill('[name=tab_name]', 'Mèmes');
+      await shot('onglet-modifier');
+      await p.click('#dlg-tab button[value=save]');
+      await eventually(async () => (await config()).tab_styles['Mèmes']?.emoji === '😂', 'habillage gardé');
+      assert.strictEqual((await config()).tab_styles['Mèmes'].color, '#ffa94d');
+      await p.waitForSelector('.tab:has-text("Mèmes") .tab-badge:has-text("😂")');
+      await p.waitForTimeout(100);
+      await shot('onglets');
+      await p.setViewportSize({ width: 700, height: 640 });
+      await shot('onglets-petite-fenetre');
+    }),
+    test('7. plusieurs liens d’un coup', async ({ p, config, shot }) => {
+      await p.evaluate(() => {
+        const d = new DataTransfer();
+        d.setData('text', 'https://x.fr/un.mp3\nhttps://x.fr/casse.mp3 https://www.youtube.com/watch?v=1\nhttps://x.fr/un.mp3');
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true }));
+      });
+      await p.waitForFunction(() => /2 sur 3/.test(document.querySelector('.import-label').textContent));
+      await p.waitForSelector('#dlg-added[open]');
+      assert.match(await p.textContent('#dlg-added h2'), /2 sons ajoutés/);
+      assert.match(await p.textContent('#added-errors'), /casse\.mp3 : ce lien/);
+      assert.strictEqual(await p.isVisible('#import-bar'), false);
+      assert.strictEqual(await p.evaluate(() => window.app.most), 1, 'l’un après l’autre');
+      await p.click('.added-row:first-child .added-emoji');
+      await shot('sons-ajoutes');
+      await p.click('.added-row .emoji-picks:not([hidden]) button:has-text("🔥")');
+      await p.fill('.added-row:first-child .added-name', 'Premier');
+      await p.selectOption('#added-tab', 'Jeux');
+      await p.click('#dlg-added button[value=save]');
+      await eventually(async () => (await config()).sounds.filter((s) => s.category === 'Jeux').length === 3, 'rangés');
+      const s = (await config()).sounds.find((x) => x.name === 'Premier');
+      assert.strictEqual(s.emoji, '🔥');
+    }),
+    test('7 bis. ✕ garde ce qui est arrivé et arrête la suite', async ({ p, config }) => {
+      await p.click('#btn-online');
+      await p.fill('#link-form textarea', 'https://x.fr/un.mp3 https://x.fr/lent.mp3 https://x.fr/trois.mp3');
+      await p.click('#link-form button');
+      await p.waitForFunction(() => /2 sur 3/.test(document.querySelector('.import-label').textContent));
+      await p.click('.import-cancel');
+      await p.waitForSelector('#dlg-added[open]');
+      assert.match(await p.textContent('#dlg-added h2'), /Son ajouté/);
+      await p.waitForTimeout(1800);
+      assert.strictEqual((await config()).sounds.some((s) => s.name === 'trois'), false);
+    }),
+    test('8. onglet choisi dans la fenêtre « En ligne », et nouvel onglet', async ({ p, config, shot }) => {
+      await p.click('#btn-online');
+      await p.fill('#online-form [name=q]', 'boom');
+      await p.click('#online-form button');
+      await p.selectOption('#online-tab', { label: '＋ Nouvel onglet…' });
+      await p.fill('[name=tab_name]', 'Bruitages');
+      await p.click('#dlg-tab button[value=save]');
+      await p.waitForFunction(() => document.querySelector('#online-tab').value === 'Bruitages');
+      await p.click('#online-results .row:first-child .primary');
+      await eventually(async () => (await config()).sounds.some((s) => s.name === 'Vine boom' && s.category === 'Bruitages'), 'rangé');
+      await shot('en-ligne-onglet');
+      await p.click('#online-results .row:first-child button[title^="Changer"]');
+      assert.strictEqual(await p.inputValue('.added-name'), 'Vine boom');
+      assert.strictEqual(await p.inputValue('#added-tab'), 'Bruitages');
+    }),
+    test('8 bis. fichiers glissés, onglet ouvert, et rien ne remplace une fiche ouverte', async ({ p, config, toast }) => {
+      await p.click('.tab:has-text("Jeux")');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['pouet.mp3', 'tada.wav'] }));
+      await p.waitForSelector('#dlg-added[open]');
+      assert.strictEqual(await p.inputValue('#added-tab'), 'Jeux');
+      await p.click('#dlg-added [data-action=cancel]');
+      assert.strictEqual((await config()).sounds.filter((s) => s.category === 'Jeux').length, 3, '« Plus tard » garde les sons');
+      await p.click(pad('d') + ' .edit:not(.more)', { force: true });
+      await p.fill('#dlg-sound [name=sound_name]', 'En train de changer');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['zut.mp3'] }));
+      await eventually(async () => /1 son ajouté/.test(await toast()), 'annoncé');
+      assert.strictEqual(await p.inputValue('#dlg-sound [name=sound_name]'), 'En train de changer');
+      assert.strictEqual(await p.isVisible('#dlg-added'), false);
+    }),
+    test('9. sons joués chez moi', async ({ p, config, shot }) => {
+      await p.click('#room-pill');
+      await p.click('#room-menu >> text=Sons joués chez moi');
+      await p.waitForSelector('.played-list .link-item');
+      assert.match(await p.textContent('.played-list'), /Klaxon italien.*Max · il y a 4 min.*Déjà chez toi.*Plus disponible/);
+      await shot('sons-joues');
+      await p.click('.played-list >> text=Ajouter chez moi');
+      await eventually(async () => (await config()).sounds.some((s) => s.name === 'Klaxon italien'), 'ajouté');
+      await p.waitForFunction(() => document.querySelectorAll('.played-note').length === 3);
+    }),
+    test('10. volume par pote', async ({ p, config, slide, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=friends]');
+      assert.match(await p.textContent('#block-list'), /Max.*Léa.*Tom.*Hors ligne/);
+      await slide('#block-list .friend-row:has-text("Max") input', 0.4);
+      await eventually(async () => (await config()).settings.friend_volumes.some((f) => f.id === 'm' && f.volume === 0.4), 'enregistré');
+      await p.$eval('#block-list', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('volume-potes');
+      await slide('#block-list .friend-row:has-text("Tom") input', 1);
+      await eventually(async () => (await config()).settings.friend_volumes.length === 1, '100 % : retiré de la liste');
+    }),
+  ]);
+  await browser.close();
+  server.close();
+  if (bad) { console.error(`${bad} essai(s) en échec`); process.exit(1); }
+  console.log('Gestes OK');
+})();

@@ -109,6 +109,10 @@ enum Command {
     /// Coupe (vrai) ou remet (faux) un son dans le casque seulement : ce qui
     /// part dans Discord continue.
     MuteMonitor(String, bool),
+    /// Arrête un son en douceur (✕ de la barre « En cours »).
+    FadeStop(String),
+    /// Nouveau volume d'un son, appliqué tout de suite s'il joue.
+    SoundVolume(String, f32),
     StopPreview,
     SetMicMuted(bool),
     /// Bip de censure : vrai à l'appui de la touche, faux au relâchement.
@@ -204,6 +208,16 @@ impl AudioHandle {
     /// câble) continue de le recevoir.
     pub fn mute_monitor(&self, id: &str, muted: bool) {
         let _ = self.send(Command::MuteMonitor(id.to_string(), muted));
+    }
+
+    /// Arrête un son en douceur, comme un second clic sur sa tuile.
+    pub fn fade_stop(&self, id: &str) {
+        let _ = self.send(Command::FadeStop(id.to_string()));
+    }
+
+    /// Change le volume (0–2) d'un son en cours, sans le relancer.
+    pub fn sound_volume(&self, id: &str, volume: f32) {
+        let _ = self.send(Command::SoundVolume(id.to_string(), volume));
     }
 
     pub fn listen_cable(&self, on: bool) -> Result<(), String> {
@@ -448,6 +462,11 @@ struct Playing {
     voices: Vec<Voice>,
     /// Voix du casque (pas celle du câble), pour la couper seule.
     monitor_voice: Option<usize>,
+    /// Curseur du son au départ : le changer en cours de route joue sur le
+    /// rapport entre les deux.
+    volume: f32,
+    /// Volume de chaque voix au départ.
+    levels: Vec<f32>,
     started: Instant,
     duration_ms: Option<u64>,
     looping: bool,
@@ -901,6 +920,16 @@ impl Engine {
                     }
                 }
             }
+            Command::FadeStop(id) => {
+                self.stop(&id);
+            }
+            Command::SoundVolume(id, volume) => {
+                for p in self.playing.iter().filter(|p| p.id == id && p.volume > 0.0) {
+                    for (voice, level) in p.voices.iter().zip(&p.levels) {
+                        voice.set_volume(level * volume / p.volume);
+                    }
+                }
+            }
             Command::ListenCable(on, reply) => {
                 let _ = reply.send(self.listen_cable(on));
             }
@@ -987,6 +1016,7 @@ impl Engine {
         let fade_target = Some(Arc::new(AtomicU32::new(1.0f32.to_bits())));
         let level = if req.background { crate::mixer::BACKGROUND_LEVEL } else { 1.0 };
         let mut voices = Vec::new();
+        let mut levels = Vec::new();
         let mut monitor_voice = None;
         for (output, out_volume, to_discord) in targets {
             let Some(output) = output else { continue };
@@ -1016,6 +1046,7 @@ impl Engine {
             if !to_discord {
                 monitor_voice = Some(voices.len());
             }
+            levels.push(out_volume * level);
             voices.push(if req.background {
                 output.bus.add_music(source, out_volume * level)
             } else {
@@ -1029,6 +1060,8 @@ impl Engine {
             id: req.id,
             voices,
             monitor_voice,
+            volume: req.volume,
+            levels,
             started: Instant::now(),
             duration_ms: req.duration_ms,
             looping: req.looping,

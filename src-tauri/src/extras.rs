@@ -22,13 +22,54 @@ pub struct Extras {
     tts_turn: AtomicU64,
     /// Dernier son ou extrait envoyé à des potes (pour « Tout arrêter »).
     pub(crate) last_sent: Mutex<Option<Instant>>,
-    /// Son en cours joué de la part de chaque pote.
-    playing_from: Mutex<HashMap<String, String>>,
+    /// Son en cours joué de la part de chaque pote, et le volume auquel il
+    /// l'a envoyé.
+    playing_from: Mutex<HashMap<String, (String, f32)>>,
     /// Mesure du niveau des sons reçus des potes, par empreinte (un son
     /// rejoué n'est pas remesuré : il part tout de suite).
     received_levels: Mutex<HashMap<String, config::Analysis>>,
     /// Sons partagés par des potes, en attente de « Ajouter » (par empreinte).
     gifts: Mutex<HashMap<String, Gift>>,
+    /// Derniers sons joués chez moi par des potes, du plus récent au plus
+    /// ancien (None : pas encore relu sur le disque).
+    played: Mutex<Option<Vec<Played>>>,
+}
+
+/// Nombre de sons gardés dans « Derniers sons joués chez toi ».
+const PLAYED_KEPT: usize = 30;
+
+/// Un son qu'un pote a joué chez moi : qui, quand, et de quoi l'ajouter.
+#[derive(Clone, Serialize, Deserialize)]
+struct Played {
+    id: String,
+    from_id: String,
+    from: String,
+    title: String,
+    /// Secondes depuis 1970.
+    at: u64,
+    hash: String,
+    ext: String,
+    size: u64,
+    start_ms: u64,
+    end_ms: Option<u64>,
+    volume: f32,
+    #[serde(default)]
+    fx: crate::sound_fx::SoundFx,
+    #[serde(default)]
+    cuts: Vec<crate::cuts::Cut>,
+}
+
+/// Ce que l'interface affiche d'un son joué par un pote.
+#[derive(Clone, Serialize)]
+pub struct PlayedInfo {
+    id: String,
+    from: String,
+    title: String,
+    at: u64,
+    /// Déjà dans la soundboard.
+    have: bool,
+    /// Le fichier est encore là : on peut l'ajouter.
+    available: bool,
 }
 
 /// Son qu'un pote nous a partagé : de quoi l'ajouter si on accepte.
@@ -842,6 +883,12 @@ pub async fn accept_gift(app: AppHandle, id: String, keep: bool) -> Result<Optio
     if share::key_of(&data) != id {
         return Err("le fichier reçu est abîmé : demande à ton pote de le repartager".into());
     }
+    add_from_friend(&app, data, gift).await.map(Some)
+}
+
+/// Ajoute à la soundboard un son venu d'un pote, avec sa découpe et ses effets.
+async fn add_from_friend(app: &AppHandle, data: Vec<u8>, gift: Gift) -> Result<AddedSound, String> {
+    let state = app.state::<AppState>();
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
     let (ext, title) = (gift.ext.clone(), gift.title.clone());
@@ -865,7 +912,116 @@ pub async fn accept_gift(app: AppHandle, id: String, keep: bool) -> Result<Optio
         config.sounds.push(sound);
         state.save(&config)?;
     }
-    Ok(Some(AddedSound { id: sid, snapshot: state.snapshot() }))
+    Ok(AddedSound { id: sid, snapshot: state.snapshot() })
+}
+
+// ---------- Derniers sons joués chez moi ----------
+
+fn played_file(state: &AppState) -> PathBuf {
+    state.data_dir().join("salon-joues.json")
+}
+
+/// La liste, relue sur le disque la première fois.
+fn with_played<T>(state: &AppState, f: impl FnOnce(&mut Vec<Played>) -> T) -> T {
+    let mut slot = state.extras.played.lock_ok();
+    let list = slot.get_or_insert_with(|| {
+        fs::read_to_string(played_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    });
+    f(list)
+}
+
+fn note_played(state: &AppState, played: Played) {
+    with_played(state, |list| {
+        push_played(list, played);
+        if let Ok(json) = serde_json::to_string(list) {
+            let _ = fs::write(played_file(state), json);
+        }
+    });
+}
+
+/// Le plus récent en tête. Le même son relancé par le même pote ne remplit
+/// pas la liste : il remonte avec sa nouvelle heure.
+fn push_played(list: &mut Vec<Played>, played: Played) {
+    list.retain(|p| p.from_id != played.from_id || p.hash != played.hash);
+    list.insert(0, played);
+    list.truncate(PLAYED_KEPT);
+}
+
+/// Fichier d'un son reçu, gardé dans le dossier « salon ».
+fn received_path(state: &AppState, hash: &str, ext: &str) -> PathBuf {
+    state.data_dir().join("salon").join(format!("{hash}.{ext}"))
+}
+
+/// Derniers sons joués chez moi par des potes : qui, quoi, quand.
+#[tauri::command]
+pub async fn room_history(app: AppHandle) -> Result<Vec<PlayedInfo>, String> {
+    // Hors du fil de la fenêtre : reconnaître un son lit des fichiers.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let list = with_played(&state, |l| l.clone());
+        list.into_iter()
+            .map(|p| {
+                let have = find_local(&state, &p.hash, p.size).is_some();
+                let available = have || received_path(&state, &p.hash, &p.ext).exists();
+                PlayedInfo { id: p.id, from: p.from, title: p.title, at: p.at, have, available }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// « Ajouter chez moi » un son joué par un pote.
+#[tauri::command]
+pub async fn add_played(app: AppHandle, id: String) -> Result<AddedSound, String> {
+    let state = app.state::<AppState>();
+    let p = with_played(&state, |l| l.iter().find(|p| p.id == id).cloned()).ok_or("ce son n'est plus dans la liste")?;
+    let data = fs::read(received_path(&state, &p.hash, &p.ext))
+        .map_err(|_| "le fichier de ce son a été effacé depuis : demande à ton pote de le rejouer")?;
+    let gift = Gift {
+        from: p.from,
+        have: false,
+        at: p.at,
+        url: String::new(),
+        ext: p.ext,
+        title: if p.title.trim().is_empty() { "Son d'un pote".into() } else { p.title },
+        emoji: None,
+        color: String::new(),
+        start_ms: p.start_ms,
+        end_ms: p.end_ms,
+        volume: p.volume,
+        fx: p.fx,
+        cuts: p.cuts,
+    };
+    add_from_friend(&app, data, gift).await
+}
+
+// ---------- Volume de chaque pote ----------
+
+/// Volume choisi pour ce pote (1 : comme il l'envoie).
+pub(crate) fn friend_volume(state: &AppState, id: &str) -> f32 {
+    state.config.lock_ok().settings.friend_volumes.iter().find(|f| f.id == id).map_or(1.0, |f| f.volume.clamp(0.0, 1.5))
+}
+
+/// Règle le volume d'un pote ; à 100 %, il sort de la liste. Ce qu'il joue en
+/// ce moment suit tout de suite.
+#[tauri::command]
+pub fn set_friend_volume(app: AppHandle, id: String, name: String, volume: f32) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    let volume = if volume.is_finite() { volume.clamp(0.0, 1.5) } else { 1.0 };
+    {
+        let mut config = state.config.lock_ok();
+        let list = &mut config.settings.friend_volumes;
+        list.retain(|f| f.id != id);
+        if (volume - 1.0).abs() > 0.001 {
+            list.push(config::FriendVolume { id: id.clone(), name: name.chars().take(32).collect(), volume });
+        }
+        state.save(&config)?;
+    }
+    if let Some((sound, sent)) = state.extras.playing_from.lock_ok().get(&id) {
+        state.audio.sound_volume(sound, sent * volume);
+    }
+    Ok(state.snapshot())
 }
 
 fn on_room_message(app: &AppHandle, inc: Incoming) {
@@ -927,7 +1083,7 @@ async fn handle_room_message(app: &AppHandle, inc: Incoming) -> Result<(), Strin
             }
             let ext = if AUDIO_EXTENSIONS.contains(&ext.as_str()) { ext } else { "mp3".into() };
             let hash: String = hash.chars().filter(char::is_ascii_hexdigit).take(32).collect();
-            let cache = state.data_dir().join("salon").join(format!("{hash}.{ext}"));
+            let cache = received_path(&state, &hash, &ext);
             // Le son est-il déjà là ? Reçu avant (le plus courant, et sans
             // rien lire), ou dans la soundboard (lu à côté, sans bloquer).
             let local = if cache.exists() {
@@ -980,15 +1136,31 @@ async fn handle_room_message(app: &AppHandle, inc: Incoming) -> Result<(), Strin
             // suivant identique l'arrêtait au lieu de le rejouer.
             let total = sound.analysis.map_or(u64::MAX, |a| a.duration_ms);
             sound.end_ms = Some(end_ms.unwrap_or(total).min(total).min(start_ms.saturating_add(30_000)));
-            sound.volume = volume.clamp(0.0, 2.0);
+            let sent = volume.clamp(0.0, 2.0);
+            sound.volume = sent * friend_volume(&state, &from);
             sound.fx = fx.sanitized();
             sound.cuts = crate::cuts::clean(cuts, start_ms, sound.end_ms.unwrap_or(total));
+            note_played(&state, Played {
+                id: uuid::Uuid::new_v4().simple().to_string(),
+                from_id: from.clone(),
+                from: name.chars().take(32).collect(),
+                title: title.trim().chars().take(80).collect(),
+                at: now_secs(),
+                size: fs::metadata(&sound.path).map_or(size, |m| m.len()),
+                hash,
+                ext,
+                start_ms,
+                end_ms,
+                volume: sent,
+                fx: sound.fx,
+                cuts: sound.cuts.clone(),
+            });
             // Un pote qui renvoie le même son le rejoue depuis le début (on
             // n'arrête pas celui en cours comme un clic sur un pad).
             state.audio.stop(&sound.id);
             state.audio.toggle_detached(play_request(&state, &sound));
-            state.extras.playing_from.lock_ok().insert(from.clone(), sound.id);
-            let _ = app.emit("room-played", (name, title));
+            state.extras.playing_from.lock_ok().insert(from.clone(), (sound.id.clone(), sent));
+            let _ = app.emit("room-played", (name, title, sound.id));
             Ok(())
         }
         Msg::Gift { from, name, hash, title, ext, emoji, color, start_ms, end_ms, volume, fx, cuts, size, .. } => {
@@ -1027,7 +1199,7 @@ async fn handle_room_message(app: &AppHandle, inc: Incoming) -> Result<(), Strin
         }
         Msg::Stop { from, .. } => {
             // Le pote arrête ce qu'il nous a envoyé.
-            if let Some(id) = state.extras.playing_from.lock_ok().remove(&from) {
+            if let Some((id, _)) = state.extras.playing_from.lock_ok().remove(&from) {
                 state.audio.stop(&id);
             }
             clip::close_from(app, &from);
@@ -1110,6 +1282,36 @@ fn trim_cache(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{pack_check_due, trim_silence};
+
+    #[test]
+    fn sounds_played_by_friends_are_listed_latest_first() {
+        let played = |who: &str, hash: &str, at: u64| super::Played {
+            id: format!("{who}{at}"),
+            from_id: who.into(),
+            from: who.into(),
+            title: hash.into(),
+            at,
+            hash: hash.into(),
+            ext: "mp3".into(),
+            size: 1,
+            start_ms: 0,
+            end_ms: None,
+            volume: 1.0,
+            fx: Default::default(),
+            cuts: Vec::new(),
+        };
+        let mut list = Vec::new();
+        for (who, hash, at) in [("max", "a", 1), ("lea", "a", 2), ("max", "b", 3), ("max", "a", 4)] {
+            super::push_played(&mut list, played(who, hash, at));
+        }
+        let ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["max4", "max3", "lea2"], "relancé par le même pote : une seule ligne, remontée");
+        for at in 10..100 {
+            super::push_played(&mut list, played("max", &at.to_string(), at));
+        }
+        assert_eq!(list.len(), super::PLAYED_KEPT);
+        assert_eq!(list[0].at, 99);
+    }
 
     #[test]
     fn followed_packs_are_checked_every_two_hours_across_restarts() {

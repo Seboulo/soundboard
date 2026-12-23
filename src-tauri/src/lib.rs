@@ -89,8 +89,8 @@ struct AppState {
     imports: Mutex<Vec<Arc<AtomicBool>>>,
     /// Dernier son tiré au hasard, pour ne pas retomber dessus deux fois de suite.
     last_random: Mutex<Option<String>>,
-    /// Dernier son supprimé et sa position, pour « Annuler ».
-    trash: Mutex<Option<(Sound, usize)>>,
+    /// Derniers sons supprimés ensemble et leur position, pour « Annuler ».
+    trash: Mutex<Vec<(Sound, usize)>>,
     /// Mode Surprise en marche (jamais au lancement de l'app).
     surprise_on: AtomicBool,
     /// Change à chaque marche / arrêt : l'ancienne attente s'arrête d'elle-même.
@@ -1059,6 +1059,12 @@ fn clean_category(category: Option<String>) -> Option<String> {
         .filter(|c| !c.is_empty())
 }
 
+/// Couleur « #rrggbb » (ou plus courte), rien d'autre : elle finit dans le style de la page.
+fn clean_color(color: String) -> Option<String> {
+    let hex = color.strip_prefix('#')?;
+    (matches!(hex.len(), 3 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(color)
+}
+
 /// Un emoji peut faire plusieurs caractères (drapeaux, couleurs de peau…).
 fn clean_emoji(emoji: Option<String>) -> Option<String> {
     emoji
@@ -1207,9 +1213,14 @@ async fn replace_sound_file(app: AppHandle, id: String) -> Result<Option<Snapsho
 }
 
 #[tauri::command]
-fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound) -> Result<Snapshot, String> {
+fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound, take_hotkey: Option<bool>) -> Result<Snapshot, String> {
     {
         let mut config = state.config.lock_ok();
+        // « Le donner à ce son » : celui (ou l'action) qui avait ce raccourci le perd.
+        if let Some(hk) = sound.hotkey.as_deref().filter(|h| take_hotkey == Some(true) && !h.is_empty()) {
+            config.free_sound_hotkey(hk, Some(&sound.id));
+            config.free_setting_hotkey(hk);
+        }
         let existing = config
             .sounds
             .iter_mut()
@@ -1240,6 +1251,69 @@ fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound) -> Result<
     register_hotkeys(&app);
     measure_segments(app);
     Ok(state.snapshot())
+}
+
+/// Changement d'un son : seuls les champs présents bougent. Un emoji ou un
+/// onglet vide l'enlève.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SoundPatch {
+    id: String,
+    name: Option<String>,
+    emoji: Option<String>,
+    category: Option<String>,
+    color: Option<String>,
+    volume: Option<f32>,
+    favorite: Option<bool>,
+}
+
+impl SoundPatch {
+    fn apply(self, s: &mut Sound) {
+        if let Some(name) = self.name.map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()) {
+            s.name = name;
+        }
+        if let Some(e) = self.emoji {
+            s.emoji = clean_emoji(Some(e));
+        }
+        if let Some(c) = self.category {
+            s.category = clean_category(Some(c));
+        }
+        if let Some(c) = self.color.and_then(clean_color) {
+            s.color = c;
+        }
+        if let Some(v) = self.volume.filter(|v| v.is_finite()) {
+            s.volume = v.clamp(0.0, 2.0);
+        }
+        if let Some(f) = self.favorite {
+            s.favorite = f;
+        }
+    }
+}
+
+/// Change plusieurs sons d'un coup (sélection, sons tout juste ajoutés,
+/// volume du menu « ⋯ »). Un nouveau volume s'entend tout de suite si le son joue.
+#[tauri::command]
+fn edit_sounds(state: State<AppState>, patches: Vec<SoundPatch>) -> Result<Snapshot, String> {
+    {
+        let mut config = state.config.lock_ok();
+        for patch in patches {
+            let Some(sound) = config.sounds.iter_mut().find(|s| s.id == patch.id) else { continue };
+            let volume = patch.volume.is_some();
+            patch.apply(sound);
+            if volume {
+                state.audio.sound_volume(&sound.id, sound.volume);
+            }
+        }
+        state.save(&config)?;
+    }
+    Ok(state.snapshot())
+}
+
+/// Arrête un seul son (✕ de la barre « En cours »), même si les sons partent
+/// en ce moment chez un pote.
+#[tauri::command]
+fn stop_sound(state: State<AppState>, id: String) {
+    state.audio.fade_stop(&id);
 }
 
 /// Fichiers son rangés par l'app mais absents de la soundboard : un
@@ -1400,25 +1474,25 @@ async fn recover_sounds(app: AppHandle, keep: bool) -> Result<(usize, Snapshot),
 /// instant, et l'attente de la corbeille (jusqu'à 0,4 s) figeait la fenêtre
 /// et les raccourcis.
 #[tauri::command]
-async fn remove_sound(app: AppHandle, id: String) -> Result<Snapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || remove_sound_now(&app, id))
+async fn remove_sounds(app: AppHandle, ids: Vec<String>) -> Result<Snapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_sounds_now(&app, &ids))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn remove_sound_now(app: &AppHandle, id: String) -> Result<Snapshot, String> {
+fn remove_sounds_now(app: &AppHandle, ids: &[String]) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
     {
         let mut config = state.config.lock_ok();
-        if let Some(pos) = config.sounds.iter().position(|s| s.id == id) {
-            let sound = config.sounds.remove(pos);
+        let removed = take_sounds(&mut config.sounds, ids);
+        if !removed.is_empty() {
             // Sous Windows, un fichier en cours de lecture ne peut pas être
-            // déplacé ni supprimé : on l'arrête d'abord.
-            state.audio.stop(&sound.id);
-            // Le son précédent de la corbeille part pour de bon.
+            // déplacé ni supprimé : on les arrête d'abord.
+            removed.iter().for_each(|(s, _)| state.audio.stop(&s.id));
+            // Les sons précédents de la corbeille partent pour de bon.
             empty_trash(&state);
-            let trashed = move_to_trash(&state, sound);
-            *state.trash.lock_ok() = Some((trashed, pos));
+            let trashed = removed.into_iter().map(|(s, pos)| (move_to_trash(&state, s), pos)).collect();
+            *state.trash.lock_ok() = trashed;
         }
         state.save(&config)?;
     }
@@ -1426,16 +1500,28 @@ fn remove_sound_now(app: &AppHandle, id: String) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
-/// Remet le dernier son supprimé à sa place (bouton « Annuler »).
+/// Sort ces sons de la liste, chacun avec la place qu'il avait. Les remettre
+/// dans le même ordre, chacun à sa place, refait la liste d'avant.
+fn take_sounds(sounds: &mut Vec<Sound>, ids: &[String]) -> Vec<(Sound, usize)> {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(sounds).into_iter().enumerate().partition(|(_, s)| ids.contains(&s.id));
+    *sounds = kept.into_iter().map(|(_, s)| s).collect();
+    gone.into_iter().map(|(i, s)| (s, i)).collect()
+}
+
+/// Remet les derniers sons supprimés à leur place (bouton « Annuler »).
+/// `id` : un des sons que ce bouton doit ramener.
 #[tauri::command]
 fn restore_sound(app: AppHandle, state: State<AppState>, id: Option<String>) -> Result<Snapshot, String> {
-    let (mut sound, pos) = {
+    let mut sounds = {
         let mut trash = state.trash.lock_ok();
         // Le bouton « Annuler » d'un son ne doit jamais en ramener un autre.
-        if id.is_some() && trash.as_ref().map(|(s, _)| &s.id) != id.as_ref() {
+        if id.is_some_and(|id| !trash.iter().any(|(s, _)| s.id == id)) {
             return Err("Ce son ne peut plus être restauré : seule la dernière suppression s'annule".into());
         }
-        trash.take().ok_or("Rien à restaurer")?
+        if trash.is_empty() {
+            return Err("Rien à restaurer".into());
+        }
+        std::mem::take(&mut *trash)
     };
     let trash = trash_dir(&state);
     let back = |path: &mut PathBuf, home: PathBuf| {
@@ -1448,20 +1534,24 @@ fn restore_sound(app: AppHandle, state: State<AppState>, id: Option<String>) -> 
             }
         }
     };
-    back(&mut sound.path, state.sounds_dir.clone());
-    for img in [&mut sound.image, &mut sound.image_still].into_iter().flatten() {
-        back(img, images_dir(&state));
+    for (sound, _) in &mut sounds {
+        back(&mut sound.path, state.sounds_dir.clone());
+        for img in [&mut sound.image, &mut sound.image_still].into_iter().flatten() {
+            back(img, images_dir(&state));
+        }
     }
     {
         let mut config = state.config.lock_ok();
-        // Un raccourci repris entre-temps par un autre son reste à celui-ci.
-        if let Some(hk) = &sound.hotkey {
-            if config.sounds.iter().any(|s| s.hotkey.as_ref() == Some(hk)) {
-                sound.hotkey = None;
+        for (mut sound, pos) in sounds {
+            // Un raccourci repris entre-temps par un autre son reste à celui-ci.
+            if let Some(hk) = &sound.hotkey {
+                if config.sounds.iter().any(|s| s.hotkey.as_ref() == Some(hk)) {
+                    sound.hotkey = None;
+                }
             }
+            let pos = pos.min(config.sounds.len());
+            config.sounds.insert(pos, sound);
         }
-        let pos = pos.min(config.sounds.len());
-        config.sounds.insert(pos, sound);
         state.save(&config)?;
     }
     register_hotkeys(&app);
@@ -1501,7 +1591,7 @@ fn move_to_trash(state: &AppState, mut sound: Sound) -> Sound {
 
 /// Vide la corbeille (au lancement et à chaque nouvelle suppression).
 fn empty_trash(state: &AppState) {
-    state.trash.lock_ok().take();
+    state.trash.lock_ok().clear();
     let _ = fs::remove_dir_all(trash_dir(state));
 }
 
@@ -1995,18 +2085,19 @@ fn move_sound(state: State<AppState>, id: String, to: usize) -> Result<Snapshot,
 /// charger le débruiteur) prend jusqu'à quelques secondes, pendant lesquelles
 /// la fenêtre et les raccourcis étaient figés.
 #[tauri::command]
-async fn update_settings(app: AppHandle, settings: Settings) -> Result<Snapshot, String> {
+async fn update_settings(app: AppHandle, settings: Settings, take_hotkeys: Option<Vec<String>>) -> Result<Snapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // Deux enregistrements à la suite passent l'un après l'autre.
         static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
         let _one = ONE_AT_A_TIME.lock_ok();
-        update_settings_now(&app, settings)
+        update_settings_now(&app, settings, &take_hotkeys.unwrap_or_default())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn update_settings_now(app: &AppHandle, mut settings: Settings) -> Result<Snapshot, String> {
+/// `take_hotkeys` : raccourcis repris à des sons (« Le prendre quand même »).
+fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[String]) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
     let phone_changed;
     let audio_changed;
@@ -2023,6 +2114,7 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings) -> Result<Snapsh
         // Bloqués par « Bloquer » (aussi depuis la fenêtre de l'extrait) :
         // la copie de l'interface peut être en retard et les débloquait.
         settings.room_blocked = config.settings.room_blocked.clone();
+        settings.friend_volumes = config.settings.friend_volumes.clone();
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);
@@ -2035,6 +2127,9 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings) -> Result<Snapsh
             != (settings.phone_enabled, settings.phone_port, &settings.phone_token);
         audio_changed = audio_settings(old) != audio_settings(&settings);
         config.settings = settings.clone();
+        for hk in take_hotkeys {
+            config.free_sound_hotkey(hk, None);
+        }
         state.save(&config)?;
     }
     if phone_changed {
@@ -2305,6 +2400,25 @@ fn rename_tab(state: State<AppState>, old: String, new: Option<String>) -> Resul
             None => tabs.retain(|t| *t != old),
         }
         config.categories = tabs;
+        config.move_tab_style(&old, new.as_deref());
+        state.save(&config)?;
+    }
+    Ok(state.snapshot())
+}
+
+/// Emoji et couleur d'un onglet (vides : l'icône de dossier d'origine).
+#[tauri::command]
+fn set_tab_style(state: State<AppState>, name: String, emoji: Option<String>, color: Option<String>) -> Result<Snapshot, String> {
+    {
+        let mut config = state.config.lock_ok();
+        let style = config::TabStyle { emoji: clean_emoji(emoji), color: color.and_then(clean_color) };
+        if let Some(name) = clean_category(Some(name)) {
+            if style == config::TabStyle::default() {
+                config.tab_styles.remove(&name);
+            } else {
+                config.tab_styles.insert(name, style);
+            }
+        }
         state.save(&config)?;
     }
     Ok(state.snapshot())
@@ -2922,19 +3036,25 @@ fn blocks_typing(hotkey: &str) -> bool {
         )
 }
 
-/// Enregistre les sons (d'un onglet, tous, ou un seul avec `id`) dans un
-/// .zip à partager.
+/// Enregistre les sons (d'un onglet, tous, un seul avec `id`, ou une
+/// sélection avec `ids`) dans un .zip à partager.
 #[tauri::command]
-async fn export_pack(app: AppHandle, category: Option<String>, id: Option<String>) -> Result<Option<usize>, String> {
+async fn export_pack(
+    app: AppHandle,
+    category: Option<String>,
+    id: Option<String>,
+    ids: Option<Vec<String>>,
+) -> Result<Option<usize>, String> {
     let state = app.state::<AppState>();
     let mut sounds: Vec<Sound> = state
         .config
         .lock_ok()
         .sounds
         .iter()
-        .filter(|s| match &id {
-            Some(id) => &s.id == id,
-            None => category.is_none() || s.category == category,
+        .filter(|s| match (&id, &ids) {
+            (Some(id), _) => &s.id == id,
+            (None, Some(ids)) => ids.contains(&s.id),
+            (None, None) => category.is_none() || s.category == category,
         })
         .cloned()
         .collect();
@@ -3236,7 +3356,7 @@ pub fn run() {
                 waveforms: Mutex::new(HashMap::new()),
                 playing_ids: Mutex::new(Vec::new()),
                 last_random: Mutex::new(None),
-                trash: Mutex::new(None),
+                trash: Mutex::new(Vec::new()),
                 surprise_on: AtomicBool::new(false),
                 surprise_gen: AtomicU64::new(0),
                 extras: Default::default(),
@@ -3319,7 +3439,9 @@ pub fn run() {
             add_sounds,
             pick_sounds,
             update_sound,
-            remove_sound,
+            edit_sounds,
+            stop_sound,
+            remove_sounds,
             recover_sounds,
             restore_sound,
             export_backup,
@@ -3360,6 +3482,7 @@ pub fn run() {
             set_category,
             set_tabs,
             rename_tab,
+            set_tab_style,
             add_from_url,
             cancel_link_import,
             add_from_youtube,
@@ -3388,6 +3511,9 @@ pub fn run() {
             extras::unpublish_tab,
             extras::reveal_published,
             extras::room_status,
+            extras::set_friend_volume,
+            extras::room_history,
+            extras::add_played,
             extras::set_room_target,
             extras::new_room_code,
             clip::pick_clip_media,
@@ -3432,7 +3558,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{old_sound_entries, orphan_files, surprise_delay};
+    use super::{old_sound_entries, orphan_files, surprise_delay, take_sounds, Sound, SoundPatch};
     use crate::config::Config;
     use std::fs;
 
@@ -3496,6 +3622,36 @@ mod tests {
         assert!(!super::approval_says_off(&on));
         assert!(super::approval_says_off(&off));
         assert!(!super::approval_says_off(&[3u8]), "valeur abîmée : on ne touche à rien");
+    }
+
+    #[test]
+    fn removed_sounds_come_back_at_their_place() {
+        let sound = |id: &str| -> Sound {
+            serde_json::from_value(serde_json::json!({"id": id, "name": id, "path": "x.mp3", "hotkey": null, "volume": 1.0, "color": "#fff"})).unwrap()
+        };
+        let mut sounds: Vec<Sound> = ["a", "b", "c", "d", "e"].map(sound).into();
+        let order = |s: &[Sound]| s.iter().map(|x| x.id.as_str()).collect::<String>();
+        let removed = take_sounds(&mut sounds, &["d".into(), "a".into(), "b".into(), "zzz".into()]);
+        assert_eq!(order(&sounds), "ce");
+        for (s, pos) in removed {
+            sounds.insert(pos.min(sounds.len()), s);
+        }
+        assert_eq!(order(&sounds), "abcde");
+    }
+
+    #[test]
+    fn a_patch_only_changes_what_it_names() {
+        let mut s: Sound = serde_json::from_str(
+            r##"{"id":"a","name":"Pouet","path":"x.mp3","hotkey":"F5","volume":1.0,"color":"#ffffff","emoji":"🎺","category":"Memes"}"##,
+        )
+        .unwrap();
+        let patch = |json: &str| serde_json::from_str::<SoundPatch>(json).unwrap();
+        patch(r#"{"id":"a","volume":9,"color":"red;}","name":"  "}"#).apply(&mut s);
+        assert_eq!((s.volume, s.color.as_str(), s.name.as_str()), (2.0, "#ffffff", "Pouet"));
+        assert_eq!((s.emoji.as_deref(), s.category.as_deref()), (Some("🎺"), Some("Memes")));
+        patch(r##"{"id":"a","emoji":"","category":"","color":"#4dabf7","favorite":true}"##).apply(&mut s);
+        assert_eq!((s.emoji, s.category, s.color.as_str(), s.favorite), (None, None, "#4dabf7", true));
+        assert_eq!(s.hotkey.as_deref(), Some("F5"));
     }
 
     #[test]

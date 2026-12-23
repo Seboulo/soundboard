@@ -49,6 +49,9 @@ pub struct ClipShow {
     pub start_ms: u64,
     pub end_ms: Option<u64>,
     pub volume: f32,
+    /// Volume choisi pour ce pote, à appliquer en plus (gardé à part : un
+    /// extrait gardé en son ou renvoyé garde son volume d'origine).
+    pub gain: f32,
     /// Texte en gros : « haut » et/ou « petit » (vide : en bas, en grand).
     pub style: String,
     /// Qui l'envoie (pour « Bloquer »).
@@ -1511,6 +1514,7 @@ pub async fn receive(
         start_ms,
         end_ms,
         volume: volume.clamp(0.0, 2.0),
+        gain: extras::friend_volume(&state, &from),
         ask: mode != "auto",
         preview: false,
         direct,
@@ -1981,6 +1985,7 @@ pub async fn clip_preview(
         start_ms,
         end_ms,
         volume,
+        gain: 1.0,
         from_id: String::new(),
         ask: false,
         preview: true,
@@ -2140,6 +2145,7 @@ mod tests {
             start_ms: 0,
             end_ms: None,
             volume: 1.0,
+            gain: 1.0,
             style: String::new(),
             from_id: String::new(),
             ask: false,

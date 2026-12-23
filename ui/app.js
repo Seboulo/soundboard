@@ -16,6 +16,8 @@ window.addEventListener("unhandledrejection", (e) => logUi(e.reason?.stack || e.
 
 // ---------- Utilitaires ----------
 
+const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+
 /** Message en bas de l'écran, avec un bouton facultatif ({ label, run }). */
 function toast(message, isError = false, action = null) {
   const el = $("#toast");
@@ -40,31 +42,42 @@ function toast(message, isError = false, action = null) {
 const IMPORT_CANCELLED = "Import annulé";
 
 // Un son ajouté pendant qu'un onglet est ouvert y est rangé directement.
-const ADD_CMDS = new Set(["pick_sounds", "add_sounds", "add_online", "add_from_url", "add_from_youtube", "accept_gift"]);
+const ADD_CMDS = new Set(["pick_sounds", "add_sounds", "add_online", "add_from_url", "add_from_youtube", "accept_gift", "add_played"]);
 
-async function call(cmd, args) {
+/** Lance une commande de l'appli et affiche l'état qu'elle renvoie.
+ *  Pour un ajout : `opts.tab`, l'onglet où ranger (par défaut celui qui est
+ *  ouvert) ; `opts.added` reçoit les sons arrivés ; `opts.onError` prend
+ *  l'erreur au lieu de l'afficher. */
+async function call(cmd, args, opts = {}) {
+  const adds = ADD_CMDS.has(cmd);
+  const tab = adds ? (opts.tab !== undefined ? opts.tab : tabCategory()) : null;
+  const before = adds && new Set(state.config.sounds.map((s) => s.id));
+  // Range les nouveaux sons de cette photo ; renvoie la photo à jour.
+  const place = async (snap) => {
+    const fresh = (snap?.config?.sounds ?? []).filter((s) => !before.has(s.id));
+    opts.added = fresh.map((s) => s.id);
+    const ids = fresh.filter((s) => !s.category).map((s) => s.id);
+    return tab && ids.length ? invoke("set_category", { ids, category: tab }) : snap;
+  };
   try {
-    const tab = ADD_CMDS.has(cmd) ? tabCategory() : null;
-    const before = tab && new Set(state.config.sounds.map((s) => s.id));
     let res = await invoke(cmd, args);
-    if (tab && res) {
-      const snap = res.config ? res : res.snapshot;
-      const ids = (snap?.config.sounds ?? []).filter((s) => !before.has(s.id) && !s.category).map((s) => s.id);
-      if (ids.length) {
-        const placed = await invoke("set_category", { ids, category: tab });
-        if (res.config) res = placed;
-        else res.snapshot = placed;
-      }
+    if (adds && res) {
+      if (res.config) res = await place(res);
+      else if (res.snapshot) res.snapshot = await place(res.snapshot);
     }
     if (res && res.config) render(res);
     return res;
   } catch (e) {
     // Ajout par lien arrêté avec ✕ : rien à signaler.
     if (String(e) === IMPORT_CANCELLED) return null;
-    toast(String(e), true);
+    if (opts.onError) opts.onError(String(e));
+    else toast(String(e), true);
     logUi(`${cmd} : ${e}`);
     // L'état a pu changer partiellement (ex. certains fichiers ajoutés).
-    if (cmd !== "get_state") render(await invoke("get_state"));
+    if (cmd !== "get_state") {
+      const snap = await invoke("get_state");
+      render(adds ? await place(snap) : snap);
+    }
     return null;
   }
 }
@@ -126,8 +139,9 @@ function hotkeyOwner(hk, self = {}) {
   return null;
 }
 
-/** Message affiché juste sous le champ du raccourci (vide = on l'enlève). */
-function hotkeyMessage(input, text) {
+/** Message affiché juste sous le champ du raccourci (vide = on l'enlève),
+ *  avec un bouton facultatif ({ label, run }). */
+function hotkeyMessage(input, text, action) {
   const row = input.closest("label") ?? input;
   let msg = row.nextElementSibling?.classList.contains("hotkey-msg") ? row.nextElementSibling : null;
   if (!text) return msg?.remove();
@@ -138,6 +152,32 @@ function hotkeyMessage(input, text) {
     row.after(msg);
   }
   msg.textContent = text;
+  msg.classList.toggle("ok", !!action?.ok);
+  if (!action?.run) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = action.label;
+  btn.addEventListener("click", action.run);
+  msg.append(" ", btn);
+}
+
+/** Raccourci déjà pris : un bouton pour le reprendre. L'ancien ne le perd
+ *  qu'en enregistrant (`data-take`). */
+function hotkeyConflict(input, hk, owner, self) {
+  hotkeyMessage(input, `Déjà utilisé par ${owner}.`, {
+    label: self.setting ? "Le prendre quand même" : "Le donner à ce son",
+    run: () => {
+      input.dataset.take = hk;
+      // Dans les réglages, l'autre action est sous les yeux : on la vide tout de suite.
+      if (self.setting) {
+        for (const k of SETTINGS_HOTKEYS) {
+          if (k !== self.setting && formSettings[k].dataset.hotkey === hk) setHotkeyInput(formSettings[k], "");
+        }
+      }
+      hotkeyMessage(input, `C'est noté : ${owner} n'aura plus de raccourci quand tu auras enregistré.`, { ok: true });
+      input.focus();
+    },
+  });
 }
 
 function setupHotkeyInput(input, self = () => ({})) {
@@ -155,6 +195,7 @@ function setupHotkeyInput(input, self = () => ({})) {
     e.stopPropagation();
     const noMods = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
     if (noMods && (e.key === "Backspace" || e.key === "Delete")) {
+      delete input.dataset.take;
       input.dataset.hotkey = "";
       input.value = "";
       hotkeyMessage(input, "");
@@ -169,14 +210,17 @@ function setupHotkeyInput(input, self = () => ({})) {
     // Un raccourci global « avale » la touche dans toutes les applis : une
     // lettre seule (ou avec Maj) empêcherait d'écrire dans Discord.
     if (blocksTyping(e, true)) return hotkeyMessage(input, TYPING_MSG);
+    delete input.dataset.take;
     input.dataset.hotkey = hk;
     input.value = hotkeyLabel(hk);
     const owner = hotkeyOwner(hk, self());
-    hotkeyMessage(input, owner ? `Déjà utilisé par ${owner} : l'un des deux ne marchera pas.` : "");
+    if (owner) hotkeyConflict(input, hk, owner, self());
+    else hotkeyMessage(input, "");
   });
 }
 
 function setHotkeyInput(input, hotkey) {
+  delete input.dataset.take;
   input.dataset.hotkey = hotkey ?? "";
   input.value = hotkeyLabel(hotkey);
   hotkeyMessage(input, "");
@@ -300,6 +344,23 @@ function remember(id) {
   if (currentTab === RECENT_TAB) renderGrid();
 }
 
+/** Emoji et couleur choisis pour un onglet ({} s'il n'en a pas). */
+const tabStyle = (name) => state.config.tab_styles?.[name] ?? {};
+/** Pastille d'un onglet : son emoji sur sa couleur, ou un rond de sa couleur. */
+function tabBadge(name) {
+  const { emoji, color } = tabStyle(name);
+  if (!emoji && !color) return null;
+  const el = document.createElement("span");
+  el.className = "tab-badge" + (emoji ? "" : " dot");
+  if (emoji) el.textContent = emoji;
+  if (color) {
+    el.classList.add("tinted");
+    el.style.setProperty("--tab-color", color);
+  }
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
+
 /** Onglet à passer aux commandes (au hasard, export) : « Récents » vaut « Tous ». */
 function tabCategory() {
   return isSpecialTab(currentTab) ? null : currentTab;
@@ -325,7 +386,12 @@ function renderTabs() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tab" + (currentTab === value && !sendOpen ? " active" : "");
-    if (iconName) b.append(svgIcon(iconName));
+    const badge = iconName === "folder" ? tabBadge(value) : null;
+    if (badge) {
+      b.append(badge);
+      b.classList.add(tabStyle(value).emoji ? "has-emoji" : "has-color");
+      if (tabStyle(value).color) b.style.setProperty("--tab-color", tabStyle(value).color);
+    } else if (iconName) b.append(svgIcon(iconName));
     // Barre réduite : tes onglets montrent leurs 2 premières lettres au lieu du même dossier.
     if (iconName === "folder") {
       const ini = document.createElement("span");
@@ -350,7 +416,7 @@ function renderTabs() {
     // Un son glissé sur l'onglet y est rangé.
     if (value && !isSpecialTab(value)) {
       b.dataset.cat = value;
-      b.title = `${label} · glisse pour changer l'ordre, clic droit : renommer, supprimer`;
+      b.title = `${label} · glisse pour changer l'ordre, clic droit : nom, emoji, couleur, supprimer`;
       b.addEventListener("pointerdown", (e) => startTabDrag(e, b, value));
     }
     b.addEventListener("click", () => {
@@ -533,7 +599,8 @@ let lastShown = 0;
 function renderViewTitle(shown = lastShown) {
   lastShown = shown;
   const title = sendOpen ? "Envoyer" : currentTab === RECENT_TAB ? "Récents" : currentTab === TOP_TAB ? "Les plus joués" : currentTab === FAV_TAB ? "Favoris" : currentTab === KEY_TAB ? "Avec raccourci" : currentTab || "Tous";
-  $("#view-title").textContent = title;
+  const badge = !sendOpen && currentTab && !isSpecialTab(currentTab) ? tabBadge(currentTab) : null;
+  $("#view-title").replaceChildren(...(badge ? [badge] : []), title);
   const n = sendOpen || !shown ? null : shown;
   $("#view-count").textContent = n == null ? "" : `${n} son${n > 1 ? "s" : ""}`;
 }
@@ -574,6 +641,8 @@ function groupHeader(group, open) {
   const name = document.createElement("span");
   name.className = "group-name";
   if (group.key === FAV_GROUP) name.append(svgIcon("star"));
+  const badge = head.dataset.cat ? tabBadge(group.key) : null;
+  if (badge) name.append(badge);
   name.append(group.label);
   const count = document.createElement("span");
   count.className = "group-count";
@@ -581,7 +650,7 @@ function groupHeader(group, open) {
   head.append(chev, name, count);
   head.title = open ? "Replier" : "Déplier";
   if (head.dataset.cat) {
-    head.title += " · glisser pour changer l'ordre des onglets · clic droit : renommer, supprimer";
+    head.title += " · glisser pour changer l'ordre des onglets · clic droit : nom, emoji, couleur, supprimer";
     head.addEventListener("pointerdown", (e) => startTabDrag(e, head, group.key));
   }
   head.addEventListener("click", () => {
@@ -647,24 +716,44 @@ function startTabDrag(e, el, name) {
 
 const dlgTab = $("#dlg-tab");
 const formTab = $("form", dlgTab);
-let tabEdit = null; // { mode: "new" | "rename" | "delete", name }
+let tabEdit = null; // { mode: "new" | "rename" | "delete", name, done }
+let tabColor = null; // couleur choisie dans la fenêtre (null : aucune)
 enterSaves(dlgTab);
 
-function openTabDialog(mode, name = "") {
-  tabEdit = { mode, name };
+function renderTabLook() {
+  emojiPicks($("#tab-emoji-picks"), formTab.tab_emoji);
+  const none = document.createElement("button");
+  none.type = "button";
+  none.className = "swatch swatch-none" + (tabColor ? "" : " on");
+  none.title = "Aucune couleur";
+  none.setAttribute("aria-label", none.title);
+  none.addEventListener("click", () => { tabColor = null; renderTabLook(); });
+  $("#tab-swatches").replaceChildren(none, ...swatchButtons((c) => { tabColor = c; renderTabLook(); }, tabColor));
+}
+formTab.tab_emoji.addEventListener("input", renderTabLook);
+
+/** `done` : appelé avec le nom de l'onglet créé. */
+function openTabDialog(mode, name = "", done = null) {
+  tabEdit = { mode, name, done };
+  $("#tab-look").hidden = mode === "delete";
+  formTab.tab_emoji.value = (mode === "rename" && tabStyle(name).emoji) || "";
+  tabColor = (mode === "rename" && tabStyle(name).color) || null;
+  renderTabLook();
   const n = state.config.sounds.filter((s) => s.category === name).length;
   const pl = n > 1;
-  $("h2", dlgTab).textContent = { new: "Nouvel onglet", rename: `Renommer « ${name} »`, delete: `Supprimer « ${name} » ?` }[mode];
+  $("h2", dlgTab).textContent = { new: "Nouvel onglet", rename: `Modifier « ${name} »`, delete: `Supprimer « ${name} » ?` }[mode];
   $("#tab-hint").textContent =
     mode === "delete"
       ? n
         ? `${pl ? `Ses ${n} sons ne sont` : "Son son n'est"} pas supprimé${pl ? "s" : ""} : ${pl ? "ils passent" : "il passe"} dans « Sans onglet ».`
         : "Il est vide : aucun son n'est touché."
-      : "Range ensuite tes sons dedans en les glissant sur son nom.";
+      : mode === "new" && !done
+        ? "Range ensuite tes sons dedans en les glissant sur son nom."
+        : "";
   formTab.tab_name.closest("label").hidden = mode === "delete";
   formTab.tab_name.value = mode === "rename" ? name : "";
   const ok = $('button[value="save"]', dlgTab);
-  ok.textContent = { new: "Créer", rename: "Renommer", delete: "Supprimer" }[mode];
+  ok.textContent = { new: "Créer", rename: "Enregistrer", delete: "Supprimer" }[mode];
   ok.classList.toggle("danger", mode === "delete");
   dlgTab.returnValue = "";
   dlgTab.showModal();
@@ -673,16 +762,30 @@ function openTabDialog(mode, name = "") {
 }
 $('[data-action="cancel"]', dlgTab).addEventListener("click", () => dlgTab.close());
 dlgTab.addEventListener("close", async () => {
-  if (dlgTab.returnValue !== "save" || !tabEdit) return;
-  const { mode, name } = tabEdit;
+  if (dlgTab.returnValue !== "save" || !tabEdit) return tabEdit?.done?.(null);
+  const { mode, name, done } = tabEdit;
   tabEdit = null;
   const value = formTab.tab_name.value.trim().slice(0, 30);
   const cats = categories();
+  const look = { emoji: formTab.tab_emoji.value.trim() || null, color: tabColor };
+  const saveLook = (tab) => {
+    const old = tabStyle(tab);
+    if ((old.emoji ?? null) === look.emoji && (old.color ?? null) === look.color) return true;
+    return call("set_tab_style", { name: tab, ...look });
+  };
   if (mode === "new") {
-    if (!value) return;
-    if (cats.includes(value)) return toast(`L'onglet « ${value} » existe déjà`, true);
-    if (await call("set_tabs", { names: [...cats, value] })) toast(`Onglet « ${value} » créé : glisse des sons dessus pour les y ranger`);
+    if (!value) return done?.(null);
+    if (cats.includes(value)) {
+      if (done) return done(value);
+      return toast(`L'onglet « ${value} » existe déjà`, true);
+    }
+    if (!(await call("set_tabs", { names: [...cats, value] }))) return done?.(null);
+    await saveLook(value);
+    if (done) return done(value);
+    toast(`Onglet « ${value} » créé : glisse des sons dessus pour les y ranger`);
   } else if (mode === "rename") {
+    // Regroupé avec un autre onglet, il en prend l'habillage.
+    if (!cats.includes(value) || value === name) await saveLook(name);
     if (!value || value === name) return;
     if (currentTab === name) {
       currentTab = value;
@@ -728,14 +831,43 @@ function showCtxMenu(items, x, y) {
   const { width, height } = ctxMenu.getBoundingClientRect();
   ctxMenu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
   ctxMenu.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + "px";
-  $("button", ctxMenu).focus();
+  $("button, input", ctxMenu).focus();
 }
-/** Menu « ⋯ » d'une tuile : les actions courantes sans ouvrir la fiche. */
-function openPadMenu(sound, anchor) {
+/** Curseur de volume d'un menu, pour un son ou plusieurs d'un coup. */
+function volumeRow(sounds, onDone) {
+  const row = document.createElement("label");
+  row.className = "ctx-volume";
+  const head = document.createElement("span");
+  head.append(svgIcon("volume"), sounds.length > 1 ? `Volume des ${sounds.length} sons` : "Volume");
+  const value = document.createElement("b");
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = 0;
+  range.max = 2;
+  range.step = 0.05;
+  range.setAttribute("list", "tick-100");
+  // Des volumes différents : on part de 100 %, sans rien changer tant qu'on n'y touche pas.
+  const same = sounds.every((s) => s.volume === sounds[0].volume);
+  range.value = same ? sounds[0].volume : 1;
+  const show = (mixed) => (value.textContent = mixed ? "différents" : Math.round(range.value * 100) + " %" + (range.value > 1 ? " · amplifié" : ""));
+  show(!same);
+  range.addEventListener("input", () => show(false));
+  range.addEventListener("change", async () => {
+    const volume = Number(range.value);
+    const res = await call("edit_sounds", { patches: sounds.map((s) => ({ id: s.id, volume })) });
+    if (res) onDone?.(volume);
+  });
+  head.append(value);
+  row.append(head, range);
+  return row;
+}
+/** Menu d'une tuile (« ⋯ » ou clic droit) : les actions courantes sans ouvrir
+ *  la fiche. `at` : point du clic droit, sinon sous le bouton. */
+function openPadMenu(sound, anchor, at = null) {
   const isPlaying = playing.some((p) => p.id === sound.id);
   const items = [
     ctxItem("pencil", "Modifier…", () => openSoundDialog(sound)),
-    ctxItem(isPlaying ? "stop" : "volume", isPlaying ? "Arrêter" : "Jouer", () => playSound(sound.id)),
+    ctxItem(isPlaying ? "stop" : "volume", isPlaying ? "Arrêter" : "Jouer", () => (isPlaying ? stopSound(sound.id) : playSound(sound.id))),
     ctxItem("star", sound.favorite ? "Retirer des favoris" : "Mettre en favori", () => call("toggle_favorite", { id: sound.id })),
     ctxItem("send", "Partager à un pote…", () => openShareMenu(sound, anchor)),
     ctxItem("keyboard", sound.hotkey ? "Changer le raccourci" : "Choisir un raccourci", () => {
@@ -744,6 +876,7 @@ function openPadMenu(sound, anchor) {
       else openSoundDialog(sound);
     }),
   ];
+  items.unshift(items.shift(), volumeRow([sound]));
   const isArrival = state.config.settings.arrival_sound === sound.id;
   items.push(
     ctxItem("people", isArrival ? "Ne plus jouer en arrivant dans Discord" : "Jouer en arrivant dans Discord", async () => {
@@ -758,7 +891,8 @@ function openPadMenu(sound, anchor) {
   if (sound.category) items.push(ctxItem("folder", `Sortir de « ${sound.category} »`, () => move(null)));
   items.push(document.createElement("hr"), ctxItem("trash", "Supprimer", () => deleteSound(sound), true));
   const r = anchor.getBoundingClientRect();
-  showCtxMenu(items, r.left, r.bottom + 4);
+  if (at) showCtxMenu(items, at.x, at.y);
+  else showCtxMenu(items, r.left, r.bottom + 4);
 }
 /** « Partager à un pote… » : les potes du salon (en un clic), ou un fichier. */
 function openShareMenu(sound, anchor) {
@@ -799,14 +933,14 @@ async function shareWith(sound, m) {
     toast(`« ${sound.name} » partagé : ${m.name} n'a plus qu'à cliquer sur « Ajouter »`);
 }
 document.addEventListener("contextmenu", (e) => {
-  if (e.target.closest(".pad, dialog, input, textarea, .menu") || !e.target.closest("main, .tabbar")) return;
+  if (e.target.closest(".pad, dialog, input, textarea, .menu") || !e.target.closest("main, .tabbar, #tabs")) return;
   e.preventDefault();
   const cat = e.target.closest("[data-cat]")?.dataset.cat || null;
   const item = ctxItem;
   const items = [item("plus", "Nouvel onglet", () => openTabDialog("new"))];
   if (cat) {
     items.push(
-      item("pencil", `Renommer « ${cat} »`, () => openTabDialog("rename", cat)),
+      item("pencil", `Modifier « ${cat} »`, () => openTabDialog("rename", cat)),
       item("trash", `Supprimer « ${cat} »`, () => openTabDialog("delete", cat), true),
     );
   }
@@ -858,9 +992,21 @@ function renderSelectionBar() {
   const n = selection.size;
   $("#selection-count").textContent = n
     ? `${n} son${n > 1 ? "s" : ""} sélectionné${n > 1 ? "s" : ""}`
-    : "Clique sur les sons à ranger";
+    : "Clique sur les sons à choisir";
   $("#selection-form").hidden = n === 0;
+  $("#selection-tools").hidden = n === 0;
+  $("#selection-all").hidden = !$("#grid .pad:not(.selected)");
+  if (!n) return;
+  const sounds = selectedSounds();
+  $('[data-sel="fav"] span', bar).textContent = sounds.every((s) => s.favorite) ? "Retirer des favoris" : "Favori";
+  const same = sounds.every((s) => s.color === sounds[0].color);
+  $(".sel-dot", bar).style.setProperty("--dot", same ? sounds[0].color : "");
 }
+
+const selectedSounds = () => state.config.sounds.filter((s) => selection.has(s.id));
+
+/** Le même changement pour tous les sons sélectionnés. */
+const editSelected = (patch) => call("edit_sounds", { patches: selectedSounds().map((s) => ({ id: s.id, ...patch })) });
 
 /** Range des sons dans un onglet (vide : aucun onglet). */
 async function moveToCategory(ids, category) {
@@ -879,6 +1025,49 @@ $("#btn-select").addEventListener("click", () => {
   }
 });
 $("#selection-cancel").addEventListener("click", clearSelection);
+$("#selection-all").addEventListener("click", () => {
+  for (const pad of $$("#grid .pad")) selection.add(pad.dataset.id);
+  renderGrid();
+});
+const SELECTION_ACTIONS = {
+  fav: async (sounds) => {
+    const favorite = !sounds.every((s) => s.favorite);
+    if (await editSelected({ favorite })) toast(favorite ? `${plural(sounds.length, "son")} en favori` : `${plural(sounds.length, "son")} hors des favoris`);
+  },
+  color: (sounds, btn) => {
+    const box = document.createElement("div");
+    box.className = "swatches ctx-swatches";
+    const same = sounds.every((s) => s.color === sounds[0].color);
+    box.append(...swatchButtons((color) => {
+      closeCtxMenu();
+      editSelected({ color });
+    }, same ? sounds[0].color : null));
+    const r = btn.getBoundingClientRect();
+    showCtxMenu([box], r.left, r.bottom + 6);
+  },
+  volume: (sounds, btn) => {
+    const r = btn.getBoundingClientRect();
+    const done = (v) => toast(`${plural(sounds.length, "son")} à ${Math.round(v * 100)} %`);
+    showCtxMenu([volumeRow(sounds, done)], r.left, r.bottom + 6);
+  },
+  export: async (sounds) => {
+    const n = await call("export_pack", { category: null, ids: sounds.map((s) => s.id) });
+    if (n) toast(`Pack enregistré (${plural(n, "son")})`);
+  },
+  delete: async (sounds) => {
+    if (sounds.length === 1) return deleteSounds(sounds);
+    const v = await ask(`Supprimer ces ${sounds.length} sons ?`, "Tu pourras encore l'annuler juste après.", [
+      { label: "Garder", value: "keep" },
+      { label: "Supprimer", value: "delete", kind: "danger" },
+    ]);
+    if (v !== "delete") return;
+    clearSelection();
+    deleteSounds(sounds);
+  },
+};
+for (const b of $$("#selection-tools [data-sel]")) {
+  b.addEventListener("click", () => selection.size && SELECTION_ACTIONS[b.dataset.sel](selectedSounds(), b));
+}
 $("#selection-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const input = $("#selection-target");
@@ -931,6 +1120,65 @@ function renderPlaying() {
     }
     pad.style.setProperty("--progress", ratio);
   });
+  renderNow();
+}
+
+const stopSound = (id) => invoke("stop_sound", { id }).catch((e) => toast(String(e), true));
+
+// Barre « En cours » : une étiquette par son, avec le temps restant et ✕.
+// Les sons très courts n'y passent pas (elle clignoterait à chaque clic).
+const nowBar = $("#now-bar");
+const nowChips = new Map(); // id → { el, time, text }
+const NOW_AFTER_MS = 500;
+const NOW_MIN_MS = 1500;
+/** Titres des sons joués par des potes (ils ne sont pas dans la soundboard). */
+const friendTitles = new Map();
+
+function nowName(id) {
+  const s = soundById(id);
+  if (s) return `${s.emoji || autoEmoji(s.name) || "♪"} ${s.name}`;
+  if (id === "__tts") return "💬 Texte lu";
+  return `👥 ${friendTitles.get(id) ?? "Son d'un pote"}`;
+}
+
+function renderNow() {
+  const shown = playing.filter(
+    (p) => p.id !== PREVIEW_ID && (nowChips.has(p.id) || p.looping || (p.elapsed_ms >= NOW_AFTER_MS && !(p.duration_ms && p.duration_ms < NOW_MIN_MS))),
+  );
+  const ids = new Set(shown.map((p) => p.id));
+  for (const [id, chip] of nowChips) {
+    if (ids.has(id)) continue;
+    chip.el.remove();
+    nowChips.delete(id);
+  }
+  for (const p of shown) {
+    let chip = nowChips.get(p.id);
+    if (!chip) {
+      const el = document.createElement("div");
+      el.className = "now-chip";
+      const name = document.createElement("span");
+      name.className = "now-name";
+      name.textContent = nowName(p.id);
+      name.title = name.textContent;
+      const time = document.createElement("span");
+      time.className = "now-time";
+      const stop = document.createElement("button");
+      stop.type = "button";
+      stop.append(svgIcon("x"));
+      stop.title = "Arrêter ce son seulement";
+      stop.setAttribute("aria-label", `Arrêter ${name.textContent}`);
+      stop.addEventListener("click", () => stopSound(p.id));
+      el.append(name, time, stop);
+      const color = soundById(p.id)?.color;
+      if (color) el.style.setProperty("--pad-color", color);
+      nowBar.append(el);
+      nowChips.set(p.id, (chip = { el, time, text: "" }));
+    }
+    const text = p.looping ? "en boucle" : p.duration_ms ? formatDuration(Math.max(0, p.duration_ms - p.elapsed_ms)) : "";
+    // Rien n'est redessiné tant que la seconde affichée ne change pas.
+    if (text !== chip.text) chip.time.textContent = chip.text = text;
+  }
+  nowBar.hidden = nowChips.size === 0;
 }
 
 // ---------- Images et emojis automatiques ----------
@@ -1217,7 +1465,8 @@ function padElement(sound, index) {
   });
   pad.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    openSoundDialog(sound);
+    // Menu, comme partout ailleurs ; touche « menu » du clavier : sous la tuile.
+    openPadMenu(sound, more, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : null);
   });
 
   pad.addEventListener("pointerdown", (e) => startReorder(e, pad, sound));
@@ -1247,10 +1496,16 @@ function captureHotkey(sound, chip) {
     if (blocksTyping(e)) return; // on attend une autre combinaison
     done();
     const owner = hotkeyOwner(hk, { soundId: sound.id });
-    if (owner) return toast(`${hotkeyLabel(hk)} est déjà utilisé par ${owner}`, true);
-    call("update_sound", { sound: { ...sound, hotkey: hk } }).then(
-      (res) => res && toast(`« ${sound.name} » : ${hotkeyLabel(hk)}`),
-    );
+    const give = (takeHotkey) =>
+      call("update_sound", { sound: { ...sound, hotkey: hk }, takeHotkey }).then(
+        (res) => res && toast(`« ${sound.name} » : ${hotkeyLabel(hk)}`),
+      );
+    if (!owner) return give(false);
+    $("#toast").hidden = true; // « Appuie sur la touche » n'a plus lieu d'être
+    ask(`${hotkeyLabel(hk)} est déjà pris`, `Pour l'instant, c'est le raccourci de ${owner.replace(/^le son /, "")}. Si tu le donnes à « ${sound.name} », ${owner} n'en aura plus.`, [
+      { label: "Annuler", value: "no" },
+      { label: "Le donner à ce son", value: "take", kind: "primary" },
+    ]).then((v) => v === "take" && give(true));
   };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("pointerdown", cancel, true);
@@ -1466,23 +1721,23 @@ $('[data-action="image-clear"]', dlgSound).addEventListener("click", () => image
 
 const EMOJIS = ["😂", "🤣", "😱", "💀", "🔥", "💥", "👏", "🎉", "📯", "🥁", "🎺", "🎵", "🚨", "🐐", "🤡", "👀", "🍆", "💨", "😡", "🙏"];
 
-function renderEmojiPicks() {
-  const box = $("#emoji-picks");
-  const current = formSound.emoji.value;
+/** Emojis proposés pour le champ `input` ; un second clic l'enlève. */
+function emojiPicks(box, input) {
   box.replaceChildren(
     ...EMOJIS.map((e) => {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = e;
-      b.classList.toggle("active", e === current);
+      b.classList.toggle("active", e === input.value);
       b.addEventListener("click", () => {
-        formSound.emoji.value = formSound.emoji.value === e ? "" : e;
-        renderEmojiPicks();
+        input.value = input.value === e ? "" : e;
+        emojiPicks(box, input);
       });
       return b;
     })
   );
 }
+const renderEmojiPicks = () => emojiPicks($("#emoji-picks"), formSound.emoji);
 formSound.emoji.addEventListener("input", () => {
   renderEmojiPicks();
   renderImagePreview();
@@ -2039,7 +2294,8 @@ function trimValues() {
 dlgSound.addEventListener("close", () => {
   if (playhead.active) invoke("stop_preview");
   if (dlgSound.returnValue !== "save" || !editing) return;
-  call("update_sound", { sound: editedSound() });
+  const sound = editedSound();
+  call("update_sound", { sound, takeHotkey: !!sound.hotkey && formSound.hotkey.dataset.take === sound.hotkey });
 });
 
 /** Le son tel qu'il serait enregistré avec ce qui est affiché. */
@@ -2089,17 +2345,20 @@ function ask(title, text, buttons) {
 
 // Couleur du pad : les teintes de l'appli en pastilles, la dernière pour en choisir une autre.
 const SWATCHES = [["#ff6b6b", "Rouge"], ["#ffa94d", "Orange"], ["#ffd43b", "Jaune"], ["#69db7c", "Vert"], ["#38d9a9", "Menthe"], ["#4dabf7", "Bleu"], ["#748ffc", "Indigo"], ["#da77f2", "Violet"], ["#f783ac", "Rose"], ["#adb5bd", "Gris"]];
-$("#swatches").replaceChildren(...SWATCHES.map(([c, name]) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "swatch";
-  b.style.background = c;
-  b.title = name;
-  b.setAttribute("aria-label", name);
-  b.dataset.color = c;
-  b.addEventListener("click", () => { formSound.color.value = c; markSwatch(); });
-  return b;
-}));
+function swatchButtons(pick, current = null) {
+  return SWATCHES.map(([c, name]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch" + (c === current ? " on" : "");
+    b.style.background = c;
+    b.title = name;
+    b.setAttribute("aria-label", name);
+    b.dataset.color = c;
+    b.addEventListener("click", () => pick(c));
+    return b;
+  });
+}
+$("#swatches").replaceChildren(...swatchButtons((c) => { formSound.color.value = c; markSwatch(); }));
 function markSwatch() {
   const v = (formSound.color.value || "").toLowerCase();
   let found = false;
@@ -2144,9 +2403,13 @@ async function recoverSounds() {
   else toast("Fichiers supprimés");
 }
 
-async function deleteSound(sound) {
-  const res = await call("remove_sound", { id: sound.id });
-  if (res) toast(`« ${sound.name} » supprimé`, false, { label: "Annuler", run: () => call("restore_sound", { id: sound.id }) });
+const deleteSound = (sound) => deleteSounds([sound]);
+/** Supprime des sons ; « Annuler » les ramène tous à leur place. */
+async function deleteSounds(sounds) {
+  const res = await call("remove_sounds", { ids: sounds.map((s) => s.id) });
+  if (!res) return;
+  const what = sounds.length > 1 ? `${sounds.length} sons supprimés` : `« ${sounds[0].name} » supprimé`;
+  toast(what, false, { label: "Annuler", run: () => call("restore_sound", { id: sounds[0].id }) });
 }
 
 // ---------- Effets du son ----------
@@ -2408,9 +2671,125 @@ function showSettingsTab(tab) {
   try { localStorage.setItem("soundboard.settingsTab", tab); } catch {}
 }
 for (const b of $$(".set-nav [data-tab]", dlgSettings)) {
-  b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
+  b.addEventListener("click", () => {
+    setSearch.value = "";
+    renderSettingSearch();
+    showSettingsTab(b.dataset.tab);
+  });
 }
 try { showSettingsTab(localStorage.getItem("soundboard.settingsTab") || "sound"); } catch {}
+
+// ---------- Chercher un réglage ----------
+
+const setSearch = $("#set-search");
+const setResults = $("#set-results");
+// Mots qu'on tape sans qu'ils soient écrits dans le réglage.
+const SETTING_WORDS = {
+  monitor_device: "casque écouteurs haut-parleur périphérique",
+  virtual_device: "vb-cable cable micro virtuel",
+  master_volume: "fort faible",
+  monitor_volume: "fort faible écouteurs",
+  duck_enabled: "ducking baisse automatique",
+  voice_effect: "robot aigu grave écho modifier voix",
+  denoise_mode: "bruit clavier souris ventilateur",
+  voice_gate: "gate silence couper",
+  stop_hotkey: "stop pause couper les sons",
+  bleep_hotkey: "biper gros mot",
+  room_accept: "salon amis autoriser",
+  clips_mode: "vidéo image gif meme",
+  phone_enabled: "télécommande android qr code wifi mobile",
+  launch_at_startup: "démarrer windows ouverture",
+  close_to_tray: "croix fermer quitter",
+  zoom: "agrandir texte gros",
+  tiles: "couleur look apparence",
+  contrast: "lisible",
+  reduceMotion: "gif animation",
+};
+
+/** Tous les réglages : leur nom, leur rubrique et le texte où chercher. */
+function settingEntries() {
+  return $$("[data-pane] .set-row, [data-pane] .set-field, [data-pane] .set-card > .hint a", dlgSettings).flatMap((el) => {
+    const pane = el.closest("[data-pane]");
+    const control = el.matches("a") ? el : $("input, select, button", el);
+    if (el.closest("[hidden]:not([data-pane])")) return [];
+    // Le nom sans sa valeur (« 80 % ») ni le contenu des listes.
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ");
+    const label = ($(".txt b", el)?.textContent ?? (el.matches("a") ? el.textContent : own)).replace(/\s+/g, " ").trim();
+    if (!label) return [];
+    let head = el.closest(".set-card") ?? el;
+    while (head && head.tagName !== "H3") head = head.previousElementSibling;
+    const tab = $(`.set-nav [data-tab="${pane.dataset.pane}"]`, dlgSettings).textContent.trim();
+    const section = head?.textContent.trim() ?? "";
+    const words = SETTING_WORDS[control?.name || control?.dataset.pref] ?? "";
+    const options = $$("option", el).length < 12 ? $$("option", el).map((o) => o.textContent).join(" ") : "";
+    return [{ el, control, label, tab: pane.dataset.pane, where: section && section !== tab ? `${tab} › ${section}` : tab, name: fold(label), text: fold([label, $("small", el)?.textContent, section, tab, words, options].join(" ")) }];
+  });
+}
+
+function renderSettingSearch() {
+  const q = fold(setSearch.value.trim());
+  dlgSettings.classList.toggle("searching", !!q);
+  setResults.hidden = !q;
+  if (!q) return setResults.replaceChildren();
+  const words = q.split(/\s+/);
+  const hits = settingEntries()
+    .filter((s) => words.every((w) => s.text.includes(w)))
+    // D'abord ceux dont le nom contient ce qu'on tape.
+    .sort((a, b) => words.every((w) => b.name.includes(w)) - words.every((w) => a.name.includes(w)));
+  const rows = hits.map((s) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    const name = document.createElement("b");
+    name.textContent = s.label;
+    const where = document.createElement("small");
+    where.textContent = s.where;
+    b.append(name, where);
+    b.addEventListener("click", () => goToSetting(s));
+    return b;
+  });
+  if (!rows.length) {
+    const none = document.createElement("p");
+    none.className = "hint";
+    none.textContent = `Aucun réglage pour « ${setSearch.value.trim()} ».`;
+    rows.push(none);
+  }
+  setResults.replaceChildren(...rows);
+}
+
+/** Ouvre la bonne rubrique, montre le réglage et le fait remarquer. */
+function goToSetting({ el, control, tab }) {
+  setSearch.value = "";
+  renderSettingSearch();
+  if (el.closest(".advanced")) applyAdvanced(true);
+  showSettingsTab(tab);
+  el.scrollIntoView({ block: "center" });
+  // Pas les champs de raccourci : ils prendraient la prochaine touche.
+  if (control && !control.classList.contains("hotkey")) control.focus({ preventScroll: true });
+  el.classList.remove("found");
+  void el.offsetWidth; // relance l'animation
+  el.classList.add("found");
+  setTimeout(() => el.classList.remove("found"), 2000);
+}
+
+setSearch.addEventListener("input", renderSettingSearch);
+setSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    // Entrée ouvre le premier trouvé, sans enregistrer les réglages.
+    e.preventDefault();
+    e.stopPropagation();
+    $("button", setResults)?.click();
+  } else if (e.key === "Escape" && setSearch.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    setSearch.value = "";
+    renderSettingSearch();
+  }
+});
+dlgSettings.addEventListener("close", () => {
+  setSearch.value = "";
+  renderSettingSearch();
+});
+
 // Le volume ne se règle plus quand l'égalisation est coupée.
 function updateNormalizeRow() {
   formSettings.loudness_target.disabled = !formSettings.normalize.checked;
@@ -2546,6 +2925,8 @@ dlgSettings.addEventListener("close", () => {
   const f = formSettings;
   // Téléphone tout juste activé : on rouvre les réglages sur le QR code.
   const phoneJustOn = f.phone_enabled.checked && !state.config.settings.phone_enabled;
+  // Raccourcis repris à des sons (« Le prendre quand même »).
+  const takeHotkeys = SETTINGS_HOTKEYS.filter((k) => f[k].dataset.hotkey && f[k].dataset.take === f[k].dataset.hotkey).map((k) => f[k].dataset.hotkey);
   saveSettings({
     monitor_device: f.monitor_device.value || null,
     virtual_device: f.virtual_device.value || null,
@@ -2585,7 +2966,7 @@ dlgSettings.addEventListener("close", () => {
     room_name: f.room_name.value.trim(),
     room_accept: f.room_accept.checked,
     clips_mode: f.clips_mode.value,
-  }).then(() => {
+  }, takeHotkeys).then(() => {
     if (phoneJustOn && state.config.settings.phone_enabled) openSettings().then(() => showSettingsTab("remote"));
   });
 });
@@ -2595,9 +2976,9 @@ $('[data-action="wizard"]', dlgSettings).addEventListener("click", () => {
   openWizard();
 });
 
-async function saveSettings(patch) {
+async function saveSettings(patch, takeHotkeys = []) {
   const settings = { ...state.config.settings, ...patch };
-  const res = await call("update_settings", { settings });
+  const res = await call("update_settings", { settings, takeHotkeys });
   if (res && res.warnings.length === 0) toast("Réglages enregistrés");
 }
 
@@ -3188,7 +3569,7 @@ $('[data-action="reset"]', dlgStats).addEventListener("click", async () => {
 
 // ---------- Barre du haut ----------
 
-$("#btn-add").addEventListener("click", () => call("pick_sounds"));
+$("#btn-add").addEventListener("click", () => addFiles("pick_sounds"));
 
 // Écran vide : les 3 étapes, cochées au fur et à mesure (l'assistant fait le détail).
 function renderStartSteps() {
@@ -3207,7 +3588,7 @@ function renderStartSteps() {
   }
 }
 for (const b of $$('#empty [data-action="start-wizard"]')) b.addEventListener("click", () => openWizard());
-$('#empty [data-action="start-add"]').addEventListener("click", () => call("pick_sounds"));
+$('#empty [data-action="start-add"]').addEventListener("click", () => addFiles("pick_sounds"));
 $('#empty [data-action="start-online"]').addEventListener("click", () => $("#btn-online").click());
 $('#empty [data-action="start-import"]').addEventListener("click", () => importPack());
 $("#btn-stop").addEventListener("click", () => call("stop_all"));
@@ -3257,7 +3638,7 @@ document.addEventListener("keydown", (e) => {
     openSettings();
   } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "o") {
     e.preventDefault();
-    call("pick_sounds");
+    addFiles("pick_sounds");
   } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "f") {
     e.preventDefault();
     const q = sendOpen ? formClip.q : $("#search");
@@ -3391,6 +3772,10 @@ sizeInput.addEventListener("input", () => {
 // ---------- Ajout par lien ----------
 
 const LINK_RE = /^https?:\/\/\S+$/i;
+/** Les liens d'un texte collé (un par ligne, ou séparés par des espaces), sans doublon. */
+const linksIn = (text) => [...new Set(text.split(/\s+/).filter((t) => LINK_RE.test(t)))];
+/** Le texte n'est-il fait que de liens ? (Un message qui en cite un n'est pas un ajout.) */
+const onlyLinks = (text) => !!text.trim() && text.trim().split(/\s+/).every((t) => LINK_RE.test(t));
 
 const YOUTUBE_RE = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\//i;
 // Reel (ou vidéo) Instagram public : son récupéré comme pour YouTube.
@@ -3407,6 +3792,9 @@ const SPOTIFY_RE = /^https?:\/\/(open\.spotify\.com|([a-z0-9-]+\.)?spotify\.link
 const importBar = $("#import-bar");
 const importJobs = new Set();
 let importBase = ""; // texte affiché pendant le téléchargement
+// Liens ajoutés à la suite : combien en tout, et combien sont finis.
+const importWave = { total: 0, done: 0 };
+let importTurn = Promise.resolve(); // chaque lien attend la fin du précédent
 
 // Dans la fenêtre « Ajouter » ouverte, la barre se met sous le champ du lien
 // (une fenêtre ouverte cache tout ce qui est derrière) ; sinon, en bas à droite.
@@ -3422,7 +3810,8 @@ new MutationObserver(placeImportBar).observe($("#dlg-online"), { attributes: tru
 function importShow(label, pct = null) {
   if (label) importBase = label;
   const done = pct !== null && pct >= 100;
-  $(".import-label", importBar).textContent = done ? "Préparation du son…" : importBase;
+  const rank = importWave.total > 1 ? `${Math.min(importWave.done + 1, importWave.total)} sur ${importWave.total} · ` : "";
+  $(".import-label", importBar).textContent = rank + (done ? "Préparation du son…" : importBase);
   importBar.classList.toggle("waiting", pct === null || done);
   importBar.style.setProperty("--p", pct ?? 0);
   $(".import-pct", importBar).textContent = pct === null || done ? "" : `${pct} %`;
@@ -3433,14 +3822,20 @@ function importStart(label) {
   const job = { cancelled: false };
   job.stopped = new Promise((resolve) => (job.stop = resolve));
   importJobs.add(job);
-  importShow(label);
+  importWave.total++;
+  // Un autre lien est en cours : le texte affiché reste le sien.
+  importShow(importJobs.size > 1 ? null : label);
   placeImportBar();
   importBar.hidden = false;
   return job;
 }
 function importEnd(job) {
-  importJobs.delete(job);
-  if (!importJobs.size) importBar.hidden = true;
+  if (importJobs.delete(job)) importWave.done++;
+  if (!importJobs.size) importReset();
+}
+function importReset() {
+  importBar.hidden = true;
+  importWave.total = importWave.done = 0;
 }
 
 $(".import-cancel", importBar).addEventListener("click", () => {
@@ -3449,7 +3844,7 @@ $(".import-cancel", importBar).addEventListener("click", () => {
     job.stop(false);
   }
   importJobs.clear();
-  importBar.hidden = true;
+  importReset();
   invoke("cancel_link_import").catch(() => {});
   if (!$("#dlg-online").open) toast("Ajout annulé");
 });
@@ -3458,54 +3853,80 @@ listen("link-progress", ({ payload }) => {
   if (importJobs.size) importShow(null, payload);
 });
 
-// Ajoute le son d'un lien. Renvoie vrai si le son est arrivé. Sur ✕, rend
-// la main tout de suite : l'appli arrête le téléchargement de son côté.
-async function addFromLink(url) {
+/** Ajoute le son de chaque lien, l'un après l'autre, dans l'onglet `tab`.
+ *  Un seul lien : comme avant, une vidéo s'ouvre sur la découpe. Plusieurs :
+ *  on les nomme et on les range ensemble à la fin. Renvoie vrai si au moins
+ *  un son est arrivé. */
+async function addLinks(urls, tab = tabCategory()) {
+  const many = urls.length > 1;
+  const errors = [];
+  const got = await Promise.all(urls.map((url) => addFromLink(url, tab, many ? (e) => errors.push(`${shortLink(url)} : ${e}`) : null)));
+  // Tout ce qui est arrivé, même avant un ✕ ou dans une liste commencée.
+  const ids = got.flat();
+  if (many && (ids.length || errors.length)) {
+    if (ids.length) showAdded(ids, errors);
+    else toast(`Aucun son récupéré.\n${errors.join("\n")}`, true);
+  }
+  return ids.length > 0;
+}
+const shortLink = (url) => url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 40);
+
+// Ajoute le son d'un lien ; renvoie les sons arrivés. Sur ✕, rend la main
+// tout de suite : l'appli arrête le téléchargement de son côté.
+// `onError` : le lien fait partie d'un lot, rien ne s'ouvre à la fin.
+function addFromLink(url, tab, onError) {
   const job = importStart("Téléchargement du son…");
-  const work = (async () => {
+  Object.assign(job, { tab, onError });
+  const run = async () => {
+    if (job.cancelled) return [];
+    importShow("Téléchargement du son…");
     if (YOUTUBE_RE.test(url)) return addFromYoutube(url, "YouTube", job);
     if (INSTAGRAM_RE.test(url)) return addFromYoutube(url, "Instagram", job);
     if (TIKTOK_RE.test(url)) return addFromYoutube(url, "TikTok", job);
     if (X_RE.test(url)) return addFromYoutube(url, "X", job);
     if (SPOTIFY_RE.test(url)) return addFromSpotify(url, job);
-    const res = await call("add_from_url", { url });
-    if (res && !job.cancelled) toast("Son ajouté depuis le lien");
-    return !!res;
-  })().finally(() => importEnd(job));
-  return Promise.race([work, job.stopped]);
+    const opts = { tab, onError };
+    const res = await call("add_from_url", { url }, opts);
+    if (res && !job.cancelled && !onError) showAdded(opts.added);
+    return res ? opts.added : [];
+  };
+  const work = importTurn.then(run).finally(() => importEnd(job));
+  importTurn = work.catch(() => {});
+  return Promise.race([work, job.stopped.then(() => [])]);
 }
 
 // Les vidéos sont longues : on ouvre la découpe juste après l'ajout.
 async function addFromYoutube(url, site, job) {
   importShow(`Récupération du son sur ${site}…`);
-  const res = await call("add_from_youtube", { url });
-  if (!res) return false;
+  const res = await call("add_from_youtube", { url }, { tab: job.tab, onError: job.onError });
+  if (!res) return [];
   render(res.snapshot);
-  if (job.cancelled) return true; // arrivé juste avant le ✕ : il est dans la liste
-  toast("Son ajouté : garde le passage qui t'intéresse avec la découpe");
-  const sound = state.config.sounds.find((s) => s.id === res.id);
-  if (sound) {
+  if (job.cancelled || job.onError) return [res.id]; // ✕ juste après l'arrivée, ou lot de liens
+  const sound = soundById(res.id);
+  if (!sound) return [];
+  if (otherDialogOpen()) {
+    // Une autre fiche est ouverte : on ne la remplace pas.
+    toast("Son ajouté", false, { label: "Découper", run: () => openSoundDialog(soundById(res.id) ?? sound) });
+  } else {
+    toast("Son ajouté : garde le passage qui t'intéresse avec la découpe");
     dlgOnline.close();
     openSoundDialog(sound);
   }
-  return true;
+  return [res.id];
 }
 async function addFromSpotify(url, job) {
   importShow("Lecture du morceau Spotify…");
   try {
     const q = await invoke("spotify_query", { url });
-    if (job.cancelled) return false;
+    if (job.cancelled) return [];
     importShow(`Recherche de « ${q} » sur YouTube…`);
     const [hit] = await invoke("clip_search_videos", { query: q, start: 1 });
-    if (job.cancelled) return false;
-    if (!hit) {
-      toast(`« ${q} » introuvable sur YouTube`, true);
-      return false;
-    }
+    if (job.cancelled) return [];
+    if (!hit) throw `« ${q} » introuvable sur YouTube`;
     return addFromYoutube(hit.url, "YouTube", job);
   } catch (err) {
-    if (!job.cancelled) toast(String(err), true);
-    return false;
+    if (!job.cancelled) (job.onError ?? ((e) => toast(e, true)))(String(err));
+    return [];
   }
 }
 // Étapes annoncées par l'appli (installation de yt-dlp, nouvel essai…) :
@@ -3523,25 +3944,152 @@ document.addEventListener("paste", (e) => {
     formClip.q.value = text;
     formClip.q.dispatchEvent(new Event("input"));
     fetchClipLink(text);
-  } else if (LINK_RE.test(text)) {
+  } else if (onlyLinks(text)) {
     e.preventDefault();
-    addFromLink(text);
+    addLinks(linksIn(text));
   }
 });
 
+// Champ des liens : il grandit avec le nombre de lignes, Entrée ajoute.
+const linkInput = $("#link-form").link;
+const fitLinkInput = () => (linkInput.rows = Math.min(5, linkInput.value.split("\n").length));
+linkInput.addEventListener("input", fitLinkInput);
+linkInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey) return;
+  e.preventDefault();
+  $("#link-form").requestSubmit();
+});
 $("#link-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = $("#link-form").link;
-  const url = input.value.trim();
-  if (!LINK_RE.test(url)) return toast("Colle un lien qui commence par http:// ou https://", true);
+  const input = linkInput;
+  const urls = linksIn(input.value);
+  if (!urls.length) return toast("Colle un lien qui commence par http:// ou https://", true);
   const btn = $("#link-form button");
   btn.disabled = true;
   btn.textContent = "…";
-  const ok = await addFromLink(url);
+  const ok = await addLinks(urls, $("#online-tab").value || null);
   btn.disabled = false;
   btn.textContent = "Ajouter";
   if (ok) input.value = "";
+  fitLinkInput();
 });
+
+// ---------- Sons tout juste ajoutés : onglet, nom et emoji ----------
+
+const NEW_TAB = "\u0000new";
+/** Liste des onglets, avec « Nouvel onglet… » au bout. */
+function fillTabSelect(select, value) {
+  select.replaceChildren(
+    new Option("Sans onglet", ""),
+    ...categories().map((c) => new Option(tabStyle(c).emoji ? `${tabStyle(c).emoji} ${c}` : c, c)),
+    new Option("＋ Nouvel onglet…", NEW_TAB),
+  );
+  select.value = value ?? "";
+  select.dataset.last = select.value;
+}
+for (const select of [$("#online-tab"), $("#added-tab")]) {
+  select.addEventListener("change", () => {
+    if (select.value !== NEW_TAB) return void (select.dataset.last = select.value);
+    openTabDialog("new", "", (name) => fillTabSelect(select, name ?? select.dataset.last));
+  });
+}
+
+/** Une fenêtre autre que « En ligne » est ouverte : on ne passe pas devant. */
+const otherDialogOpen = () => $$("dialog[open]").some((d) => d !== dlgOnline);
+
+const dlgAdded = $("#dlg-added");
+let addedIds = [];
+enterSaves(dlgAdded);
+
+/** Après un ajout : propose le rangement, ou l'annonce si une fenêtre est ouverte. */
+function showAdded(ids, errors = []) {
+  if (!ids?.length) return;
+  if (otherDialogOpen()) {
+    const text = `${plural(ids.length, "son")} ajouté${ids.length > 1 ? "s" : ""}`;
+    return toast(errors.length ? `${text}, ${plural(errors.length, "lien")} raté${errors.length > 1 ? "s" : ""}` : text, false, { label: "Nommer et ranger", run: () => showAdded(ids, errors) });
+  }
+  dlgOnline.close();
+  openAdded(ids, errors);
+}
+
+function openAdded(ids, errors = []) {
+  const sounds = ids.map(soundById).filter(Boolean);
+  if (!sounds.length) return;
+  addedIds = sounds.map((s) => s.id);
+  $("h2", dlgAdded).textContent = sounds.length > 1 ? `${sounds.length} sons ajoutés` : "Son ajouté";
+  const err = $("#added-errors");
+  err.hidden = !errors.length;
+  err.textContent = errors.length ? `Pas récupéré${errors.length > 1 ? "s" : ""} :\n${errors.join("\n")}` : "";
+  fillTabSelect($("#added-tab"), sounds[0].category);
+  $("#added-list").replaceChildren(...sounds.map(addedRow));
+  dlgAdded.returnValue = "";
+  dlgAdded.showModal();
+  const first = $("#added-list .added-name");
+  first.focus();
+  first.select();
+}
+
+function addedRow(sound) {
+  const row = document.createElement("div");
+  row.className = "added-row";
+  row.dataset.id = sound.id;
+  const emoji = document.createElement("input");
+  emoji.className = "emoji-input added-emoji";
+  emoji.maxLength = 16;
+  emoji.value = sound.emoji ?? "";
+  emoji.placeholder = autoEmoji(sound.name) || "🙂";
+  emoji.title = "Emoji de la tuile";
+  emoji.setAttribute("aria-label", `Emoji de ${sound.name}`);
+  // Les emojis proposés s'ouvrent sous la ligne qu'on règle.
+  const picks = document.createElement("div");
+  picks.className = "emoji-picks";
+  picks.hidden = true;
+  emoji.addEventListener("focus", () => {
+    for (const p of $$("#added-list .emoji-picks")) p.hidden = p !== picks;
+    emojiPicks(picks, emoji);
+  });
+  emoji.addEventListener("input", () => emojiPicks(picks, emoji));
+  const name = document.createElement("input");
+  name.className = "added-name";
+  name.maxLength = 80;
+  name.value = sound.name;
+  name.setAttribute("aria-label", "Nom du son");
+  name.addEventListener("focus", () => (picks.hidden = true));
+  name.addEventListener("input", () => (emoji.placeholder = autoEmoji(name.value) || "🙂"));
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "icon ghost";
+  play.textContent = "▶";
+  play.title = "Écouter dans ton casque";
+  play.setAttribute("aria-label", play.title);
+  play.addEventListener("click", () => {
+    const s = soundById(sound.id);
+    if (s) call("preview_sound", { id: s.id, startMs: s.start_ms, endMs: s.end_ms ?? null, cuts: s.cuts ?? [], volume: s.volume, fx: s.fx });
+  });
+  row.append(emoji, name, play, picks);
+  return row;
+}
+
+$('[data-action="cancel"]', dlgAdded).addEventListener("click", () => dlgAdded.close());
+dlgAdded.addEventListener("close", async () => {
+  invoke("stop_preview").catch(() => {});
+  if (dlgAdded.returnValue !== "save") return;
+  const category = $("#added-tab").value;
+  const patches = $$("#added-list .added-row").map((row) => ({
+    id: row.dataset.id,
+    name: $(".added-name", row).value,
+    emoji: $(".added-emoji", row).value.trim(),
+    category,
+  }));
+  if (await call("edit_sounds", { patches })) toast(category ? `Rangé dans « ${category} »` : "Enregistré");
+});
+
+/** Fichiers du PC (choisis ou glissés sur la fenêtre). */
+async function addFiles(cmd, args) {
+  const opts = {};
+  await call(cmd, args, opts);
+  showAdded(opts.added);
+}
 
 // ---------- Nouvelle version ----------
 
@@ -3633,8 +4181,7 @@ listen("tauri://drag-drop", async (event) => {
     else toast("Ce .zip n'est ni un pack de sons ni une sauvegarde de la soundboard", true);
   }
   if (paths.length === 0) return;
-  const res = await call("add_sounds", { paths });
-  if (res) toast(paths.length > 1 ? `${paths.length} sons ajoutés` : "Son ajouté");
+  addFiles("add_sounds", { paths });
 });
 
 // ---------- Événements venant des raccourcis globaux ----------
@@ -3723,6 +4270,7 @@ document.querySelectorAll("#online-source button").forEach((b) => b.addEventList
 
 $("#btn-online").addEventListener("click", () => {
   setSource(online.source);
+  fillTabSelect($("#online-tab"), tabCategory());
   dlgOnline.showModal();
   onlineForm.q.focus();
   onlineForm.q.select();
@@ -3795,9 +4343,19 @@ function resultRow(item) {
   add.addEventListener("click", async () => {
     add.disabled = true;
     add.textContent = "…";
-    const res = await call("add_online", { name: item.name, url: item.url });
+    const opts = { tab: $("#online-tab").value || null };
+    const res = await call("add_online", { name: item.name, url: item.url }, opts);
     add.textContent = res ? "✓ Ajouté" : "+ Ajouter";
     add.disabled = !!res;
+    if (!res || !opts.added?.length) return;
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "icon ghost";
+    edit.append(svgIcon("pencil"));
+    edit.title = "Changer son nom, son emoji ou son onglet";
+    edit.setAttribute("aria-label", edit.title);
+    edit.addEventListener("click", () => openAdded(opts.added));
+    add.after(edit);
   });
   return row;
 }
@@ -4028,6 +4586,41 @@ function ago(secs) {
   return min < 1 ? "vérifié à l'instant" : min < 60 ? `vérifié il y a ${min} min` : `vérifié il y a ${Math.round(min / 60)} h`;
 }
 
+/** Potes en ligne, puis ceux dont le volume a été changé (pas les bloqués). */
+function friendsWithVolume() {
+  const s = state.config.settings;
+  const blocked = new Set((s.room_blocked ?? []).map((b) => b.id));
+  const volumes = s.friend_volumes ?? [];
+  const online = room.members.map((m) => ({ id: m.id, name: m.name, online: true }));
+  const away = volumes.filter((v) => !room.members.some((m) => m.id === v.id)).map((v) => ({ id: v.id, name: v.name || "Pote", online: false }));
+  return [...online, ...away].filter((f) => !blocked.has(f.id)).map((f) => ({ ...f, volume: volumes.find((v) => v.id === f.id)?.volume ?? 1 }));
+}
+
+/** Un pote avec son curseur de volume. Le réglage s'applique tout de suite. */
+function friendRow(friend, buttons = []) {
+  const row = linkItem(friend.name, friend.online ? "En ligne" : "Hors ligne", false, buttons);
+  row.classList.add("friend-row");
+  const box = document.createElement("label");
+  box.className = "volume-row friend-volume";
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = 0;
+  range.max = 1.5;
+  range.step = 0.05;
+  range.value = friend.volume;
+  range.setAttribute("aria-label", `Volume de ${friend.name}`);
+  range.title = "Ses sons et ses extraits chez toi";
+  const value = document.createElement("span");
+  value.className = "value";
+  const show = () => (value.textContent = Number(range.value) ? Math.round(range.value * 100) + " %" : "muet");
+  show();
+  range.addEventListener("input", show);
+  range.addEventListener("change", () => call("set_friend_volume", { id: friend.id, name: friend.name, volume: Number(range.value) }));
+  box.append(range, value);
+  $(".txt", row).after(box);
+  return row;
+}
+
 function renderBlockList() {
   const blocked = state.config.settings.room_blocked ?? [];
   const isBlocked = (id) => blocked.some((b) => b.id === id);
@@ -4039,8 +4632,8 @@ function renderBlockList() {
     }
   };
   const rows = [
+    ...friendsWithVolume().map((f) => friendRow(f, [["Bloquer", toggle(f.id, f.name, true)]])),
     ...blocked.map((b) => linkItem(`🚫 ${b.name || "Pote"}`, "Bloqué", false, [["Débloquer", toggle(b.id, b.name, false)]])),
-    ...room.members.filter((m) => !isBlocked(m.id)).map((m) => linkItem(m.name, "En ligne", false, [["Bloquer", toggle(m.id, m.name, true)]])),
   ];
   if (!rows.length) {
     const note = document.createElement("p");
@@ -4196,7 +4789,13 @@ function setRoomMenu(open) {
   const clipBtn = document.createElement("button");
   clipBtn.type = "button";
   clipBtn.setAttribute("role", "menuitem");
-  clipBtn.className = "room-clip";
+  const playedBtn = ctxItem("clock", "Sons joués chez moi…", () => {
+    setRoomMenu(false);
+    openPlayed();
+  });
+  playedBtn.className = "room-clip";
+  items.push(playedBtn);
+  clipBtn.className = "";
   clipBtn.textContent = "🎬 Envoyer un extrait…";
   clipBtn.addEventListener("click", () => {
     setRoomMenu(false);
@@ -4245,7 +4844,80 @@ listen("room-gift", ({ payload: g }) => {
     timeout: 20000,
   });
 });
-listen("room-played", ({ payload: [who, title] }) => toast(`${who} a joué « ${title} » chez toi`));
+listen("room-played", ({ payload: [who, title, id] }) => {
+  if (id) friendTitles.set(id, `${title} (${who})`);
+  toast(`${who} a joué « ${title} » chez toi`);
+  if (dlgPlayed.open) renderPlayed();
+});
+
+// ---------- Derniers sons joués chez moi par les potes ----------
+
+const dlgPlayed = $("#dlg-played");
+$('[data-action="close"]', dlgPlayed).addEventListener("click", () => dlgPlayed.close());
+$('[data-action="played"]', dlgSettings).addEventListener("click", openPlayed);
+
+/** « à l'instant », « il y a 5 min », « à 21:04 », « hier à 21:04 », « le 3 déc. à 21:04 ». */
+function whenText(secs) {
+  const at = new Date(secs * 1000);
+  const min = Math.floor((Date.now() - at) / 60000);
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${min} min`;
+  const hour = at.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((midnight(new Date()) - midnight(at)) / 86400000);
+  if (days <= 0) return `à ${hour}`;
+  if (days === 1) return `hier à ${hour}`;
+  return `le ${at.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} à ${hour}`;
+}
+
+async function renderPlayed() {
+  const friends = friendsWithVolume();
+  $("#played-volumes-title").hidden = !friends.length;
+  $("#played-volumes").replaceChildren(...friends.map((f) => friendRow(f)));
+  let list = [];
+  try {
+    list = await invoke("room_history");
+  } catch (e) {
+    toast(String(e), true);
+  }
+  const rows = (Array.isArray(list) ? list : []).map((p) => {
+    const row = linkItem(p.title || "Son sans nom", `${p.from} · ${whenText(p.at)}`, false, []);
+    if (p.have || !p.available) {
+      const note = document.createElement("span");
+      note.className = "played-note";
+      note.textContent = p.have ? "✓ Déjà chez toi" : "Plus disponible";
+      if (!p.have) note.title = "Le fichier a été effacé depuis : demande à ton pote de le rejouer";
+      row.append(note);
+      return row;
+    }
+    const add = document.createElement("button");
+    add.type = "button";
+    add.textContent = "Ajouter chez moi";
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      const res = await call("add_played", { id: p.id });
+      if (res?.snapshot) {
+        render(res.snapshot);
+        renderPlayed();
+      } else add.disabled = false;
+    });
+    row.append(add);
+    return row;
+  });
+  if (!rows.length) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Rien pour l'instant : les sons que tes potes lancent chez toi apparaîtront ici.";
+    rows.push(note);
+  }
+  $("#played-list").replaceChildren(...rows);
+}
+
+function openPlayed() {
+  $("#played-list").replaceChildren();
+  dlgPlayed.showModal();
+  renderPlayed();
+}
 listen("room-sent", ({ payload }) => {
   const t = room.members.find((m) => m.id === room.target);
   toast(`« ${payload} » envoyé chez ${t?.name ?? "ton pote"}`);

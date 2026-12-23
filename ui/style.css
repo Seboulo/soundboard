@@ -2097,3 +2097,120 @@ dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end;
 /* Pas encore d'avancement (installation de l'outil, lecture du lien) : un trait qui va et vient. */
 .import-bar.waiting .import-fill { width: 30%; animation: import-wait 1.2s ease-in-out infinite alternate; }
 @keyframes import-wait { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
+
+/* ---------- 3.8 : sélection, « En cours », onglets, ajouts, potes ---------- */
+
+/* Menu d'une tuile : volume sans ouvrir la fiche. */
+.ctx-volume { display: flex; flex-direction: column; gap: 6px; padding: 7px 10px 9px; min-width: 230px; font-size: 13.5px; }
+.ctx-volume > span { display: flex; align-items: center; gap: 10px; }
+.ctx-volume b { margin-left: auto; font-weight: 500; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ctx-volume input { width: 100%; }
+.ctx-swatches { max-width: 176px; padding: 8px; gap: 9px; }
+.menu .ctx-swatches .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+
+/* Plusieurs sons sélectionnés. */
+.selection-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.selection-bar button { font-weight: 500; padding: 5px 10px; display: inline-flex; align-items: center; gap: 6px; }
+.selection-bar .ico { width: 15px; height: 15px; }
+.selection-bar .sel-delete { color: var(--danger); }
+.sel-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--dot, conic-gradient(#ff6b6b, #ffd43b, #69db7c, #4dabf7, #da77f2, #ff6b6b)); }
+
+/* Sons en cours : posés en bas, sans décaler les tuiles. */
+.now-bar {
+  position: fixed;
+  left: calc(var(--side-w) + 20px);
+  right: 20px;
+  bottom: 14px;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+  pointer-events: none;
+}
+.now-chip {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 300px;
+  padding: 5px 5px 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pad-color, var(--accent)) 14%, var(--panel));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
+  font-size: 13px;
+  font-weight: 500;
+}
+.now-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.now-chip button { flex: none; display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 50%; box-shadow: none; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.now-chip button:hover { background: var(--danger); color: #fff; }
+.now-chip button .ico { width: 13px; height: 13px; }
+/* Les messages et la barre d'ajout passent au-dessus. */
+body:has(.now-bar:not([hidden])) .toast { bottom: 64px; }
+body:has(.now-bar:not([hidden])) .import-bar:not(.inline) { bottom: 64px; }
+body:has(.now-bar:not([hidden])) main { padding-bottom: 64px; }
+body.send-mode .now-bar { bottom: 74px; }
+
+/* Emoji et couleur d'un onglet. */
+.tab-badge { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -3px; border-radius: 7px; font-size: 14px; line-height: 1; }
+.tab-badge.tinted { background: color-mix(in srgb, var(--tab-color) 28%, transparent); }
+.tab-badge.dot::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--tab-color); }
+.tab-badge.dot.tinted { background: none; }
+#view-title .tab-badge { width: 32px; height: 32px; margin: 0 9px 0 0; border-radius: 10px; font-size: 20px; vertical-align: 3px; }
+#view-title .tab-badge.dot { width: 16px; vertical-align: 0; }
+#view-title .tab-badge.dot::before { width: 14px; height: 14px; }
+.group-head .tab-badge { margin-left: 0; }
+.sidebar .tab .tab-badge { margin-right: -2px; }
+@media (max-width: 760px) {
+  .sidebar .tab .tab-badge { margin: 0; }
+  .sidebar .tab.has-emoji .tab-initial, .sidebar .tab.has-color .tab-badge { display: none; }
+  .sidebar .tab.has-color:not(.active) .tab-initial { background: color-mix(in srgb, var(--tab-color) 32%, transparent); }
+}
+.tab-look { display: flex; flex-direction: column; gap: 14px; }
+.swatch-none { background: linear-gradient(135deg, transparent 46%, var(--danger) 46% 54%, transparent 54%), var(--panel); }
+
+/* Chercher un réglage. */
+.set-search { position: relative; display: block; margin-bottom: 8px; }
+.set-search .ico { position: absolute; left: 10px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.set-search input { padding-left: 31px; }
+dialog.searching .set-panes > section { display: none; }
+dialog.searching .set-nav button.on { background: transparent; color: var(--muted); box-shadow: none; }
+.set-results { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; }
+.set-results button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; height: auto; padding: 9px 14px; text-align: left; box-shadow: none; }
+.set-results button b { font-weight: 500; }
+.set-results button small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.set-panes .found { animation: setting-found 2s ease-out; border-radius: 8px; }
+@keyframes setting-found { 0%, 60% { background: color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; } }
+@media (max-width: 640px) { .set-search { flex: 0 0 170px; margin: 0; } }
+
+/* Raccourci déjà pris : le bouton pour le reprendre. */
+.hotkey-msg button { padding: 3px 10px; margin-left: 4px; font-size: 12px; }
+.hotkey-msg.ok { color: var(--muted); }
+
+/* Ajouts : liens en nombre, puis onglet, nom et emoji. */
+.link-row { align-items: flex-start; }
+.link-row textarea { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 13px; line-height: 1.45; padding: 8px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); white-space: pre; overflow-x: hidden; }
+.form label.add-to { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.add-to select { width: auto; min-width: 170px; max-width: 60%; }
+#dlg-added { width: min(520px, calc(100vw - 32px)); }
+#added-errors { white-space: pre-line; color: var(--danger); overflow-wrap: anywhere; }
+.added-list { display: flex; flex-direction: column; gap: 8px; max-height: min(46vh, 420px); overflow-y: auto; padding: 3px; }
+.added-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.added-row .added-emoji { flex: none; width: 52px; text-align: center; }
+.added-row .added-name { flex: 1; min-width: 0; width: auto; }
+.added-row .emoji-picks { flex-basis: 100%; }
+
+/* Potes : volume de chacun, et derniers sons joués chez moi. */
+#dlg-played { width: min(520px, calc(100vw - 32px)); }
+#dlg-played h3 { margin: 8px 0 0; font-size: 14px; }
+.played-list { max-height: min(44vh, 380px); overflow-y: auto; }
+.played-list .link-item { flex-shrink: 0; }
+.played-note { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.friend-row .txt { flex: 0 1 130px; }
+.link-item label.friend-volume { flex: 1; min-width: 120px; }
+.friend-volume input { min-width: 60px; }
+.friend-volume .value { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
