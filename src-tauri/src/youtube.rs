@@ -257,9 +257,19 @@ const NORMALIZE_LONG_SIDE: u32 = 854;
 /// plus, débit plafonné (30 s font 5 Mo au plus, souvent bien moins). Le passage choisi est coupé ici :
 /// chez le pote, la vidéo commence à 0, sans saut à faire.
 pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, audio, start_s.max(0.0), dur_s.clamp(0.5, 30.0), with_sound, out)
+}
+
+/// Vidéo filmée avec le téléphone, trop lourde pour le salon : mêmes réglages,
+/// ses 80 premières secondes (13 Mo au plus). Le passage se choisit ensuite.
+pub fn shrink_video_args(video: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, None, 0.0, 80.0, true, out)
+}
+
+fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
     let n = NORMALIZE_LONG_SIDE;
-    let start = format!("{:.3}", start_s.max(0.0));
-    let dur = format!("{:.3}", dur_s.clamp(0.5, 30.0));
+    let start = format!("{start_s:.3}");
+    let dur = format!("{dur_s:.3}");
     let mut a: Vec<std::ffi::OsString> = Vec::new();
     let mut push = |x: &str| a.push(x.into());
     for x in ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", &start, "-t", &dur, "-i"] {
@@ -273,7 +283,7 @@ pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f
         }
         a.push(s.into());
     }
-    let scale = format!("scale=w='if(gt(iw\\,ih)\\,min({n}\\,iw)\\,-2)':h='if(gt(iw\\,ih)\\,-2\\,min({n}\\,ih))'");
+    let scale = format!("scale=w='if(gt(iw\\,ih)\\,trunc(min({n}\\,iw)/2)*2\\,-2)':h='if(gt(iw\\,ih)\\,-2\\,trunc(min({n}\\,ih)/2)*2)'");
     let mut push = |x: &str| a.push(x.into());
     push("-map");
     push("0:v:0");
@@ -305,6 +315,56 @@ pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f
 /// `normalize_args`) dans `out`.
 pub fn normalize_clip(ffmpeg_dir: &Path, video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Result<(), String> {
     run_ffmpeg(ffmpeg_dir, normalize_args(video, audio, start_s, dur_s, with_sound, out), out)
+}
+
+/// Son d'un extrait lu par un téléphone : au niveau `lufs` (None : celui
+/// d'origine), puis au volume choisi, sans saturer.
+fn phone_level(lufs: Option<f32>, volume: f32) -> String {
+    let level = lufs.map(|l| format!("loudnorm=I={l}:TP=-1.5:LRA=11,")).unwrap_or_default();
+    // loudnorm passe en 192 kHz : retour à 48 kHz.
+    format!("{level}volume={volume},alimiter=limit=0.9:level=false,aresample=48000")
+}
+
+/// Comme `normalize_args`, pour un téléphone. `passage` : début et durée (s).
+pub fn phone_args(video: &Path, audio: Option<&Path>, passage: (f64, f64), lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut a = normalize_args(video, audio, passage.0, passage.1, true, out);
+    let out = a.pop().expect("le fichier à écrire");
+    a.push("-af".into());
+    a.push(phone_level(lufs, volume).into());
+    a.push(out);
+    a
+}
+
+/// Une photo ou un GIF en vidéo, pour un téléphone : jusqu'au bout de son son
+/// (`sound` : fichier et passage), 6 secondes au moins, comme sur le PC.
+/// `turn` : filtre qui remet la photo à l'endroit.
+pub fn phone_photo_args(image: &Path, turn: &str, sound: Option<(&Path, (f64, f64))>, lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    let gif = image.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+    // Une photo est lue et réduite une seule fois, puis répétée.
+    let (input, repeat, rate): (&[&str], _, _) =
+        if gif { (&["-stream_loop", "-1"], "", ["-fpsmax", "30"]) } else { (&["-noautorotate"], ",loop=-1:1,setpts=N/10/TB", ["-r", "10"]) };
+    let mut a: Vec<std::ffi::OsString> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"].iter().chain(input).map(Into::into).collect();
+    a.push("-i".into());
+    a.push(image.into());
+    if let Some((path, (start, dur))) = sound {
+        a.extend(["-ss", &format!("{start:.3}"), "-t", &format!("{:.3}", dur.clamp(0.5, 30.0)), "-i"].map(Into::into));
+        a.push(path.into());
+    }
+    // Transparence sur fond noir, comme sur le PC ; H.264 veut des côtés pairs.
+    let turn = if turn.is_empty() { String::new() } else { format!("{turn},") };
+    let fit = format!("min(1\\,{PHOTO_LONG_SIDE}/max(iw\\,ih))/2)*2");
+    let vf = format!("{turn}scale=w='trunc(iw*{fit}':h='trunc(ih*{fit}',format=gbrap,premultiply=inplace=1,format=yuv420p{repeat}");
+    a.extend(["-map", "0:v:0", "-vf", &vf, "-c:v", "libx264", "-preset", "faster", "-crf", "24"].map(Into::into));
+    a.extend(rate.map(Into::into));
+    if sound.is_some() {
+        let af = format!("{},apad=whole_dur=6", phone_level(lufs, volume));
+        a.extend(["-map", "1:a:0", "-af", &af, "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-shortest"].map(Into::into));
+    } else {
+        a.extend(["-t", "6"].map(Into::into));
+    }
+    a.extend(["-movflags", "+faststart", "-f", "mp4"].map(Into::into));
+    a.push(out.into());
+    a
 }
 
 /// Plus grand côté d'une photo allégée avant l'envoi (la carte chez le pote
@@ -362,14 +422,16 @@ pub fn frame_args(src: &Path, at_s: f64, out: &Path) -> Vec<std::ffi::OsString> 
 pub fn run_ffmpeg(ffmpeg_dir: &Path, args: Vec<std::ffi::OsString>, out: &Path) -> Result<(), String> {
     let exe = ffmpeg_dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
     let _ = fs::remove_file(out);
+    // Un début après la fin de la vidéo donne un MP4 vide sans erreur ; une
+    // image toute noire, elle, est vraiment petite.
+    let least = if args.iter().any(|a| a == "image2") { 1 } else { 2048 };
     let res = command(&exe)
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("ffmpeg ne démarre pas ({e})"))?;
-    // Un début après la fin de la vidéo donne un MP4 vide sans erreur.
     let size = fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-    if !res.status.success() || size < 2048 {
+    if !res.status.success() || size < least {
         let _ = fs::remove_file(out);
         let err = String::from_utf8_lossy(&res.stderr);
         if err.contains("matches no streams") {
@@ -1053,6 +1115,35 @@ mod tests {
         assert!(info.contains("avg_frame_rate=30/1"), "{info}");
         let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
         assert!((d - 4.0).abs() < 0.2, "{d}");
+        // Pour le téléphone : même passage, au niveau demandé (sinus à -18 dB).
+        let phone = dir.join("telephone");
+        run_ffmpeg(ff, phone_args(&src, None, (2.0, 4.0), Some(-16.0), 0.5, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).args(["-af", "ebur128", "-f", "null", "-"]).output().unwrap();
+        let log = String::from_utf8_lossy(&probe.stderr).to_string();
+        let lufs: f64 = log.rsplit("I:").next().and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
+        assert!((lufs + 22.0).abs() < 1.5, "{lufs}");
+        assert!(log.contains("48000 Hz") && log.contains("Duration: 00:00:04"), "{log}");
+        // Vidéo entière du téléphone : les 8 secondes y sont.
+        run_ffmpeg(ff, shrink_video_args(&src, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).output().unwrap();
+        assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: 00:00:08"));
+        // Une photo et un GIF, aux côtés impairs : en vidéo, avec un son de
+        // 8 s ou 6 s en silence.
+        let probe = |p: &Path| {
+            let args = ["-v", "error", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "default=nw=1"];
+            String::from_utf8_lossy(&Command::new(ff.join("ffprobe")).args(args).arg(p).output().unwrap().stdout).to_string()
+        };
+        for (name, sound) in [("photo.png", Some((src.as_path(), (0.0, 30.0)))), ("anim.gif", None)] {
+            let image = dir.join(name);
+            let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=301x201:rate=10", "-frames:v", if sound.is_some() { "1" } else { "5" }];
+            assert!(Command::new(bin).args(args).arg(&image).status().unwrap().success());
+            run_ffmpeg(ff, phone_photo_args(&image, "", sound, Some(-16.0), 1.0, &phone), &phone).unwrap();
+            let info = probe(&phone);
+            assert!(info.contains("width=300") && info.contains("height=200"), "{info}");
+            assert_eq!(info.contains("codec_name=aac"), sound.is_some(), "{info}");
+            let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
+            assert!((d - if sound.is_some() { 8.0 } else { 6.0 }).abs() < 0.3, "{d}");
+        }
         // Début après la fin : erreur claire, pas de fichier vide.
         assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &out).is_err());
         assert!(!out.exists());

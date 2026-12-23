@@ -91,6 +91,17 @@ pub fn kept_wav(sound: &crate::config::Sound) -> Option<Result<Vec<u8>, String>>
     }))
 }
 
+/// Le son tel qu'il est joué sur le PC (découpe, passages enlevés, effets), en
+/// WAV, pour le téléphone. Cinq minutes au plus, comme les effets sur le PC.
+pub fn phone_wav(sound: &crate::config::Sound) -> Result<Vec<u8>, String> {
+    let mut decoder = crate::decoder::AudioFile::open(&sound.path)?;
+    decoder.seek_ms(sound.start_ms);
+    let end = sound.end_ms.map(|e| e.saturating_sub(removed_ms(&sound.cuts, sound.start_ms, Some(e))));
+    let source = SkipCuts::new(decoder, sound.start_ms, &sound.cuts);
+    let r = crate::sound_fx::render(source, sound.start_ms, end, &sound.fx, sound.looping || sound.background);
+    Ok(crate::calibration::wav_bytes_of(&r.data, r.channels, r.rate))
+}
+
 /// Lit `inner` (déjà placé à `start_ms`) en sautant les passages enlevés.
 pub struct SkipCuts<S> {
     inner: S,
@@ -219,6 +230,14 @@ mod tests {
         // En-tête de 44 octets, puis 1 s × 8000 trames × 2 voies × 2 octets.
         assert_eq!(wav.len(), 44 + 32_000);
         assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2);
+        // Pour le téléphone : même passage, puis avec la découpe et la vitesse.
+        assert_eq!(phone_wav(&sound).unwrap().len(), 44 + 32_000);
+        sound.start_ms = 250;
+        sound.end_ms = Some(1750);
+        assert_eq!(phone_wav(&sound).unwrap().len(), 44 + 16_000);
+        sound.fx.speed = 2.0;
+        let wav = phone_wav(&sound).unwrap();
+        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]), 16_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
