@@ -895,6 +895,75 @@ fn progress_of(line: &str) -> Option<f32> {
     line.trim().strip_prefix("SBPCT")?.trim().trim_end_matches('%').trim().parse().ok()
 }
 
+/// Publication Instagram sans vidéo (une ou plusieurs photos) : on prend
+/// alors la photo, avec `instagram_image`.
+pub const NO_VIDEO: &str = "cette publication Instagram n'a pas de vidéo";
+
+fn says_no_video(line: &str) -> bool {
+    line.to_lowercase().contains("there is no video in this post")
+}
+
+/// Image d'une publication Instagram qui n'est qu'une photo (la première,
+/// s'il y en a plusieurs). Renvoie l'image, son extension et la légende.
+pub async fn instagram_image(exe: &Path, url: &str) -> Result<(Vec<u8>, &'static str, String), String> {
+    let mut cmd = command(exe);
+    cmd.args([
+        "--no-warnings",
+        "--ignore-no-formats-error",
+        "--skip-download",
+        "-I",
+        "1",
+        "--print",
+        "thumbnail",
+        "--print",
+        "%(description,title)s",
+        "--",
+    ])
+    .arg(url.trim());
+    let out = tauri::async_runtime::spawn_blocking(move || cmd.output())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("yt-dlp n'a pas pu démarrer : {e}"))?;
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let Some(image_url) = instagram_image_url(&printed) else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("").trim_start_matches("ERROR: ");
+        crate::journal::write(&format!("photo Instagram introuvable : {line}"));
+        return Err(if instagram_needs_login(line) {
+            "cette publication est privée ou réservée à ceux qui sont connectés à Instagram : l'appli ne peut prendre que les publications publiques".into()
+        } else {
+            "photo de la publication introuvable : réessaie, ou prends une publication avec une vidéo".into()
+        });
+    };
+    let data = fetch(image_url, 8 * 1024 * 1024).await.map_err(|_| "photo de la publication impossible à télécharger : réessaie".to_string())?;
+    let ext = image_ext(&data).ok_or("la photo de la publication n'est pas dans un format pris en charge")?;
+    let caption: String = printed.lines().skip(1).collect::<Vec<_>>().join("\n");
+    let title = sound_title(&caption, "Instagram");
+    Ok((data, ext, if title == "Son Instagram" { "Photo Instagram".into() } else { title }))
+}
+
+/// Adresse de la photo (première ligne affichée), seulement sur les serveurs
+/// d'images d'Instagram : jamais une autre adresse.
+fn instagram_image_url(printed: &str) -> Option<&str> {
+    let line = printed.lines().next()?.trim();
+    let u = reqwest::Url::parse(line).ok()?;
+    let host = u.host_str()?;
+    (u.scheme() == "https" && ["cdninstagram.com", "fbcdn.net"].iter().any(|d| host.ends_with(&format!(".{d}")))).then_some(line)
+}
+
+/// Extension d'une image d'après ses premiers octets.
+fn image_ext(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if data.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if data.len() > 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
 /// Vidéo entière trop lourde : on peut alors n'en récupérer qu'un passage.
 pub const TOO_BIG: &str = "vidéo trop lourde (8 Mo au plus) : prends une vidéo plus courte";
 
@@ -930,6 +999,7 @@ pub fn download_video(exe: &Path, url: &str, work_dir: &Path, cut: Option<(f64, 
     };
     let title = match run_video(exe, url, work_dir, first, &on_progress) {
         Ok(t) => t,
+        Err(line) if says_no_video(&line) => return Err(NO_VIDEO.into()),
         Err(line) => match explain(&line) {
             Some(why) => return Err(why),
             None => run_video(exe, url, work_dir, Fetch::Simple, &on_progress).map_err(|line| {
@@ -1285,6 +1355,15 @@ mod tests {
         assert_eq!(sound_title("NA\n", "Instagram"), "Son Instagram");
         assert_eq!(sound_title("", "TikTok"), "Son TikTok");
         assert_eq!(sound_title(&"a".repeat(100), "X").chars().count(), 60);
+        assert!(says_no_video("[Instagram] BsOGulcndj-: There is no video in this post"));
+        assert!(!says_no_video("[Instagram] abc: This content is unreachable"));
+        assert_eq!(instagram_image_url("https://scontent-iad3-1.cdninstagram.com/v/t51/a.jpg?x=1\nlégende"), Some("https://scontent-iad3-1.cdninstagram.com/v/t51/a.jpg?x=1"));
+        assert_eq!(instagram_image_url("https://evil.com/a.jpg?cdninstagram.com"), None);
+        assert_eq!(instagram_image_url("http://scontent.cdninstagram.com/a.jpg"), None);
+        assert_eq!(instagram_image_url("NA"), None);
+        assert_eq!(image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(image_ext(b"<html>"), None);
         assert!(instagram_needs_login("[Instagram] abc: Main webpage is locked behind the login page"));
         assert!(instagram_needs_login("[Instagram] abc: This content is unreachable"));
         assert!(!instagram_needs_login("[Instagram] abc: Unable to download webpage: timed out"));
