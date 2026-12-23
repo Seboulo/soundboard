@@ -39,6 +39,7 @@ function fakeApp() {
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
   const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
   const cmds = {
@@ -348,6 +349,24 @@ function fakeApp() {
       await p.click('.played-list >> text=Ajouter chez moi');
       await eventually(async () => (await config()).sounds.some((s) => s.name === 'Klaxon italien'), 'ajouté');
       await p.waitForFunction(() => document.querySelectorAll('.played-note').length === 3);
+    }),
+    test('11. recherche : tuiles reprises, rien ne reste coincé', async ({ p, calls }) => {
+      const search = (q) => p.fill('#search', q);
+      const first = await p.$('#grid .pad[data-id="b"]');
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'b', elapsed_ms: 1000, duration_ms: 4000, looping: false }]));
+      await search('bruh');
+      assert.deepStrictEqual(await p.$$eval('#grid .pad', (l) => l.map((x) => x.dataset.id)), ['a']);
+      // Airhorn s'arrête pendant qu'elle est cachée par la recherche.
+      await p.evaluate(() => window.app.emit('playing', []));
+      await search('');
+      assert.strictEqual(await p.evaluate((el) => el.isConnected, first), true, 'même tuile, pas refaite');
+      assert.strictEqual(await p.$eval('#grid .pad[data-id="b"]', (el) => el.classList.contains('playing')), false, 'plus en lecture');
+      assert.strictEqual(await p.$$eval('#grid .pad.first-hit', (l) => l.length), 0);
+      await p.click('#grid .pad[data-id="d"]');
+      assert.deepStrictEqual((await calls('play_sound')).at(-1), { id: 'd' });
+      // Nouvel état (renommage) : la tuile est refaite avec le nouveau nom.
+      await p.evaluate(() => { window.app.find('d').name = 'Défaite'; window.app.emit('snapshot', window.app.snapshot()); });
+      assert.match(await p.textContent('#grid .pad[data-id="d"]'), /Défaite/);
     }),
     test('10. volume par pote', async ({ p, config, slide, shot }) => {
       await p.click('#btn-settings');

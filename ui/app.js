@@ -531,6 +531,18 @@ function setPill(pill, icon, ...text) {
 
 const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
+/** Comme replaceChildren, mais sans sortir puis remettre les tuiles qui
+ *  restent à leur place (c'était le plus long de chaque lettre cherchée). */
+function setChildren(parent, nodes) {
+  const keep = new Set(nodes);
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  let cur = parent.firstElementChild;
+  for (const node of nodes) {
+    if (node === cur) cur = cur.nextElementSibling;
+    else parent.insertBefore(node, cur);
+  }
+}
+
 function renderGrid() {
   const grid = $("#grid");
   const q = fold($("#search").value.trim());
@@ -558,7 +570,10 @@ function renderGrid() {
   const pads = [];
   // En liste, une ligne d'en-tête comme une playlist.
   if (viewMode === "list" && sounds.length) pads.push(listHeader());
-  const groups = !currentTab && categories().length ? soundGroups(sounds, !q) : null;
+  // Calculé une fois ici, pas pour chaque tuile (600 sons : 600 × 600 passages).
+  const tabCount = categories().length;
+  padTabShown = !!((currentTab && !isSpecialTab(currentTab)) || (!currentTab && tabCount));
+  const groups = !currentTab && tabCount ? soundGroups(sounds, !q) : null;
   if (groups) {
     let n = 0;
     for (const g of groups) {
@@ -566,13 +581,13 @@ function renderGrid() {
       const open = !!q || !closedGroups.has(g.key);
       pads.push(groupHeader(g, open));
       if (open && !g.sounds.length) pads.push(emptyGroup(g.key));
-      if (open) pads.push(...g.sounds.map((s) => padElement(s, n++)));
+      if (open) pads.push(...g.sounds.map((s) => padFor(s, n++)));
       else n += g.sounds.length;
     }
   } else {
-    pads.push(...sounds.map(padElement));
+    pads.push(...sounds.map(padFor));
   }
-  grid.replaceChildren(...pads);
+  setChildren(grid, pads);
   // Entrée dans la recherche joue ce son : on le montre.
   if (q) $("#grid .pad:not(.missing)")?.classList.add("first-hit");
   renderSelectionBar();
@@ -1352,6 +1367,35 @@ function listHeader() {
   return head;
 }
 
+// Tuiles déjà construites, reprises telles quelles tant que le son n'a pas
+// changé : chaque lettre tapée dans la recherche refaisait toutes les tuiles
+// (plus d'un dixième de seconde par lettre avec 600 sons). Une nouvelle photo
+// de l'état apporte de nouveaux objets, donc des tuiles neuves.
+const padCache = new WeakMap();
+/** Onglet déjà dit par l'onglet ouvert ou le groupe : pas répété sur la tuile. */
+let padTabShown = false;
+function padFor(sound, index) {
+  const hit = padCache.get(sound);
+  if (hit && hit.tabShown === padTabShown && !hit.pad.querySelector(".listening")) {
+    const { pad, num } = hit;
+    pad.classList.remove("first-hit", "drag-over", "preparing");
+    // Sortie de la grille pendant qu'elle jouait : renderPlaying ne l'a pas
+    // vue s'arrêter. Il remettra ce qu'il faut si elle joue encore.
+    if (pad.classList.contains("playing")) {
+      pad.classList.remove("playing");
+      pad.querySelector("img.anim")?.remove();
+      pad.style.setProperty("--progress", 0);
+    }
+    pad.classList.toggle("selected", selection.has(sound.id));
+    // Numéro de ligne (vue en liste) : la place a pu changer.
+    if (num.textContent !== String(index + 1)) num.textContent = index + 1;
+    return pad;
+  }
+  const pad = padElement(sound, index);
+  padCache.set(sound, { pad, num: pad.querySelector(".num"), tabShown: padTabShown });
+  return pad;
+}
+
 function padElement(sound, index) {
   const pad = document.createElement("button");
   pad.type = "button";
@@ -1385,8 +1429,7 @@ function padElement(sound, index) {
   const meta = document.createElement("span");
   meta.className = "meta";
   // Pas d'onglet répété quand l'onglet ouvert ou le groupe le dit déjà.
-  const tabShown = (currentTab && !isSpecialTab(currentTab)) || (!currentTab && categories().length);
-  meta.textContent = tabShown ? "" : sound.category || "";
+  meta.textContent = padTabShown ? "" : sound.category || "";
   const label = document.createElement("span");
   label.className = "label";
   label.append(name, meta);

@@ -153,10 +153,11 @@ fn duck_depth() -> f32 {
     f32::from_bits(DUCK_DEPTH.load(Ordering::Relaxed))
 }
 
-/// Ce processus est Discord (voir le son d'arrivée).
+/// Un de ces processus est Discord (voir le son d'arrivée). Une seule
+/// liste des processus pour tous.
 #[cfg(windows)]
-pub fn is_discord(pid: u32) -> bool {
-    win::is_discord(pid)
+pub fn any_discord(pids: &[u32]) -> bool {
+    win::any_discord(pids)
 }
 
 /// Lance la capture de Discord (une fois, au démarrage).
@@ -181,8 +182,8 @@ mod win {
     const NAMES: [&str; 3] = ["discord.exe", "discordptb.exe", "discordcanary.exe"];
 
     /// Ce processus est Discord (le principal ou un de ses enfants).
-    pub fn is_discord(pid: u32) -> bool {
-        processes().iter().any(|(p, _, n)| *p == pid && NAMES.contains(&n.as_str()))
+    pub fn any_discord(pids: &[u32]) -> bool {
+        !pids.is_empty() && processes().iter().any(|(p, _, n)| pids.contains(p) && NAMES.contains(&n.as_str()))
     }
 
     /// Processus principal de Discord (le son vient d'un de ses enfants).
