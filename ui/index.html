@@ -76,6 +76,7 @@
     </div>
     <button id="btn-random" type="button" title="Jouer un son au hasard de cet onglet"><svg class="ico"><use href="#i-shuffle"/></svg><span class="lbl">Au hasard</span></button>
     <button id="surprise-toggle" type="button" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
+    <button id="schedule-pill" type="button" class="on" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span class="lbl"></span></button>
     <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Stop</span></button>
     <div class="spacer"></div>
     <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
@@ -812,6 +813,28 @@
         <div class="spacer"></div>
         <button type="button" data-action="cancel">Annuler</button>
         <button type="submit" class="primary" value="save">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Sons programmés -->
+  <dialog id="dlg-schedule">
+    <form class="form" method="dialog">
+      <h2>Programmer un son</h2>
+      <p class="hint">Le son part tout seul vers Discord à l'heure choisie, une seule fois. Laisse l'appli ouverte (près de l'horloge, ça suffit) et le PC allumé.</p>
+      <div id="schedule-new">
+        <div class="set-row"><span class="txt"><b id="schedule-sound"></b><small id="schedule-when"></small></span>
+          <span class="schedule-at"><input name="date" type="date" required> à <input name="time" type="time" step="1" required></span></div>
+        <div class="schedule-quick"><button type="button" class="ghost" data-at="newyear">Minuit au Nouvel An</button><button type="button" class="ghost" data-at="midnight">Ce soir à minuit</button><button type="button" class="ghost" data-at="5">Dans 5 min</button></div>
+      </div>
+      <div id="schedule-list-wrap">
+        <div class="surprise-head"><b>Déjà programmés</b></div>
+        <div id="schedule-list" class="surprise-list"></div>
+      </div>
+      <div class="actions">
+        <div class="spacer"></div>
+        <button type="button" data-action="cancel">Fermer</button>
+        <button type="submit" class="primary" value="save">Programmer</button>
       </div>
     </form>
   </dialog>

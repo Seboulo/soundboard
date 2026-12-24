@@ -1253,6 +1253,13 @@ dialog { border-radius: 18px; }
 .surprise-list input { width: auto; margin: 0; flex-shrink: 0; }
 .surprise-list .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .surprise-list .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--pad-color, var(--accent)); }
+.schedule-at { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; flex-shrink: 0; }
+.schedule-at input { width: auto; }
+.schedule-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.schedule-quick button { font-size: 12.5px; padding: 4px 10px; box-shadow: none; }
+.surprise-list .sched-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; font-size: 13.5px; }
+.surprise-list .sched-row .when { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.surprise-list .sched-row button { padding: 2px 6px; box-shadow: none; }
 
 /* ---------- Ergonomie 1.7 ---------- */
 
@@ -2214,3 +2221,8 @@ dialog.searching .set-nav button.on { background: transparent; color: var(--mute
 .link-item label.friend-volume { flex: 1; min-width: 120px; }
 .friend-volume input { min-width: 60px; }
 .friend-volume .value { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* Sons programmés : visible seulement quand il y en a, comme Surprise activée. */
+.topbar #schedule-pill { width: auto; padding: 0 12px; gap: 6px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.topbar #schedule-pill[hidden] { display: none; }
+@media (max-width: 760px) { .topbar #schedule-pill { width: 36px; padding: 0; justify-content: center; } .topbar #schedule-pill .lbl { display: none; } }

@@ -288,6 +288,15 @@ pub enum FarVoices {
     Strict,
 }
 
+/// Un son qui partira tout seul à une heure donnée (une seule fois).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Scheduled {
+    pub id: String,
+    pub sound_id: String,
+    /// Heure de départ, en millisecondes depuis le 1er janvier 1970 (UTC).
+    pub at_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -350,6 +359,8 @@ pub struct Settings {
     /// Mode Surprise : attente entre deux sons, en minutes (tirée au hasard entre les deux).
     pub surprise_min_minutes: u32,
     pub surprise_max_minutes: u32,
+    /// Sons programmés : chacun part tout seul une fois, à l'heure choisie.
+    pub scheduled: Vec<Scheduled>,
     /// Garder les 30 dernières secondes pour « Rejouer ».
     pub replay_enabled: bool,
     /// Raccourci qui fait un son des 30 dernières secondes.
@@ -468,6 +479,7 @@ impl Default for Settings {
             surprise_sounds: Vec::new(),
             surprise_min_minutes: 10,
             surprise_max_minutes: 60,
+            scheduled: Vec::new(),
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,
