@@ -6537,3 +6537,157 @@ $('[data-action="news"]', dlgSettings).addEventListener("click", () => showNews(
   migratePlayCounts();
   checkUpdate();
 })();
+
+// ---------- Blind test entre potes ----------
+// Un son au hasard part dans Discord sans que son nom s'affiche ; les potes
+// répondent à voix haute et l'hôte donne le point au premier qui trouve.
+
+const dlgBt = $("#dlg-blindtest");
+const btEl = (name) => $(`[data-bt="${name}"]`, dlgBt);
+const bt = { players: [], tab: "", length: 0, deck: [], current: null, round: 0, revealed: false, scored: false, timer: null };
+try {
+  const saved = JSON.parse(localStorage.getItem("soundboard.blindtest") || "{}");
+  bt.players = Array.isArray(saved.players) ? saved.players.filter((p) => p && p.name) : [];
+  bt.tab = saved.tab || "";
+  bt.length = Number(saved.length) || 0;
+} catch {}
+const btSave = () => {
+  try { localStorage.setItem("soundboard.blindtest", JSON.stringify({ players: bt.players, tab: bt.tab, length: bt.length })); } catch {}
+};
+const btPool = () => state.config.sounds.filter((s) => !bt.tab || s.category === bt.tab);
+
+function btStopClip() {
+  clearTimeout(bt.timer);
+  bt.timer = null;
+  if (bt.current) invoke("stop_sound", { id: bt.current.id }).catch(() => {});
+}
+
+async function btPlay() {
+  if (!bt.current) return;
+  btStopClip();
+  await call("play_sound", { id: bt.current.id });
+  if (bt.length > 0) bt.timer = setTimeout(btStopClip, bt.length * 1000);
+}
+
+function btRender() {
+  const cur = bt.current;
+  const left = bt.deck.length;
+  btEl("round").textContent = cur
+    ? `Manche ${bt.round}${left ? ` · encore ${left} son${left > 1 ? "s" : ""} pas encore sorti${left > 1 ? "s" : ""}` : " · dernier son du tour"}`
+    : `${btPool().length} sons dans le blind test`;
+  const answer = btEl("answer");
+  answer.classList.toggle("hidden-answer", !!cur && !bt.revealed);
+  answer.textContent = !cur ? "Lance un extrait pour commencer" : bt.revealed ? soundLabel(cur) : "Qui trouve ?";
+  $('[data-action="again"]', dlgBt).disabled = !cur;
+  $('[data-action="reveal"]', dlgBt).disabled = !cur || bt.revealed;
+  $('[data-action="next"]', dlgBt).textContent = cur ? "▶ Extrait suivant" : "▶ Lancer un extrait";
+  const best = Math.max(0, ...bt.players.map((p) => p.score));
+  const list = btEl("players");
+  list.replaceChildren(...bt.players.map((p, i) => {
+    const row = document.createElement("div");
+    row.className = "bt-player";
+    row.innerHTML = `<span class="name"></span><span class="score"></span>
+      <button type="button" class="ghost" data-minus title="Retirer un point" aria-label="Retirer un point">−</button>
+      <button type="button" class="primary" data-plus>+1</button>
+      <button type="button" class="icon ghost" data-remove title="Retirer ce joueur" aria-label="Retirer ce joueur">✕</button>`;
+    $(".name", row).textContent = (best > 0 && p.score === best ? "👑 " : "") + p.name;
+    $(".score", row).textContent = `${p.score} pt${p.score > 1 ? "s" : ""}`;
+    const plus = $("[data-plus]", row);
+    plus.disabled = !cur || bt.scored;
+    plus.title = !cur ? "Lance d'abord un extrait" : bt.scored ? "Le point de cette manche est déjà donné" : `${p.name} a trouvé`;
+    $("[data-minus]", row).disabled = p.score <= 0;
+    row.dataset.index = i;
+    return row;
+  }));
+  if (!bt.players.length) list.innerHTML = '<small class="muted">Ajoute les prénoms de tes potes pour compter les points.</small>';
+}
+
+function soundLabel(s) {
+  return `${s.emoji || autoEmoji(s.name) || "♪"} ${s.name}`;
+}
+
+$("#btn-blindtest").addEventListener("click", () => {
+  const tabSel = btEl("tab");
+  tabSel.replaceChildren(new Option("Tous mes sons", ""), ...categories().map((c) => new Option(c, c)));
+  if (!categories().includes(bt.tab)) bt.tab = "";
+  tabSel.value = bt.tab;
+  btEl("length").value = String(bt.length);
+  btRender();
+  dlgBt.showModal();
+});
+
+btEl("tab").addEventListener("change", (e) => {
+  bt.tab = e.target.value;
+  bt.deck = [];
+  btSave();
+  btRender();
+});
+btEl("length").addEventListener("change", (e) => {
+  bt.length = Number(e.target.value) || 0;
+  btSave();
+});
+
+$('[data-action="next"]', dlgBt).addEventListener("click", async () => {
+  btStopClip();
+  // On tire dans un paquet mélangé : aucun son ne revient avant que tous soient sortis.
+  if (!bt.deck.length) {
+    const ids = btPool().map((s) => s.id).filter((id) => btPool().length < 2 || id !== bt.current?.id);
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    bt.deck = ids;
+  }
+  let next = null;
+  while (bt.deck.length && !next) {
+    const id = bt.deck.pop();
+    next = state.config.sounds.find((s) => s.id === id) || null;
+  }
+  if (!next) return toast(bt.tab ? "Aucun son dans cet onglet" : "Ajoute d'abord des sons", true);
+  bt.current = next;
+  bt.round += 1;
+  bt.revealed = false;
+  bt.scored = false;
+  btRender();
+  await btPlay();
+});
+$('[data-action="again"]', dlgBt).addEventListener("click", btPlay);
+$('[data-action="reveal"]', dlgBt).addEventListener("click", () => {
+  bt.revealed = true;
+  btRender();
+});
+$('[data-action="reset"]', dlgBt).addEventListener("click", () => {
+  bt.players.forEach((p) => (p.score = 0));
+  bt.round = 0;
+  btSave();
+  btRender();
+});
+btEl("players").addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  const p = bt.players[btn?.closest(".bt-player")?.dataset.index];
+  if (!p) return;
+  if (btn.hasAttribute("data-plus")) {
+    p.score += 1;
+    bt.scored = true;
+    bt.revealed = true;
+  } else if (btn.hasAttribute("data-minus")) {
+    p.score = Math.max(0, p.score - 1);
+  } else if (btn.hasAttribute("data-remove")) {
+    bt.players.splice(bt.players.indexOf(p), 1);
+  }
+  btSave();
+  btRender();
+});
+btEl("add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = e.target.name;
+  const name = input.value.trim();
+  if (!name) return;
+  if (bt.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) return toast(`${name} joue déjà`, true);
+  bt.players.push({ name, score: 0 });
+  input.value = "";
+  btSave();
+  btRender();
+});
+$('[data-action="close"]', dlgBt).addEventListener("click", () => dlgBt.close());
+dlgBt.addEventListener("close", btStopClip);
