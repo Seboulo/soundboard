@@ -11,8 +11,8 @@ const scenarios = {
   vide: {},
   realiste: { 'soundboard.clipSearch': vs, 'soundboard.tab': 'Memes', 'soundboard.recent': '["a"]', 'soundboard.plays': '{"a":3}', 'soundboard.closedGroups': '["Memes"]', 'soundboard.sort':'name', 'soundboard.view':'list', 'soundboard.theme':'dark', 'soundboard.padSize':'large', 'soundboard.display':'{"zoom":1.2}', 'soundboard.settingsTab':'friends', 'soundboard.source':'freesound', 'soundboard.tts':'{}', 'soundboard.onlineVolume':'0.5', 'soundboard.advanced':'1' },
   onglet_disparu: { 'soundboard.tab': 'OngletSupprime', 'soundboard.clipSearch': vs },
-  json_casse: { 'soundboard.clipSearch': '{oops', 'soundboard.recent': 'nope', 'soundboard.plays': '[', 'soundboard.closedGroups': '{"x":1}', 'soundboard.display': 'xx', 'soundboard.tts': '1' },
-  types_bizarres: { 'soundboard.clipSearch': JSON.stringify({q:'x',results:[null,1,'a'],gifs:'z'}), 'soundboard.recent': '[null,5]', 'soundboard.plays': 'null', 'soundboard.closedGroups': 'null', 'soundboard.display':'null','soundboard.tts':'null' },
+  json_casse: { 'soundboard.clipSearch': '{oops', 'soundboard.recent': 'nope', 'soundboard.plays': '[', 'soundboard.closedGroups': '{"x":1}', 'soundboard.display': 'xx', 'soundboard.tts': '1', 'soundboard.blindtest': '{oops' },
+  types_bizarres: { 'soundboard.clipSearch': JSON.stringify({q:'x',results:[null,1,'a'],gifs:'z'}), 'soundboard.recent': '[null,5]', 'soundboard.plays': 'null', 'soundboard.closedGroups': 'null', 'soundboard.display':'null','soundboard.tts':'null', 'soundboard.blindtest': '{"players":"x","length":"z"}' },
   vieille_recherche: { 'soundboard.clipSearch': JSON.stringify({q:'chat',results:[{url:'u',title:'t',thumb:'x'}]}) },
 };
 const UI = path.join(__dirname, '..', 'ui');

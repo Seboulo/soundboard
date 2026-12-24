@@ -2214,3 +2214,21 @@ dialog.searching .set-nav button.on { background: transparent; color: var(--mute
 .link-item label.friend-volume { flex: 1; min-width: 120px; }
 .friend-volume input { min-width: 60px; }
 .friend-volume .value { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* Blind test entre potes */
+.bt-setup { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bt-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel-2); text-align: center; }
+.bt-round { font-size: 12.5px; color: var(--muted); }
+.bt-answer { font-size: 22px; font-weight: 650; min-height: 1.4em; max-width: 100%; overflow-wrap: anywhere; }
+.bt-answer.hidden-answer { color: var(--muted); }
+.bt-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.bt-players-head { display: flex; align-items: center; gap: 8px; }
+.bt-players { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.bt-player { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; }
+.bt-player:hover { background: var(--panel-2); }
+.bt-player .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bt-player .score { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 44px; text-align: right; }
+#dlg-blindtest button:disabled { opacity: .4; cursor: default; box-shadow: none; }
+.bt-add { display: flex; gap: 8px; }
+.bt-add input { flex: 1; }
+@media (max-width: 560px) { .bt-setup { grid-template-columns: 1fr; } }
