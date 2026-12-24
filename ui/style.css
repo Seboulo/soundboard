@@ -2028,6 +2028,10 @@ body.send-mode .tabbar > .view-title { visibility: visible !important; }
 .topbar #surprise-toggle.on .lbl { display: inline; }
 @media (max-width: 760px) { .topbar #surprise-toggle.on { width: 36px; padding: 0; } .topbar #surprise-toggle.on .lbl { display: none; } }
 #surprise-toggle .dice { width: 18px; height: 18px; }
+/* Sons programmés : visible seulement quand il y en a, comme Surprise activée. */
+.topbar #schedule-pill { width: auto; padding: 0 12px; gap: 6px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.topbar #schedule-pill[hidden] { display: none; }
+@media (max-width: 760px) { .topbar #schedule-pill { width: 36px; padding: 0; justify-content: center; } .topbar #schedule-pill .lbl { display: none; } }
 
 /* Taille des pads : une petite et une grande grille de part et d'autre du curseur. */
 .tabbar .size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -2222,7 +2226,3 @@ dialog.searching .set-nav button.on { background: transparent; color: var(--mute
 .friend-volume input { min-width: 60px; }
 .friend-volume .value { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
-/* Sons programmés : visible seulement quand il y en a, comme Surprise activée. */
-.topbar #schedule-pill { width: auto; padding: 0 12px; gap: 6px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.topbar #schedule-pill[hidden] { display: none; }
-@media (max-width: 760px) { .topbar #schedule-pill { width: 36px; padding: 0; justify-content: center; } .topbar #schedule-pill .lbl { display: none; } }
