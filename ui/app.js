@@ -3776,7 +3776,9 @@ function renderStats() {
   const total = sounds.reduce((n, s) => n + (s.plays || 0), 0);
   const time = sounds.reduce((n, s) => n + (s.played_ms || 0), 0);
   const top = [...sounds].filter((s) => s.plays).sort((a, b) => b.plays - a.plays);
-  const never = sounds.filter((s) => !s.plays);
+  // Un son programmé ou avec un mot magique attend son tour : on ne le propose pas au tri.
+  const waiting = new Set((state.config.settings.scheduled || []).map((x) => x.sound_id));
+  const never = sounds.filter((s) => !s.plays && !s.magic_word && !waiting.has(s.id));
   const tiles = [
     ["Sons", sounds.length],
     ["Lectures", total],
