@@ -92,7 +92,7 @@ function fakeApp() {
     search_online: () => [{ name: 'Vine boom', url: 'u1' }, { name: 'Sad trombone', url: 'u2' }],
     add_from_url: async ({ url }) => {
       app.now = (app.now ?? 0) + 1; app.most = Math.max(app.most ?? 0, app.now);
-      await new Promise((r) => setTimeout(r, url.includes('lent') ? 1500 : 150));
+      await new Promise((r) => setTimeout(r, url.includes('lent') ? 4000 : 150));
       app.now--;
       if (url.includes('casse')) throw 'ce lien ne mène pas à un fichier audio';
       add('u' + ++app.links, url.replace(/.*\/|\..*/g, ''));
@@ -319,10 +319,12 @@ function fakeApp() {
       await p.fill('#link-form textarea', 'https://x.fr/un.mp3 https://x.fr/lent.mp3 https://x.fr/trois.mp3');
       await p.click('#link-form button');
       await p.waitForFunction(() => /2 sur 3/.test(document.querySelector('.import-label').textContent));
+      // Le lien lent dure 4 s : de quoi cliquer sur ✕ même quand la machine des
+      // essais est chargée (1,5 s ne suffisait pas toujours).
       await p.click('.import-cancel');
       await p.waitForSelector('#dlg-added[open]');
       assert.match(await p.textContent('#dlg-added h2'), /Son ajouté/);
-      await p.waitForTimeout(1800);
+      await p.waitForTimeout(4500);
       assert.strictEqual((await config()).sounds.some((s) => s.name === 'trois'), false);
     }),
     test('8. onglet choisi dans la fenêtre « En ligne », et nouvel onglet', async ({ p, config, shot }) => {
@@ -498,8 +500,9 @@ function fakeApp() {
       await p.evaluate(() => window.app.emit('mic-level', { level: 0.4, voice: 0.3, open: true }));
       assert.match(await p.textContent('#dlg-wizard [data-wizard-meter] [data-state]'), /Ton micro marche/);
       await p.keyboard.press('Escape');
-      await p.waitForFunction(() => !document.querySelector('#dlg-wizard').open);
-      assert.deepStrictEqual((await calls('set_meter')).at(-1), { on: false }, 'barre arrêtée en fermant');
+      // L'évènement « close » arrive juste après la fermeture : on l'attend.
+      await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
+      assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
