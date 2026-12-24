@@ -78,6 +78,9 @@ pub struct Sound {
     /// pour ne pas en refaire un deuxième sans le dire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_origin: Option<String>,
+    /// Mot (ou courte phrase) qui lance le son quand tu le dis au micro.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magic_word: Option<String>,
 }
 
 impl Sound {
@@ -112,6 +115,7 @@ impl Sound {
             pack_link: None,
             pack_key: None,
             clip_origin: None,
+            magic_word: None,
         }
     }
 }
@@ -359,6 +363,9 @@ pub struct Settings {
     pub bleep_hotkey: Option<String>,
     /// Son joué tout seul quand tu rejoins un salon vocal Discord (id du son).
     pub arrival_sound: Option<String>,
+    /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
+    /// magique. Éteint par défaut.
+    pub magic_words: bool,
     /// Baisser les sons quand un pote parle dans Discord.
     pub duck_enabled: bool,
     /// Volume des sons pendant qu'un pote parle (0,1–0,8).
@@ -472,6 +479,7 @@ impl Default for Settings {
             replay_hotkey: None,
             bleep_hotkey: None,
             arrival_sound: None,
+            magic_words: false,
             duck_enabled: false,
             duck_level: 0.35,
             room_code: String::new(),

@@ -431,6 +431,10 @@
         <input name="hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche">
       </label>
             <p class="hint">Astuce : le pavé numérique (Num 1, Num 2…) ou F13–F24 évitent les conflits avec les jeux. Retour arrière pour effacer.</p>
+            <label>Mot magique
+              <input name="magic_word" maxlength="40" placeholder="Ex. : banane, c'est la fête" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="hint" id="magic-word-hint"></p>
             <label class="set-row"><span class="txt"><b>Jouer en boucle</b><small>Avec un fondu au début et à la fin. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="looping" type="checkbox" class="switch"></label>
             <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Les autres sons se jouent par-dessus.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
             <label class="set-row"><span class="txt"><b>Musique de fond</b><small>Plus bas que les autres sons, en boucle, et encore plus bas quand tu parles. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="background" type="checkbox" class="switch"></label>
@@ -629,6 +633,11 @@
             <div class="meter-state" data-state>Parle pour tester ton micro…</div>
           </div>
           <p class="advanced hint">Ces filtres ne touchent que ton micro, jamais les sons. En automatique, laisse-lui quelques secondes pour apprendre ta pièce. En manuel : début des phrases coupé, baisse le seuil (le petit trait) ; bruits qui passent, monte-le. L'indicateur montre les réglages enregistrés.</p>
+          </div>
+          <h3>Mot magique</h3>
+          <div class="set-card">
+          <label class="set-row"><span class="txt"><b>🪄 Lancer un son en disant son mot magique</b><small>Tu dis le mot au micro et le son part. Tout se passe sur ton PC, rien n'est enregistré ni envoyé. Le mot se choisit dans le crayon de chaque son. La première fois, l'appli télécharge la reconnaissance vocale (environ 55 Mo).</small></span><input name="magic_words" type="checkbox" class="switch"></label>
+          <p class="hint" id="magic-status"></p>
           </div>
         </section>
         <section data-pane="keys" hidden>

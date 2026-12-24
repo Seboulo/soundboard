@@ -827,6 +827,9 @@ impl Engine {
                     };
                     let g = music_duck.feed(heard, denoise::RATE, crate::mixer::BACKGROUND_UNDER_VOICE);
                     crate::mixer::VOICE_DUCK.store(g.to_bits(), Ordering::Relaxed);
+                    // Mot magique : la voix telle que Discord l'entend
+                    // (rien quand ton micro est coupé).
+                    crate::magic::feed(heard);
                     if tap_on2.load(Ordering::Relaxed) {
                         push(&tap2, cleaned.clone(), max_len);
                     }

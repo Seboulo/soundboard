@@ -25,6 +25,8 @@ mod share;
 mod tts;
 mod clip;
 mod keyhook;
+mod magic;
+mod magic_watch;
 mod winpos;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
@@ -1237,6 +1239,10 @@ fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound, take_hotke
         existing.favorite = sound.favorite;
         existing.keep_playing = sound.keep_playing;
         existing.background = sound.background;
+        existing.magic_word = sound
+            .magic_word
+            .map(|w| w.trim().chars().take(40).collect::<String>())
+            .filter(|w| !w.is_empty());
         existing.fx = sound.fx.sanitized();
         let total = existing.analysis.map(|a| a.duration_ms).unwrap_or(u64::MAX);
         existing.start_ms = sound.start_ms.min(total);
@@ -3435,6 +3441,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            magic_watch::magic_status,
             refresh_devices,
             add_sounds,
             pick_sounds,

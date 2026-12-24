@@ -1668,6 +1668,8 @@ function openSoundDialog(sound) {
   formSound.background.checked = !!sound.background;
   syncBackground();
   formSound.emoji.value = sound.emoji ?? "";
+  formSound.magic_word.value = sound.magic_word ?? "";
+  renderMagicWordHint();
   renderEmojiPicks();
   renderImagePreview();
   $("#image-search").hidden = true;
@@ -2354,6 +2356,7 @@ function editedSound() {
     keep_playing: formSound.keep_playing.checked,
     background: formSound.background.checked,
     emoji: formSound.emoji.value.trim() || null,
+    magic_word: formSound.magic_word.value.trim() || null,
     fx: currentFx(),
     ...trimValues(),
   };
@@ -2663,6 +2666,8 @@ async function openSettings() {
   formSettings.close_to_tray.checked = s.close_to_tray;
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
   fillArrivalSelect(s.arrival_sound);
+  formSettings.magic_words.checked = !!s.magic_words;
+  invoke("magic_status").then(renderMagicStatus).catch(() => {});
   formSettings.phone_enabled.checked = s.phone_enabled;
   formSettings.phone_port.value = s.phone_port;
   renderPhoneInfo();
@@ -3002,6 +3007,7 @@ dlgSettings.addEventListener("close", () => {
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
     bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
     arrival_sound: f.arrival_sound.value || null,
+    magic_words: f.magic_words.checked,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),
@@ -4230,6 +4236,35 @@ listen("tauri://drag-drop", async (event) => {
 // ---------- Événements venant des raccourcis globaux ----------
 
 listen("sound-triggered", (event) => flash(event.payload));
+
+// ---------- Mot magique ----------
+
+let magicStatus = { state: "off", text: "", unknown: [] };
+function renderMagicStatus(status) {
+  magicStatus = status;
+  const el = $("#magic-status");
+  const unknown = status.unknown.length
+    ? ` Mots inconnus (leur son ne partira pas) : ${status.unknown.map((w) => `« ${w} »`).join(", ")}. Choisis un mot français courant.`
+    : "";
+  el.textContent = formSettings.magic_words.checked ? status.text + unknown : "";
+  el.classList.toggle("error", status.state === "error");
+  renderMagicWordHint();
+}
+/** Sous le champ du son : où l'allumer, mot inconnu, ou un conseil. */
+function renderMagicWordHint() {
+  const el = $("#magic-word-hint");
+  if (!el) return;
+  const words = formSound.magic_word.value.trim().toLowerCase().replaceAll("’", "'").split(/[\s,.!?;:«»"]+/).filter(Boolean);
+  const unknown = words.filter((w) => magicStatus.unknown.includes(w));
+  el.textContent = !state?.config.settings.magic_words
+    ? "Dis ce mot au micro pour lancer le son. À allumer dans Réglages › Micro."
+    : unknown.length
+      ? `La reconnaissance ne connaît pas « ${unknown.join(" ")} » : choisis un autre mot.`
+      : "Choisis un mot que tu ne dis jamais en parlant, sinon le son partira tout seul.";
+}
+formSound.magic_word.addEventListener("input", renderMagicWordHint);
+listen("magic-status", ({ payload }) => renderMagicStatus(payload));
+listen("magic-heard", ({ payload }) => toast(`🪄 « ${payload.word} » : ${payload.name}`));
 listen("playing", (event) => {
   const before = new Set(playing.map((p) => p.id));
   playing = event.payload ?? [];
