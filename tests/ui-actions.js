@@ -395,6 +395,9 @@ function fakeApp() {
       await p.click('#ctx-menu >> text=Modifier…');
       await p.fill('#dlg-sound [name=magic_word]', 'Blablouf');
       assert.match(await p.textContent('#magic-word-hint'), /ne connaît pas « blablouf »/);
+      await p.evaluate(() => { window.app.find('a').magic_word = "C'est l’heure"; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.fill('#dlg-sound [name=magic_word]', "c'est L'heure !");
+      assert.match(await p.textContent('#magic-word-hint'), /« Bruh » a déjà ce mot magique/);
       await p.fill('#dlg-sound [name=magic_word]', '  Klaxon ');
       assert.match(await p.textContent('#magic-word-hint'), /ne dis jamais/);
       await p.$eval('#dlg-sound [name=magic_word]', (el) => el.scrollIntoView({ block: 'center' }));

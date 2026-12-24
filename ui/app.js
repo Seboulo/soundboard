@@ -4250,17 +4250,24 @@ function renderMagicStatus(status) {
   el.classList.toggle("error", status.state === "error");
   renderMagicWordHint();
 }
-/** Sous le champ du son : où l'allumer, mot inconnu, ou un conseil. */
+/** Les mots comme la reconnaissance les écrit (même règle que magic.rs). */
+function magicWords(text) {
+  return text.toLowerCase().replace(/[’`]/g, "'").split(/[\s,.!?;:"«»]+/).map((w) => w.replace(/^['-]+|['-]+$/g, "")).filter(Boolean);
+}
+/** Sous le champ du son : mot en double, où l'allumer, mot inconnu, ou un conseil. */
 function renderMagicWordHint() {
   const el = $("#magic-word-hint");
   if (!el) return;
-  const words = formSound.magic_word.value.trim().toLowerCase().replaceAll("’", "'").split(/[\s,.!?;:«»"]+/).filter(Boolean);
+  const words = magicWords(formSound.magic_word.value);
   const unknown = words.filter((w) => magicStatus.unknown.includes(w));
-  el.textContent = !state?.config.settings.magic_words
-    ? "Dis ce mot au micro pour lancer le son. À allumer dans Réglages › Micro."
-    : unknown.length
-      ? `La reconnaissance ne connaît pas « ${unknown.join(" ")} » : choisis un autre mot.`
-      : "Choisis un mot que tu ne dis jamais en parlant, sinon le son partira tout seul.";
+  const twin = words.length && state?.config.sounds.find((x) => x.id !== editing?.id && magicWords(x.magic_word ?? "").join(" ") === words.join(" "));
+  el.textContent = twin
+    ? `« ${twin.name} » a déjà ce mot magique : un seul des deux partira.`
+    : !state?.config.settings.magic_words
+      ? "Dis ce mot au micro pour lancer le son. À allumer dans Réglages › Micro."
+      : unknown.length
+        ? `La reconnaissance ne connaît pas « ${unknown.join(" ")} » : choisis un autre mot.`
+        : "Choisis un mot que tu ne dis jamais en parlant, sinon le son partira tout seul.";
 }
 formSound.magic_word.addEventListener("input", renderMagicWordHint);
 listen("magic-status", ({ payload }) => renderMagicStatus(payload));

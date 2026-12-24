@@ -13,7 +13,8 @@
 use libloading::Library;
 use std::ffi::{c_char, c_float, c_int, c_void, CStr, CString};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,8 +27,7 @@ const COOLDOWN: Duration = Duration::from_secs(2);
 /// Vosk travaille en 16 kHz ; la voix arrive en 48 kHz.
 const RATE: f32 = 16_000.0;
 const DECIMATE: usize = 3;
-/// Après 2 s de silence parfait (porte de voix fermée), Vosk a fini sa
-/// phrase : inutile de lui faire écouter du vide.
+/// Silence parfait au-delà duquel la voix n'est plus transmise (2 s).
 const SILENCE_SKIP: usize = 2 * 48_000;
 
 /// Ce que reçoit le fil d'écoute.
@@ -39,23 +39,36 @@ pub enum Msg {
 
 /// Branché par le fil d'écoute ; le fil du micro y dépose sa voix.
 static TAP: Mutex<Option<SyncSender<Msg>>> = Mutex::new(None);
+/// Réglage éteint : le fil du micro ne touche même pas au verrou.
+static LISTENING: AtomicBool = AtomicBool::new(false);
+/// Échantillons de silence parfait d'affilée (seul le fil du micro y écrit).
+static ZEROS: AtomicUsize = AtomicUsize::new(0);
 
 /// Appelé par le fil du micro avec la voix nettoyée. Ne bloque jamais : si
 /// l'écoute est en retard, le morceau est perdu (pas le son dans Discord).
 pub fn feed(samples: &[f32]) {
+    if !LISTENING.load(Ordering::Relaxed) || samples.is_empty() {
+        return;
+    }
+    // Après 2 s de silence parfait (porte de voix fermée, micro coupé),
+    // Vosk a fini sa phrase : rien à copier ni à analyser.
+    if samples.iter().all(|&s| s == 0.0) {
+        if ZEROS.fetch_add(samples.len(), Ordering::Relaxed) > SILENCE_SKIP {
+            return;
+        }
+    } else {
+        ZEROS.store(0, Ordering::Relaxed);
+    }
     let Ok(tap) = TAP.try_lock() else { return };
     if let Some(tx) = tap.as_ref() {
-        if let Err(TrySendError::Disconnected(_)) = tx.try_send(Msg::Audio(samples.to_vec())) {
-            drop(tap);
-            set_tap(None);
-        }
+        let _ = tx.try_send(Msg::Audio(samples.to_vec()));
     }
 }
 
 pub fn set_tap(tx: Option<SyncSender<Msg>>) {
-    if let Ok(mut tap) = TAP.lock() {
-        *tap = tx;
-    }
+    let mut tap = TAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    LISTENING.store(tx.is_some(), Ordering::Relaxed);
+    *tap = tx;
 }
 
 /// Mots d'un mot magique, comme Vosk les écrit : minuscules, apostrophe
@@ -294,6 +307,21 @@ fn native_path(path: &Path) -> Result<Vec<u8>, String> {
     Ok(path.to_string_lossy().into_owned().into_bytes())
 }
 
+/// Fin de phrase plus tôt que le réglage d'origine du modèle (0,5 s de
+/// silence après un mot cherché) : le son part ~0,2 s plus vite, sans
+/// changer ce qui est reconnu (vérifié sur de vraies voix).
+pub fn faster_endpoint(conf: &str) -> String {
+    conf.lines()
+        .map(|l| match l.split_once('=') {
+            Some(("--endpoint.rule2.min-trailing-silence", _)) => "--endpoint.rule2.min-trailing-silence=0.3",
+            Some(("--endpoint.rule3.min-trailing-silence", _)) => "--endpoint.rule3.min-trailing-silence=0.6",
+            _ => l,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
 /// Ce que l'écoute dit à l'appli.
 pub enum Event<'a> {
     /// Mots retenus (`known`) ; ceux de `unknown` ne sont pas dans le
@@ -309,7 +337,6 @@ pub fn listen(model: &Model, rx: Receiver<Msg>, mut on_event: impl FnMut(Event))
     let mut rec: Option<Recognizer> = None;
     let mut down = Down::default();
     let mut buf = Vec::new();
-    let mut zeros = 0usize;
     let mut last_hit: Option<Instant> = None;
     while let Ok(msg) = rx.recv() {
         match msg {
@@ -335,14 +362,6 @@ pub fn listen(model: &Model, rx: Receiver<Msg>, mut on_event: impl FnMut(Event))
             }
             Msg::Audio(samples) => {
                 let Some(r) = rec.as_mut().filter(|_| !samples.is_empty()) else { continue };
-                if samples.iter().all(|&s| s == 0.0) {
-                    zeros += samples.len();
-                    if zeros > SILENCE_SKIP {
-                        continue;
-                    }
-                } else {
-                    zeros = 0;
-                }
                 buf.clear();
                 down.push(&samples, &mut buf);
                 if !r.accept(&buf) {
@@ -400,6 +419,14 @@ mod tests {
         assert_eq!(heard(r, &phrases), Some("court"));
         let r = r#"{"result":[{"conf":0.99,"word":"mario"},{"conf":0.99,"word":"super"}]}"#;
         assert_eq!(heard(r, &[p("long", "super mario")]), None);
+    }
+
+    #[test]
+    fn fin_de_phrase_plus_rapide() {
+        let conf = "--beam=13.0\n--endpoint.rule2.min-trailing-silence=0.5\n--endpoint.rule3.min-trailing-silence=1.0\n--endpoint.rule4.min-trailing-silence=2.0\n";
+        let out = faster_endpoint(conf);
+        assert!(out.contains("rule2.min-trailing-silence=0.3\n") && out.contains("rule3.min-trailing-silence=0.6\n"));
+        assert!(out.contains("--beam=13.0\n") && out.contains("rule4.min-trailing-silence=2.0\n"));
     }
 
     #[test]

@@ -107,8 +107,13 @@ pub fn start(app: &AppHandle) {
                             if *current != words && tx.send(Msg::Words(words.clone())).is_ok() {
                                 *current = words.clone();
                             }
+                            // L'écoute s'est arrêtée toute seule (plantage de
+                            // Vosk) : on réessaie plus tard, pas en boucle.
                             if tx.try_send(Msg::Audio(Vec::new())).is_err_and(|e| matches!(e, mpsc::TrySendError::Disconnected(_))) {
                                 running = None;
+                                magic::set_tap(None);
+                                failed_at = Some(Instant::now());
+                                set_status(&app, "error", "La reconnaissance vocale s'est arrêtée. Nouvel essai dans 10 min.", None);
                             }
                         }
                         if running.is_none() && failed_at.is_none_or(|t| t.elapsed() >= RETRY) {
@@ -227,6 +232,10 @@ fn unpack(wheel: &[u8], model: &[u8], dir: &Path) -> Result<(), String> {
         }
         let mut f = fs::File::create(&out).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
+    }
+    let conf = tmp.join("model").join("conf").join("model.conf");
+    if let Ok(text) = fs::read_to_string(&conf) {
+        fs::write(&conf, magic::faster_endpoint(&text)).map_err(|e| e.to_string())?;
     }
     if !installed(&tmp) {
         let _ = fs::remove_dir_all(&tmp);
