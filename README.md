@@ -13,7 +13,8 @@ L'app joue chaque son à deux endroits en même temps : dans ton casque, pour qu
 2. Au premier lancement, l'assistant te guide :
    - installation de VB-Cable (clic droit sur `VBCABLE_Setup_x64.exe` → *Exécuter en tant qu'administrateur*, puis redémarrage si demandé) ;
    - choix de ton casque et de ton micro ;
-   - réglage de Discord.
+   - réglage de Discord ;
+   - une vérification à la fin, qui dit ce qui reste à régler.
 
 ### Réglages Discord
 
@@ -69,7 +70,7 @@ Dans les réglages :
 
 Pour mettre à jour : un bandeau apparaît quand une nouvelle version sort. Clique sur « Mettre à jour », l'app télécharge la version et redémarre toute seule (sons et réglages conservés). Au redémarrage, une petite fenêtre « Quoi de neuf » montre ce qui a changé ; tu la retrouves dans Réglages → Général.
 
-Astuce raccourcis : le pavé numérique ou F13–F24 évitent les conflits avec les jeux.
+Astuce raccourcis : le pavé numérique ou F13–F24 évitent les conflits avec les jeux. Les raccourcis de la fenêtre (Ctrl+F, Ctrl+O, F2…) sont listés dans Réglages → Raccourcis.
 
 Config et sons sont stockés dans `%APPDATA%\com.sebastien.soundboard\`.
 

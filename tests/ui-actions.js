@@ -1,7 +1,8 @@
 // Essaie les gestes de l'interface avec un faux Tauri qui garde un état (sons,
 // onglets, réglages) : volume du menu, sélection, barre « En cours », raccourci
 // repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
-// « Quoi de neuf » après une mise à jour, tri des sons jamais joués.
+// « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
+// à la fin de l'assistant, liste des raccourcis de la fenêtre.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -48,6 +49,14 @@ function fakeApp() {
   const cmds = {
     room_status: () => ({ on: true, connected: true, members: [{ id: 'm', name: 'Max', gift: true }, { id: 'l', name: 'Léa', gift: true }], target: null }),
     whats_new: () => 'Télécharge ci-dessous.\n\nNouveautés de la 3.8.0 :\n- Appli Android : installe « Soundboard.apk » (ci-dessous).\n- Deux\n- Trois\n- Quatre\n- Cinq\n- Six\n\nNouveautés de la 3.7.0 :\n- Vieux\n',
+    run_diagnostics: () => [
+      { status: 'ok', title: 'VB-Cable est installé', detail: '' },
+      { status: 'ok', title: 'Casque', detail: '48000 Hz' },
+      { status: app.micBroken ? 'error' : 'ok', title: app.micBroken ? 'Micro introuvable' : 'Micro', detail: '', action: app.micBroken ? 'settings:mic' : null },
+      { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
+      { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
+      { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
+    ],
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -433,6 +442,46 @@ function fakeApp() {
       assert.strictEqual(await p.textContent('#dlg-stats [data-action="tidy-delete"]'), 'Supprimer 5 sons');
       await p.click('#dlg-stats >> text=Tout décocher');
       assert.strictEqual(await p.isDisabled('#dlg-stats [data-action="tidy-delete"]'), true);
+    }),
+    test('14. fin de l\'assistant : vérification avec le Diagnostic', async ({ p, config, calls, shot }) => {
+      await p.evaluate(() => { window.app.micBroken = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      await p.click('#dlg-wizard [data-action="verify"]');
+      await p.waitForSelector('#dlg-wizard [data-step="4"]:not([hidden]) .check');
+      assert.strictEqual((await config()).settings.setup_done, true, 'choix enregistrés avant la vérification');
+      assert.match(await p.textContent('#dlg-wizard [data-verdict]'), /2 points à régler/);
+      const rows = () => p.$$eval('#dlg-wizard [data-checks] .check b', (l) => l.map((x) => x.textContent));
+      // Les problèmes, puis les points qui vont bien en une ligne ; ni l'info déjà dite à l'étape 3, ni « Écouter ».
+      assert.deepStrictEqual(await rows(), ['Micro introuvable', "Discord n'est pas lancé", '2 points vérifiés']);
+      await shot('assistant-verification');
+      await p.evaluate(() => { window.app.micBroken = false; });
+      await p.click('#dlg-wizard [data-action="verify-again"]');
+      await p.waitForFunction(() => document.querySelector('#dlg-wizard [data-checks] .check b')?.textContent === "Discord n'est pas lancé");
+      assert.deepStrictEqual(await rows(), ["Discord n'est pas lancé", '3 points vérifiés']);
+      assert.strictEqual((await calls('run_diagnostics')).length, 2);
+      // « Régler » ferme l'assistant et ouvre le bon réglage.
+      await p.evaluate(() => { window.app.micBroken = true; });
+      await p.click('#dlg-wizard [data-action="verify-again"]');
+      await p.waitForFunction(() => document.querySelector('#dlg-wizard [data-checks] .check button'));
+      await p.click('#dlg-wizard [data-checks] .check button');
+      await p.waitForSelector('#dlg-settings[open]');
+      assert.strictEqual(await p.isVisible('#dlg-wizard'), false);
+      assert.strictEqual(await p.isVisible('#dlg-settings [data-pane="mic"]'), true);
+    }),
+    test('15. raccourcis de la fenêtre dans Réglages > Raccourcis', async ({ p, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=keys]');
+      const names = await p.$$eval('.window-keys .set-row b', (l) => l.map((x) => x.textContent));
+      assert.ok(names.includes('Chercher un son') && names.includes('Modifier le son choisi'), names.join(', '));
+      await p.$eval('.window-keys', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('raccourcis-fenetre');
+      // On les retrouve avec la recherche des réglages.
+      await p.fill('#set-search', 'onglet suivant');
+      assert.match(await p.textContent('#set-results'), /Onglet suivant/);
     }),
   ]);
   await browser.close();

@@ -3036,6 +3036,7 @@ function showStep(i) {
   step = Math.max(0, Math.min(steps.length - 1, i));
   steps.forEach((s, j) => (s.hidden = j !== step));
   if (step === 0) renderWizardCable();
+  if (step === 3) verifySetup();
   if (step === 1) {
     const s = state.config.settings;
     const d = state.devices;
@@ -3077,16 +3078,38 @@ $('[data-action="recheck"]', dlgWizard).addEventListener("click", async () => {
   await refreshDevices();
   renderWizardCable();
 });
-$('[data-action="finish"]', dlgWizard).addEventListener("click", async () => {
+// L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
+$('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;
-  await saveSettings({
-    monitor_device: $("[name=monitor_device]", steps[1]).value || null,
-    mic_device: $("[name=mic_device]", steps[1]).value || null,
-    virtual_device: state.config.settings.virtual_device || d.vb_cable || null,
-    setup_done: true,
+  await call("update_settings", {
+    settings: {
+      ...state.config.settings,
+      monitor_device: $("[name=monitor_device]", steps[1]).value || null,
+      mic_device: $("[name=mic_device]", steps[1]).value || null,
+      virtual_device: state.config.settings.virtual_device || d.vb_cable || null,
+      setup_done: true,
+    },
+    takeHotkeys: [],
   });
-  dlgWizard.close();
+  showStep(3);
 });
+$('[data-action="verify-again"]', dlgWizard).addEventListener("click", verifySetup);
+$('[data-action="finish"]', dlgWizard).addEventListener("click", () => dlgWizard.close());
+
+async function verifySetup() {
+  const verdict = $("[data-verdict]", dlgWizard);
+  verdict.className = "wizard-verdict";
+  verdict.textContent = "Vérification…";
+  const problems = await fillChecks($("[data-checks]", dlgWizard), { compact: true, leave: () => dlgWizard.close() });
+  if (problems === null) {
+    verdict.textContent = "La vérification n'a pas pu se faire. Tu peux la relancer depuis Réglages > Général > Diagnostic.";
+    return;
+  }
+  verdict.classList.add(problems ? "ko" : "ok");
+  verdict.textContent = problems
+    ? `${plural(problems, "point")} à régler pour que tes potes entendent bien tes sons :`
+    : "✓ Tout est prêt : tes sons et ta voix partent bien dans le câble. Joue un son dans un salon Discord pour l'entendre avec tes potes.";
+}
 
 // ---------- Mode nuit ----------
 
@@ -3336,7 +3359,16 @@ function renderListenButtons() {
 }
 
 async function runDiagnostics() {
-  const list = $("#diag-list");
+  const problems = await fillChecks($("#diag-list"), { leave: () => dlgDiag.close() });
+  if (problems === null) return;
+  $("h2", dlgDiag).textContent = problems ? `🩺 Diagnostic : ${problems} point${problems > 1 ? "s" : ""} à régler` : "🩺 Diagnostic : tout est bon";
+}
+
+/** Lance les vérifications et les affiche dans `list` ; renvoie le nombre de
+ *  problèmes (null si ça a échoué). `compact` (assistant) : les points qui vont
+ *  bien tiennent sur une ligne, et seules les infos avec un réglage à faire
+ *  restent. `leave` ferme la fenêtre avant d'ouvrir un réglage. */
+async function fillChecks(list, { compact = false, leave }) {
   list.replaceChildren();
   list.textContent = "Vérification…";
   let checks = [];
@@ -3345,12 +3377,17 @@ async function runDiagnostics() {
     render(await invoke("get_state"));
   } catch (e) {
     list.textContent = String(e);
-    return;
+    return null;
   }
   // Les problèmes d'abord.
   const order = { error: 0, warn: 1, info: 2, ok: 3 };
   checks.sort((a, b) => order[a.status] - order[b.status]);
   list.textContent = "";
+  const fine = checks.filter((c) => c.status === "ok");
+  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && c.action?.startsWith("settings:")));
+  if (compact && fine.length) {
+    checks.push({ status: "ok", title: `${plural(fine.length, "point")} vérifié${fine.length > 1 ? "s" : ""}`, detail: fine.map((c) => c.title).join(", ") });
+  }
   for (const c of checks) {
     if (c.action === "listen") continue;
     const row = document.createElement("div");
@@ -3369,15 +3406,14 @@ async function runDiagnostics() {
       txt.append(small);
     }
     row.append(icon, txt);
-    const fix = diagAction(c.action);
+    const fix = diagAction(c.action, leave);
     if (fix) row.append(fix);
     list.append(row);
   }
-  const problems = checks.filter((c) => c.status === "error" || c.status === "warn").length;
-  $("h2", dlgDiag).textContent = problems ? `🩺 Diagnostic : ${problems} point${problems > 1 ? "s" : ""} à régler` : "🩺 Diagnostic : tout est bon";
+  return checks.filter((c) => c.status === "error" || c.status === "warn").length;
 }
 
-function diagAction(action) {
+function diagAction(action, leave) {
   if (!action) return null;
   const b = document.createElement("button");
   b.type = "button";
@@ -3387,13 +3423,13 @@ function diagAction(action) {
   } else if (action === "wizard") {
     b.textContent = "Assistant";
     b.addEventListener("click", () => {
-      dlgDiag.close();
+      leave();
       openWizard();
     });
   } else if (action.startsWith("settings:")) {
     b.textContent = "Régler";
     b.addEventListener("click", () => {
-      dlgDiag.close();
+      leave();
       openSettings();
       showSettingsTab(action.slice(9));
     });

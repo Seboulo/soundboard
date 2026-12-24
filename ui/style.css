@@ -2056,6 +2056,12 @@ dialog.ask h2 { margin: 0 0 6px; font-size: 17px; }
 dialog.ask .ask-text { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
 dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 dialog.news { width: min(480px, calc(100vw - 32px)); }
+.wizard-verdict { margin: 0 0 10px; line-height: 1.45; }
+.window-keys .set-row { display: flex; padding: 4px 0; }
+.window-keys .keys { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.window-keys kbd { display: inline-block; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); color: var(--text); font: 600 12px/1.3 inherit; font-family: inherit; text-align: center; }
+.wizard-verdict.ok { color: var(--ok); font-weight: 600; }
+.wizard-verdict.ko { font-weight: 600; }
 dialog.news .ask-text { margin-bottom: 10px; }
 .news-list { margin: 0 0 12px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
 .news-list li { position: relative; padding-left: 18px; line-height: 1.45; font-size: 14px; }

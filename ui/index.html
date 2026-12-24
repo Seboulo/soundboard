@@ -641,6 +641,20 @@
           <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
           <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (✎ sur le son). Retour arrière efface un raccourci.</p>
+          <h3>Dans la fenêtre</h3>
+          <div class="set-card window-keys">
+          <div class="set-row"><span class="txt"><b>Chercher un son</b><small>Ou tape une lettre n'importe où dans la fenêtre.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Ajouter des sons</b><small>Un lien copié (YouTube, Instagram…) s'ajoute avec Ctrl + V.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Onglet suivant / précédent</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Tab</kbd> / <kbd>Ctrl</kbd> + <kbd>Maj</kbd> + <kbd>Tab</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Arrêter les sons</b><small>Quand rien d'autre n'est ouvert.</small></span><span class="keys"><kbd>Échap</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Passer d'un son à l'autre</b><small>Entrée ou Espace joue le son choisi.</small></span><span class="keys"><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Modifier le son choisi</b></span><span class="keys"><kbd>F2</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Supprimer le son choisi</b><small>L'appli demande avant, et « Annuler » reste possible.</small></span><span class="keys"><kbd>Suppr</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Choisir plusieurs sons</b><small>Échap pour tout désélectionner.</small></span><span class="keys"><kbd>Ctrl</kbd> + clic</span></div>
+          <div class="set-row"><span class="txt"><b>Annuler / rétablir dans la fiche d'un son</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Agrandir / réduire la fenêtre</b><small>Ctrl + 0 remet la taille normale.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>Ctrl</kbd> + <kbd>−</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Réglages</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></div>
+          </div>
         </section>
         <section data-pane="friends" hidden>
           <h3>Salon entre potes</h3>
@@ -1041,9 +1055,20 @@
           <li><b>Atténuation : 0 %</b><small>Sinon Discord baisse les sons dès que quelqu'un parle. Pareil dans Windows : Panneau de configuration → Son → Communications → « Ne rien faire ».</small></li>
           <li><b>Détection de la voix : sensibilité manuelle, curseur presque tout à gauche</b><small>Pour que les sons passent même quand tu ne parles pas.</small></li>
         </ol>
+        <div class="actions">
+          <button type="button" data-prev>Retour</button>
+          <div class="spacer"></div>
+          <button type="button" class="primary" data-action="verify">Vérifier</button>
+        </div>
+      </section>
+      <section data-step="4" hidden>
+        <h2>4. Vérifier</h2>
+        <p class="wizard-verdict" data-verdict></p>
+        <div class="checks" data-checks></div>
         <p class="hint">Tu peux revenir à cet assistant à tout moment depuis les réglages.</p>
         <div class="actions">
           <button type="button" data-prev>Retour</button>
+          <button type="button" data-action="verify-again">Vérifier à nouveau</button>
           <div class="spacer"></div>
           <button type="button" class="primary" data-action="finish">C'est parti</button>
         </div>
