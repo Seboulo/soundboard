@@ -4,9 +4,11 @@ Une soundboard pour Windows qui envoie tes sons dans Discord (et dans n'importe 
 
 L'app joue chaque son à deux endroits en même temps : dans ton casque, pour que tu l'entendes, et dans un micro virtuel gratuit ([VB-Audio Virtual Cable](https://vb-audio.com/Cable/)) que Discord utilise comme micro. Ta vraie voix est mélangée avec les sons, donc tes amis entendent les deux.
 
+![La fenêtre de la soundboard : tes sons en tuiles, rangés par onglet](docs/fenetre.png)
+
 ## Installation
 
-1. Télécharge `Soundboard_x.y.z_x64-setup.exe` depuis la [page Releases](https://github.com/Seboulo/soundboard/releases/latest) et lance-le.
+1. Télécharge `Soundboard_x.y.z_x64-setup.exe` depuis la [page Releases](https://github.com/Seboulo/soundboard/releases/latest) et lance-le. Sur Android, la même page propose `Soundboard.apk` (voir « Téléphone » plus bas).
    Windows peut afficher « Windows a protégé votre ordinateur » (l'app n'est pas signée) : clique sur **Informations complémentaires** puis **Exécuter quand même**.
 2. Au premier lancement, l'assistant te guide :
    - installation de VB-Cable (clic droit sur `VBCABLE_Setup_x64.exe` → *Exécuter en tant qu'administrateur*, puis redémarrage si demandé) ;
@@ -26,22 +28,25 @@ Les bruits de clavier, de souris et de fond sont filtrés par l'app elle-même, 
 ## Utilisation
 
 - **Ajouter des sons** : glisse des fichiers MP3, WAV, OGG, FLAC ou M4A dans la fenêtre, ou clique sur « Ajouter des sons ». Les fichiers sont copiés dans le dossier de l'app.
-- **Chercher en ligne** : bouton « 🔎 En ligne » pour trouver des sons sur **MyInstants** (mèmes, répliques) ou **Freesound** (bruitages, ambiances), les écouter et les ajouter en un clic. Freesound demande une clé gratuite à coller dans les réglages ([demande de clé](https://freesound.org/apiv2/apply)).
-- **Jouer / arrêter** : clic sur un pad ou son raccourci global (marche même quand Discord ou un jeu est au premier plan). Re-cliquer (ou re-appuyer) arrête le son. Une barre montre la progression. Le volume des écoutes de la recherche en ligne se règle dans sa fenêtre.
-- **Modifier** : clic droit sur un pad (ou ✎) pour le nom, l'emoji, le raccourci, le volume, la couleur et la **découpe** (glisse les poignées sur la forme d'onde pour couper le début et la fin ; « Écouter » fait avancer un curseur qui montre où tu en es).
-- **Onglets** : donne un onglet à un son (champ « Onglet » quand tu le modifies) pour ranger tes sons par thème.
+- **Chercher en ligne** : bouton « En ligne » (globe) pour trouver des sons sur **MyInstants** (mèmes, répliques) ou **Freesound** (bruitages, ambiances), les écouter et les ajouter en un clic. Freesound demande une clé gratuite à coller dans les réglages ([demande de clé](https://freesound.org/apiv2/apply)).
+- **Jouer / arrêter** : clic sur une tuile ou son raccourci global (marche même quand Discord ou un jeu est au premier plan). Re-cliquer (ou re-appuyer) arrête le son. Une barre montre la progression. Le volume des écoutes de la recherche en ligne se règle dans sa fenêtre.
+- **Menu d'un son** : clic droit sur une tuile (ou « ⋯ » au survol) pour régler son volume en direct, le mettre en favori, le partager à un pote, lui donner un raccourci, le ranger dans un onglet ou le supprimer.
+- **Modifier** : ✎ au survol d'une tuile (ou « Modifier… » dans son menu) ouvre sa fiche : nom, emoji, raccourci, couleur, effets et **découpe** (glisse les poignées sur la forme d'onde pour couper le début et la fin, « ✂ Enlever un passage » pour retirer un morceau au milieu). « Enregistrer » garde tes changements, « Annuler » les oublie.
+- **Plusieurs sons d'un coup** : Ctrl + clic pour en sélectionner plusieurs, puis favori, couleur, volume, export ou suppression en une fois.
+- **Onglets** : « Nouvel onglet » dans la barre de gauche, puis range-y tes sons (« Ranger dans… » dans le menu du son, ou champ « Onglet » de sa fiche). Clic droit sur un onglet pour changer son nom, son emoji et sa couleur, ou le supprimer.
 - **Boucle** : coche « Jouer en boucle » sur un son (musique d'ambiance…) ; re-clique pour l'arrêter.
 - **🎲 Au hasard** : joue un son au hasard de l'onglet affiché (un raccourci peut aussi être réglé).
 - **Packs** : « 📦 Exporter » enregistre les sons de l'onglet (ou tous) dans un .zip à envoyer à tes potes ; « 📥 Importer un pack » les ajoute chez eux.
-- **Mode nuit** : bouton 🌗 en haut (automatique comme Windows, ☀️ clair ou 🌙 nuit).
-- **Favoris** : clique sur ☆ sur un pad pour l'épingler en haut de la grille.
-- **🕘 Récents** : onglet avec les 12 derniers sons joués.
-- **Taille** : curseur à côté des onglets pour agrandir ou réduire les pads.
-- **Ajouter par lien** : copie un lien YouTube ou un lien direct vers un son (.mp3, .wav…) puis Ctrl+V dans la fenêtre, ou colle-le dans « 🔎 En ligne ». Pour YouTube, l'app télécharge [yt-dlp](https://github.com/yt-dlp/yt-dlp) la première fois (empreinte vérifiée) puis ouvre la découpe. Respecte les droits des auteurs des vidéos.
+- **Mode nuit** : bouton soleil / lune en haut à droite (automatique comme Windows, clair ou nuit).
+- **Favoris** : ☆ au survol d'une tuile pour l'épingler en haut.
+- **Récents**, **Les plus joués**, **Favoris**, **Avec raccourci** : dans la barre de gauche.
+- **Taille** : curseur en haut à droite de la grille pour agrandir ou réduire les tuiles ; le bouton liste à côté de la grille les affiche en lignes.
+- **Statistiques** : bouton graphique en haut. Il montre tes sons les plus joués et ceux que tu n'as jamais joués ; « Faire le tri » te laisse en cocher plusieurs et les supprimer d'un coup (avec « Annuler » juste après).
+- **Ajouter par lien** : copie un lien YouTube, Instagram (reel), TikTok, X, Spotify ou un lien direct vers un son (.mp3, .wav…) puis Ctrl+V dans la fenêtre, ou colle-le dans « En ligne ». Une barre montre l'avancement, ✕ annule. Pour les vidéos, l'app télécharge [yt-dlp](https://github.com/yt-dlp/yt-dlp) la première fois (empreinte vérifiée). Respecte les droits des auteurs des vidéos.
 - **Ne jamais être coupé** : option d'un son (musique de fond) pour qu'il continue quand un autre démarre.
-- **🖼️ Images de memes** : chaque son reçoit un emoji choisi d'après son nom. Avec une clé GIPHY gratuite (réglages → Général), il reçoit aussi un GIF trouvé avec son nom : fixe sur le pad, animé pendant le son. Clic droit sur un son → « Chercher un GIF » pour en choisir un autre, ou « Image du PC… ».
+- **🖼️ Images de memes** : chaque son reçoit un emoji choisi d'après son nom. Avec une clé GIPHY gratuite (réglages → Général), il reçoit aussi un GIF trouvé avec son nom : fixe sur le pad, animé pendant le son. Dans la fiche du son, « Chercher un GIF » en choisit un autre, ou « Image du PC… ».
 - **📱 Téléphone** : coche l'option dans les réglages, enregistre et scanne le QR code (téléphone sur le même Wi-Fi). En haut de la page, choisis où jouer les sons : sur le PC (Discord) ou sur le haut-parleur du téléphone. Sur Android, cette page propose aussi l'appli (`android/`), qui garde les sons dans le téléphone et les joue même sans le PC. L'onglet « Extraits » y ajoute « Mes extraits » et les derniers envoyés ou reçus, à regarder en plein écran. Dans un salon, l'avion en papier envoie une photo ou une vidéo du téléphone à un pote. Autorise l'app sur les « réseaux privés » quand Windows le demande.
-- **Réorganiser** : glisse un pad sur un autre.
+- **Réorganiser** : glisse une tuile sur une autre (ordre « Mon ordre »).
 - **Tout arrêter** : bouton « Stop » ou touche **Pause** par défaut.
 - **⏪ Rejouer les 30 dernières secondes** : « ⋯ » ou un raccourci (réglages → Raccourcis) crée un son de ce qui vient de se dire : ta voix, tes sons et la voix de tes potes dans Discord (Windows 10 de mai 2020 ou plus récent). Rien n'est enregistré sur le disque tant que tu ne le demandes pas.
 - **🎙️ Enregistrer au micro** : « ⋯ » → enregistre ta voix (une minute au plus), puis découpe-la.
@@ -50,6 +55,8 @@ Les bruits de clavier, de souris et de fond sont filtrés par l'app elle-même, 
 - **👥 Salon entre potes** : réglages → Potes, même code pour tout le monde. Le bouton « 👥 » en haut choisit chez qui tes sons sont joués : chez un pote, ils partent dans Discord par son micro.
 - **🎬 Extrait sur l'écran d'un pote** : « ⋯ » → « Envoyer un extrait » (ou depuis « 👥 ») : une image, un GIF ou une vidéo (fichier, lien YouTube/TikTok… ou GIF GIPHY ; 14 Mo, 15 s au plus), avec un de tes sons si tu veux, s'affiche dans un coin de l'écran du pote sans le sortir de son jeu. Chacun choisit dans Réglages → Potes : me demander, afficher direct ou refuser. « Tout arrêter » ferme l'extrait. Ne se voit pas par-dessus un jeu en plein écran exclusif (plein écran fenêtré : oui).
 - **Baisser les sons quand un pote parle** (réglages → Sons, désactivé par défaut) : tes sons se font discrets le temps qu'il parle.
+
+![Le menu d'un son, au clic droit sur une tuile](docs/menu-d-un-son.png)
 
 Dans les réglages :
 
@@ -60,7 +67,7 @@ Dans les réglages :
 - **Lancer au démarrage de Windows** : l'app démarre discrètement près de l'horloge.
 - **Fermer la fenêtre garde l'app près de l'horloge** : les raccourcis restent actifs. Clic sur l'icône pour rouvrir, clic droit → « Quitter » pour fermer vraiment.
 
-Pour mettre à jour : un bandeau apparaît quand une nouvelle version sort. Télécharge la dernière version sur la page Releases et installe-la par-dessus (sons et réglages conservés).
+Pour mettre à jour : un bandeau apparaît quand une nouvelle version sort. Clique sur « Mettre à jour », l'app télécharge la version et redémarre toute seule (sons et réglages conservés). Au redémarrage, une petite fenêtre « Quoi de neuf » montre ce qui a changé ; tu la retrouves dans Réglages → Général.
 
 Astuce raccourcis : le pavé numérique ou F13–F24 évitent les conflits avec les jeux.
 

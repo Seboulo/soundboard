@@ -273,6 +273,7 @@ function render(snapshot) {
   renderWarnings();
   renderTabs();
   renderGrid();
+  if (dlgStats.open) renderStats();
   $("#version").textContent = `Soundboard v${state.version}`;
   fetchMissingImages();
 }
@@ -3562,22 +3563,41 @@ function renderStats() {
   );
   statBars($("#stats-top"), top.slice(0, 10).map((s) => ({ label: s.name, value: s.plays, color: s.color })), "×");
   $("#stats-never-count").textContent = never.length ? `(${never.length})` : "";
+  // Les plus anciens d'abord : ce sont eux qu'on a le plus de chances d'avoir oubliés.
+  never.sort((a, b) => (a.added_at || 0) - (b.added_at || 0));
   const chips = $("#stats-never");
+  const ids = new Set(never.map((s) => s.id));
+  for (const id of tidy.picked) if (!ids.has(id)) tidy.picked.delete(id);
+  if (!never.length) tidy.on = false;
+  chips.classList.toggle("tidy", tidy.on);
   chips.replaceChildren(
     ...never.map((s) => {
       const c = document.createElement("button");
       c.type = "button";
       c.className = "chip";
       c.textContent = s.name;
-      c.title = "Ouvrir la fiche du son (pour l'écouter, le renommer ou le supprimer)";
+      if (tidy.on) {
+        c.setAttribute("aria-pressed", String(tidy.picked.has(s.id)));
+        c.title = "Cocher ou décocher ce son";
+      } else {
+        c.title = "Ouvrir la fiche du son (pour l'écouter, le renommer ou le supprimer)";
+      }
       c.addEventListener("click", () => {
-        dlgStats.close();
-        openSoundDialog(s);
+        if (!tidy.on) {
+          dlgStats.close();
+          openSoundDialog(s);
+          return;
+        }
+        if (tidy.picked.has(s.id)) tidy.picked.delete(s.id);
+        else tidy.picked.add(s.id);
+        tidy.msg = null;
+        renderStats();
       });
       return c;
     })
   );
   if (!never.length) chips.textContent = "Tous tes sons ont été joués au moins une fois. 👏";
+  renderTidyBar(never);
   const cats = new Map();
   for (const s of sounds) {
     const k = s.category || "Sans onglet";
@@ -3590,8 +3610,72 @@ function renderStats() {
   );
 }
 
-function openStats() {
+// « Faire le tri » : cocher des sons jamais joués et les supprimer d'un coup.
+const tidy = { on: false, picked: new Set(), msg: null, undoId: null };
+const tidyBar = $("#stats-tidy");
+
+function renderTidyBar(never) {
+  $('[data-action="tidy"]', dlgStats).hidden = tidy.on || !never.length;
+  tidyBar.hidden = !tidy.on && !tidy.msg;
+  const n = tidy.picked.size;
+  const msg = $("#stats-tidy-msg");
+  msg.replaceChildren(tidy.msg || (n ? `${plural(n, "son")} coché${n > 1 ? "s" : ""}` : "Coche les sons à supprimer"));
+  if (tidy.msg && tidy.undoId) {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "ghost stats-link";
+    undo.textContent = "Annuler";
+    undo.addEventListener("click", async () => {
+      const id = tidy.undoId;
+      tidy.undoId = null;
+      tidy.msg = null;
+      if (!(await call("restore_sound", { id }))) renderStats();
+    });
+    msg.append(" ", undo);
+  }
+  for (const b of $$(":scope > button", tidyBar)) b.hidden = !tidy.on;
+  const all = $('[data-action="tidy-all"]', tidyBar);
+  all.textContent = n && n === never.length ? "Tout décocher" : "Tout cocher";
+  const del = $('[data-action="tidy-delete"]', tidyBar);
+  del.disabled = !n;
+  del.textContent = n ? `Supprimer ${plural(n, "son")}` : "Supprimer";
+}
+
+function resetTidy(on) {
+  Object.assign(tidy, { on, msg: null, undoId: null });
+  tidy.picked.clear();
   renderStats();
+}
+$('[data-action="tidy"]', dlgStats).addEventListener("click", () => resetTidy(true));
+$('[data-action="tidy-done"]', dlgStats).addEventListener("click", () => resetTidy(false));
+$('[data-action="tidy-all"]', dlgStats).addEventListener("click", () => {
+  const never = state.config.sounds.filter((s) => !s.plays);
+  if (tidy.picked.size === never.length) tidy.picked.clear();
+  else for (const s of never) tidy.picked.add(s.id);
+  renderStats();
+});
+$('[data-action="tidy-delete"]', dlgStats).addEventListener("click", async () => {
+  const ids = [...tidy.picked];
+  if (!ids.length) return;
+  if (ids.length > 1) {
+    const v = await ask(`Supprimer ces ${ids.length} sons ?`, "Tu pourras encore l'annuler juste après.", [
+      { label: "Garder", value: "keep" },
+      { label: "Supprimer", value: "delete", kind: "danger" },
+    ]);
+    if (v !== "delete") return;
+  }
+  const name = state.config.sounds.find((s) => s.id === ids[0])?.name;
+  Object.assign(tidy, {
+    on: false,
+    msg: ids.length > 1 ? `${ids.length} sons supprimés.` : `« ${name} » supprimé.`,
+    undoId: ids[0],
+  });
+  tidy.picked.clear();
+  if (!(await call("remove_sounds", { ids }))) resetTidy(false);
+});
+
+function openStats() {
+  resetTidy(false);
   dlgStats.showModal();
 }
 
@@ -6224,11 +6308,102 @@ $('[data-action="room-copy"]', dlgSettings).addEventListener("click", async () =
   }
 });
 
+// ---------- Quoi de neuf ----------
+
+// Dernière version dont la fenêtre « Quoi de neuf » a été vue.
+const SEEN_KEY = "soundboard.seenVersion";
+const NEWS_SHOWN = 4; // les suivants se déplient avec « Voir les … autres »
+const dlgNews = $("#dlg-news");
+
+/** Les points de NOUVEAUTES.md pour cette version (vide s'il n'y en a pas). */
+async function newsFor(version) {
+  let text = "";
+  try {
+    text = String(await invoke("whats_new"));
+  } catch {
+    return [];
+  }
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.trim() === `Nouveautés de la ${version} :`);
+  if (at < 0) return [];
+  const items = [];
+  for (const l of lines.slice(at + 1)) {
+    if (!l.startsWith("- ")) {
+      if (items.length) break;
+      continue;
+    }
+    // « (ci-dessous) » parle de la page de téléchargement, pas de l'appli.
+    items.push(l.slice(2).replace(/\s*\(ci-dessous\)/g, "").trim());
+  }
+  return items;
+}
+
+function newsItem(text) {
+  const li = document.createElement("li");
+  // « Appli Android : installe… » → le début en gras.
+  const cut = text.indexOf(" : ");
+  if (cut > 0 && cut <= 40) {
+    const b = document.createElement("b");
+    b.textContent = text.slice(0, cut);
+    li.append(b, text.slice(cut));
+  } else li.textContent = text;
+  return li;
+}
+
+async function showNews(version, afterUpdate) {
+  const items = await newsFor(version);
+  if (!items.length) {
+    if (!afterUpdate) toast(`Pas de liste des nouveautés pour la ${version}`);
+    return;
+  }
+  $("h2", dlgNews).textContent = `Quoi de neuf dans la ${version}`;
+  $(".ask-text", dlgNews).textContent = afterUpdate
+    ? "Ta soundboard vient d'être mise à jour, tes sons et réglages sont gardés. À essayer :"
+    : "Les nouveautés de ta version :";
+  const list = $(".news-list", dlgNews);
+  list.replaceChildren(...items.slice(0, NEWS_SHOWN).map(newsItem));
+  const more = $(".news-more", dlgNews);
+  const rest = items.slice(NEWS_SHOWN);
+  more.hidden = !rest.length;
+  more.textContent = rest.length > 1 ? `Voir les ${rest.length} autres` : "Voir l'autre";
+  more.onclick = () => {
+    list.append(...rest.map(newsItem));
+    more.hidden = true;
+  };
+  if (!dlgNews.open) dlgNews.showModal();
+}
+
+const newerThan = (a, b) => {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+
+/** Au lancement : la fenêtre s'ouvre une fois, juste après une mise à jour. */
+function newsAfterUpdate() {
+  const v = state.version;
+  let seen = null;
+  try {
+    seen = localStorage.getItem(SEEN_KEY);
+    localStorage.setItem(SEEN_KEY, v);
+  } catch {
+    return;
+  }
+  // Première installation : l'assistant passe d'abord, rien n'est « nouveau ».
+  if (!v || !state.config.settings.setup_done || seen === v) return;
+  if (seen && !newerThan(v, seen)) return;
+  showNews(v, true);
+}
+
+$('[data-action="news"]', dlgSettings).addEventListener("click", () => showNews(state.version, false));
+
 // ---------- Démarrage ----------
 
 (async () => {
   render(await invoke("get_state"));
   if (!state.config.settings.setup_done) openWizard();
+  newsAfterUpdate();
   migratePlayCounts();
   checkUpdate();
 })();

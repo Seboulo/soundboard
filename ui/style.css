@@ -991,6 +991,14 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .stat-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .stats-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--muted); max-height: 110px; overflow-y: auto; }
 .stats-chips .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; box-shadow: none; }
+.stats-chips.tidy { max-height: 180px; }
+.stats-chips.tidy .chip::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid var(--muted); border-radius: 3px; }
+.stats-chips .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); border-color: var(--danger); color: var(--text); }
+.stats-chips .chip[aria-pressed="true"]::before { background: var(--danger); border-color: var(--danger); }
+.stats-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+button.ghost.stats-link { padding: 2px 6px; font-size: 13px; color: var(--accent); }
+.stats-tidy { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); }
+.stats-tidy[hidden] { display: none; }
 @media (max-width: 640px) { .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Focus clavier visible partout (Tab), invisible à la souris. */
@@ -2047,6 +2055,14 @@ dialog.ask { width: min(420px, calc(100vw - 32px)); }
 dialog.ask h2 { margin: 0 0 6px; font-size: 17px; }
 dialog.ask .ask-text { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
 dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+dialog.news { width: min(480px, calc(100vw - 32px)); }
+dialog.news .ask-text { margin-bottom: 10px; }
+.news-list { margin: 0 0 12px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
+.news-list li { position: relative; padding-left: 18px; line-height: 1.45; font-size: 14px; }
+.news-list li::before { content: ""; position: absolute; left: 3px; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.news-list b { font-weight: 600; }
+button.news-more { display: block; margin: -4px 0 12px 12px; }
+.news-more[hidden] { display: none; }
 
 /* Tuiles : le raccourci en petit en haut à droite, tous les noms restent alignés en bas.
    Il s'efface au survol pour laisser la place aux boutons. */

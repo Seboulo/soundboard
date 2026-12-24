@@ -1,6 +1,7 @@
 // Essaie les gestes de l'interface avec un faux Tauri qui garde un état (sons,
 // onglets, réglages) : volume du menu, sélection, barre « En cours », raccourci
-// repris, recherche dans les réglages, onglets, liens en nombre, sons des potes.
+// repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
+// « Quoi de neuf » après une mise à jour, tri des sons jamais joués.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -36,6 +37,8 @@ function fakeApp() {
     ],
   };
   window.app = app;
+  // Fenêtre « Quoi de neuf » déjà vue, sauf dans l'essai qui la teste.
+  if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
   const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
@@ -44,6 +47,7 @@ function fakeApp() {
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
   const cmds = {
     room_status: () => ({ on: true, connected: true, members: [{ id: 'm', name: 'Max', gift: true }, { id: 'l', name: 'Léa', gift: true }], target: null }),
+    whats_new: () => 'Télécharge ci-dessous.\n\nNouveautés de la 3.8.0 :\n- Appli Android : installe « Soundboard.apk » (ci-dessous).\n- Deux\n- Trois\n- Quatre\n- Cinq\n- Six\n\nNouveautés de la 3.7.0 :\n- Vieux\n',
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -378,6 +382,57 @@ function fakeApp() {
       await shot('volume-potes');
       await slide('#block-list .friend-row:has-text("Tom") input', 1);
       await eventually(async () => (await config()).settings.friend_volumes.length === 1, '100 % : retiré de la liste');
+    }),
+    test('12. « Quoi de neuf » une fois après une mise à jour', async ({ p, shot }) => {
+      assert.strictEqual(await p.isVisible('#dlg-news'), false, 'pas sans mise à jour');
+      await p.evaluate(() => localStorage.setItem('soundboard.seenVersion', '3.7.0'));
+      await p.reload();
+      await p.waitForSelector('#dlg-news[open]');
+      assert.match(await p.textContent('#dlg-news h2'), /3\.8\.0/);
+      const items = () => p.$$eval('#dlg-news li', (l) => l.map((x) => x.textContent));
+      assert.deepStrictEqual(await items(), ['Appli Android : installe « Soundboard.apk ».', 'Deux', 'Trois', 'Quatre']);
+      await shot('quoi-de-neuf');
+      await p.click('#dlg-news >> text=Voir les 2 autres');
+      assert.strictEqual((await items()).length, 6);
+      await p.click('#dlg-news >> text=C\'est noté');
+      await p.reload();
+      await p.waitForSelector('#grid .pad');
+      await p.waitForTimeout(300);
+      assert.strictEqual(await p.isVisible('#dlg-news'), false, 'une seule fois');
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.$eval('#update-status', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('quoi-de-neuf-reglages');
+      await p.click('#dlg-settings [data-action="news"]');
+      await p.waitForSelector('#dlg-news[open]');
+      assert.match(await p.textContent('#dlg-news .ask-text'), /de ta version/);
+    }),
+    test('13. faire le tri des sons jamais joués, puis Annuler', async ({ p, config, shot }) => {
+      await p.evaluate(() => { window.app.find('a').plays = 4; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click('#btn-stats');
+      const chips = () => p.$$eval('#stats-never .chip', (l) => l.map((x) => x.textContent));
+      assert.strictEqual((await chips()).length, 5);
+      await p.click('#dlg-stats >> text=Faire le tri');
+      await p.click('#stats-never .chip >> text=Airhorn');
+      await p.click('#stats-never .chip >> text=Victoire');
+      assert.strictEqual(await p.textContent('#dlg-stats [data-action="tidy-delete"]'), 'Supprimer 2 sons');
+      await shot('faire-le-tri');
+      await p.click('#dlg-stats [data-action="tidy-delete"]');
+      await p.click('#dlg-ask button.danger');
+      await p.waitForFunction(() => window.app.config.sounds.length === 4);
+      assert.deepStrictEqual((await config()).sounds.map((s) => s.id), ['a', 'c', 'e', 'f']);
+      assert.match(await p.textContent('#stats-tidy-msg'), /2 sons supprimés/);
+      assert.strictEqual((await chips()).length, 3);
+      await p.click('#stats-tidy-msg >> text=Annuler');
+      await p.waitForFunction(() => window.app.config.sounds.length === 6);
+      assert.strictEqual((await chips()).length, 5);
+      assert.strictEqual(await p.isVisible('#stats-tidy'), false);
+      // Tout cocher / décocher.
+      await p.click('#dlg-stats >> text=Faire le tri');
+      await p.click('#dlg-stats >> text=Tout cocher');
+      assert.strictEqual(await p.textContent('#dlg-stats [data-action="tidy-delete"]'), 'Supprimer 5 sons');
+      await p.click('#dlg-stats >> text=Tout décocher');
+      assert.strictEqual(await p.isDisabled('#dlg-stats [data-action="tidy-delete"]'), true);
     }),
   ]);
   await browser.close();

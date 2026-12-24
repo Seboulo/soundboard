@@ -1508,6 +1508,12 @@ fn take_sounds(sounds: &mut Vec<Sound>, ids: &[String]) -> Vec<(Sound, usize)> {
     gone.into_iter().map(|(i, s)| (s, i)).collect()
 }
 
+/// Texte de NOUVEAUTES.md, pour la fenêtre « Quoi de neuf » après une mise à jour.
+#[tauri::command]
+fn whats_new() -> &'static str {
+    include_str!("../../NOUVEAUTES.md")
+}
+
 /// Remet les derniers sons supprimés à leur place (bouton « Annuler »).
 /// `id` : un des sons que ce bouton doit ramener.
 #[tauri::command]
@@ -3435,6 +3441,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            whats_new,
             refresh_devices,
             add_sounds,
             pick_sounds,
