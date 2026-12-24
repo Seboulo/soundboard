@@ -40,7 +40,6 @@
       <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
       <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.3" fill="currentColor" stroke="none"/></symbol>
-      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4"/></symbol>
       <symbol id="i-rewind" viewBox="0 0 24 24"><path d="M11 7 5 12l6 5zM19 7l-6 5 6 5z"/></symbol>
       <symbol id="i-speech" viewBox="0 0 24 24"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 16h-7l-4.5 3.5V16H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5z"/><path d="M8 9.5h8M8 12.5h5"/></symbol>
       <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17M3.5 15h17M8 5v4M16 5v4M8 15v4M16 15v4"/></symbol>
@@ -122,7 +121,6 @@
         <button id="btn-record" type="button" role="menuitem" title="Enregistre un son avec ton micro"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg>Enregistrer au micro</button>
         <button id="btn-tts" type="button" role="menuitem" title="Une voix de Windows lit ce que tu écris"><svg class="ico" aria-hidden="true"><use href="#i-speech"/></svg>Texte → voix</button>
         <button id="btn-clip" type="button" role="menuitem" title="Une image, un GIF ou une vidéo qui s'affiche sur l'écran d'un pote du salon"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg>Envoyer un extrait à un pote</button>
-        <button id="btn-blindtest" type="button" role="menuitem" title="Un son part au hasard dans Discord : le premier pote qui trouve marque un point"><svg class="ico" aria-hidden="true"><use href="#i-trophy"/></svg>Blind test entre potes</button>
         <hr>
         <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
         <button id="btn-follow" type="button" role="menuitem" title="Colle le lien du pack d'un pote : ses nouveaux sons arrivent tout seuls"><svg class="ico" aria-hidden="true"><use href="#i-inbox"/></svg>Suivre le pack d'un pote</button>
@@ -863,39 +861,6 @@
         <button type="submit" class="primary" value="save">Enregistrer</button>
       </div>
     </form>
-  </dialog>
-
-  <!-- Blind test entre potes -->
-  <dialog id="dlg-blindtest" class="wide">
-    <div class="form">
-      <h2>Blind test entre potes</h2>
-      <p class="hint">Un son de ta liste part au hasard dans Discord. Tes potes répondent à voix haute, tu donnes le point au premier qui trouve.</p>
-      <div class="bt-setup">
-        <label class="set-field">Sons du blind test <select data-bt="tab"></select></label>
-        <label class="set-field">Durée de l'extrait <select data-bt="length">
-          <option value="0">Le son en entier</option>
-          <option value="3">3 secondes</option>
-          <option value="5">5 secondes</option>
-          <option value="10">10 secondes</option>
-        </select></label>
-      </div>
-      <div class="bt-stage">
-        <div class="bt-round" data-bt="round"></div>
-        <div class="bt-answer" data-bt="answer" aria-live="polite"></div>
-        <div class="bt-buttons">
-          <button type="button" class="primary" data-action="next">▶ Lancer un extrait</button>
-          <button type="button" data-action="again" disabled title="Rejoue le même extrait">↻ Réécouter</button>
-          <button type="button" data-action="reveal" disabled>Voir la réponse</button>
-        </div>
-      </div>
-      <div class="bt-players-head"><b>Joueurs</b><span class="spacer"></span><button type="button" class="ghost" data-action="reset" title="Remet tous les scores à zéro">Scores à zéro</button></div>
-      <div class="bt-players" data-bt="players"></div>
-      <form class="bt-add" data-bt="add"><input name="name" maxlength="30" placeholder="Prénom d'un joueur" autocomplete="off"><button type="submit">Ajouter</button></form>
-      <div class="actions">
-        <div class="spacer"></div>
-        <button type="button" data-action="close">Fermer</button>
-      </div>
-    </div>
   </dialog>
 
   <!-- Enregistrer au micro -->
