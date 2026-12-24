@@ -2225,4 +2225,3 @@ dialog.searching .set-nav button.on { background: transparent; color: var(--mute
 .link-item label.friend-volume { flex: 1; min-width: 120px; }
 .friend-volume input { min-width: 60px; }
 .friend-volume .value { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-
