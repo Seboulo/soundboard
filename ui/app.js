@@ -269,10 +269,12 @@ function render(snapshot) {
   renderStatus();
   renderMic();
   renderSurprise();
+  renderSchedule();
   renderRoom();
   renderWarnings();
   renderTabs();
   renderGrid();
+  if (dlgStats.open) renderStats();
   $("#version").textContent = `Soundboard v${state.version}`;
   fetchMissingImages();
 }
@@ -891,6 +893,7 @@ function openPadMenu(sound, anchor, at = null) {
       else openSoundDialog(sound);
     }),
   ];
+  items.push(ctxItem("clock", "Programmer à une heure…", () => openSchedule(sound)));
   items.unshift(items.shift(), volumeRow([sound]));
   const isArrival = state.config.settings.arrival_sound === sound.id;
   items.push(
@@ -1668,6 +1671,8 @@ function openSoundDialog(sound) {
   formSound.background.checked = !!sound.background;
   syncBackground();
   formSound.emoji.value = sound.emoji ?? "";
+  formSound.magic_word.value = sound.magic_word ?? "";
+  renderMagicWordHint();
   renderEmojiPicks();
   renderImagePreview();
   $("#image-search").hidden = true;
@@ -2354,6 +2359,7 @@ function editedSound() {
     keep_playing: formSound.keep_playing.checked,
     background: formSound.background.checked,
     emoji: formSound.emoji.value.trim() || null,
+    magic_word: formSound.magic_word.value.trim() || null,
     fx: currentFx(),
     ...trimValues(),
   };
@@ -2663,6 +2669,8 @@ async function openSettings() {
   formSettings.close_to_tray.checked = s.close_to_tray;
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
   fillArrivalSelect(s.arrival_sound);
+  formSettings.magic_words.checked = !!s.magic_words;
+  invoke("magic_status").then(renderMagicStatus).catch(() => {});
   formSettings.phone_enabled.checked = s.phone_enabled;
   formSettings.phone_port.value = s.phone_port;
   renderPhoneInfo();
@@ -3002,6 +3010,7 @@ dlgSettings.addEventListener("close", () => {
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
     bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
     arrival_sound: f.arrival_sound.value || null,
+    magic_words: f.magic_words.checked,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),
@@ -3034,7 +3043,10 @@ let step = 0;
 function showStep(i) {
   step = Math.max(0, Math.min(steps.length - 1, i));
   steps.forEach((s, j) => (s.hidden = j !== step));
+  watchCable(step === 0);
+  wizardMeter(step === 1);
   if (step === 0) renderWizardCable();
+  if (step === 3) verifySetup();
   if (step === 1) {
     const s = state.config.settings;
     const d = state.devices;
@@ -3060,9 +3072,64 @@ function renderWizardCable() {
 
 async function openWizard() {
   await refreshDevices();
-  showStep(0);
   dlgWizard.showModal();
+  showStep(0);
 }
+
+// Étape 1 : VB-Cable est repéré tout seul dès qu'il est installé (sans
+// cliquer sur « Vérifier à nouveau »).
+let cableTimer = null;
+function watchCable(on) {
+  clearInterval(cableTimer);
+  cableTimer = null;
+  if (!on || state.devices.vb_cable) return;
+  cableTimer = setInterval(async () => {
+    if (!dlgWizard.open || step !== 0) return watchCable(false);
+    await refreshDevices();
+    if (state.devices.vb_cable) {
+      watchCable(false);
+      renderWizardCable();
+    }
+  }, 3000);
+}
+
+// Étape 2 : la barre du micro bouge quand on parle. Le micro choisi est pris
+// tout de suite, pour que la barre suive le bon.
+const wMeter = $("[data-wizard-meter]", dlgWizard);
+let wMeterHeard = false;
+let wMeterTimer = null;
+function wizardMeter(on) {
+  clearTimeout(wMeterTimer);
+  invoke("set_meter", { on: on || dlgSettings.open }).catch(() => {});
+  if (!on) return;
+  wMeterHeard = false;
+  $("[data-level]", wMeter).style.width = "0%";
+  wMeter.classList.remove("open", "closed");
+  $("[data-state]", wMeter).textContent = "Parle : la barre doit bouger.";
+  wMeterTimer = setTimeout(() => {
+    if (!wMeterHeard) $("[data-state]", wMeter).textContent = "Toujours rien ? Vérifie que ton micro est branché, ou choisis-en un autre ci-dessus.";
+  }, 6000);
+}
+listen("mic-level", ({ payload: m }) => {
+  if (!dlgWizard.open || step !== 1) return;
+  $("[data-level]", wMeter).style.width = m.level * 100 + "%";
+  if (m.level > 0.05 && !wMeterHeard) {
+    wMeterHeard = true;
+    clearTimeout(wMeterTimer);
+    wMeter.classList.add("open");
+    $("[data-state]", wMeter).textContent = "✓ Ton micro marche.";
+  }
+});
+for (const name of ["monitor_device", "mic_device"]) {
+  $(`[name=${name}]`, steps[1]).addEventListener("change", async (e) => {
+    await call("update_settings", { settings: { ...state.config.settings, [name]: e.target.value || null }, takeHotkeys: [] });
+    if (name === "mic_device") wizardMeter(true);
+  });
+}
+dlgWizard.addEventListener("close", () => {
+  watchCable(false);
+  wizardMeter(false);
+});
 
 dlgWizard.addEventListener("cancel", (e) => {
   // Échap ferme l'assistant sans le marquer terminé : il reviendra au prochain lancement.
@@ -3076,16 +3143,38 @@ $('[data-action="recheck"]', dlgWizard).addEventListener("click", async () => {
   await refreshDevices();
   renderWizardCable();
 });
-$('[data-action="finish"]', dlgWizard).addEventListener("click", async () => {
+// L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
+$('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;
-  await saveSettings({
-    monitor_device: $("[name=monitor_device]", steps[1]).value || null,
-    mic_device: $("[name=mic_device]", steps[1]).value || null,
-    virtual_device: state.config.settings.virtual_device || d.vb_cable || null,
-    setup_done: true,
+  await call("update_settings", {
+    settings: {
+      ...state.config.settings,
+      monitor_device: $("[name=monitor_device]", steps[1]).value || null,
+      mic_device: $("[name=mic_device]", steps[1]).value || null,
+      virtual_device: state.config.settings.virtual_device || d.vb_cable || null,
+      setup_done: true,
+    },
+    takeHotkeys: [],
   });
-  dlgWizard.close();
+  showStep(3);
 });
+$('[data-action="verify-again"]', dlgWizard).addEventListener("click", verifySetup);
+$('[data-action="finish"]', dlgWizard).addEventListener("click", () => dlgWizard.close());
+
+async function verifySetup() {
+  const verdict = $("[data-verdict]", dlgWizard);
+  verdict.className = "wizard-verdict";
+  verdict.textContent = "Vérification…";
+  const problems = await fillChecks($("[data-checks]", dlgWizard), { compact: true, leave: () => dlgWizard.close() });
+  if (problems === null) {
+    verdict.textContent = "La vérification n'a pas pu se faire. Tu peux la relancer depuis Réglages > Général > Diagnostic.";
+    return;
+  }
+  verdict.classList.add(problems ? "ko" : "ok");
+  verdict.textContent = problems
+    ? `${plural(problems, "point")} à régler pour que tes potes entendent bien tes sons :`
+    : "✓ Tout est prêt : tes sons et ta voix partent bien dans le câble. Joue un son dans un salon Discord pour l'entendre avec tes potes.";
+}
 
 // ---------- Mode nuit ----------
 
@@ -3335,7 +3424,16 @@ function renderListenButtons() {
 }
 
 async function runDiagnostics() {
-  const list = $("#diag-list");
+  const problems = await fillChecks($("#diag-list"), { leave: () => dlgDiag.close() });
+  if (problems === null) return;
+  $("h2", dlgDiag).textContent = problems ? `🩺 Diagnostic : ${problems} point${problems > 1 ? "s" : ""} à régler` : "🩺 Diagnostic : tout est bon";
+}
+
+/** Lance les vérifications et les affiche dans `list` ; renvoie le nombre de
+ *  problèmes (null si ça a échoué). `compact` (assistant) : les points qui vont
+ *  bien tiennent sur une ligne, et seules les infos avec un réglage à faire
+ *  restent. `leave` ferme la fenêtre avant d'ouvrir un réglage. */
+async function fillChecks(list, { compact = false, leave }) {
   list.replaceChildren();
   list.textContent = "Vérification…";
   let checks = [];
@@ -3344,12 +3442,17 @@ async function runDiagnostics() {
     render(await invoke("get_state"));
   } catch (e) {
     list.textContent = String(e);
-    return;
+    return null;
   }
   // Les problèmes d'abord.
   const order = { error: 0, warn: 1, info: 2, ok: 3 };
   checks.sort((a, b) => order[a.status] - order[b.status]);
   list.textContent = "";
+  const fine = checks.filter((c) => c.status === "ok");
+  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && c.action?.startsWith("settings:")));
+  if (compact && fine.length) {
+    checks.push({ status: "ok", title: `${plural(fine.length, "point")} vérifié${fine.length > 1 ? "s" : ""}`, detail: fine.map((c) => c.title).join(", ") });
+  }
   for (const c of checks) {
     if (c.action === "listen") continue;
     const row = document.createElement("div");
@@ -3368,15 +3471,14 @@ async function runDiagnostics() {
       txt.append(small);
     }
     row.append(icon, txt);
-    const fix = diagAction(c.action);
+    const fix = diagAction(c.action, leave);
     if (fix) row.append(fix);
     list.append(row);
   }
-  const problems = checks.filter((c) => c.status === "error" || c.status === "warn").length;
-  $("h2", dlgDiag).textContent = problems ? `🩺 Diagnostic : ${problems} point${problems > 1 ? "s" : ""} à régler` : "🩺 Diagnostic : tout est bon";
+  return checks.filter((c) => c.status === "error" || c.status === "warn").length;
 }
 
-function diagAction(action) {
+function diagAction(action, leave) {
   if (!action) return null;
   const b = document.createElement("button");
   b.type = "button";
@@ -3386,13 +3488,13 @@ function diagAction(action) {
   } else if (action === "wizard") {
     b.textContent = "Assistant";
     b.addEventListener("click", () => {
-      dlgDiag.close();
+      leave();
       openWizard();
     });
   } else if (action.startsWith("settings:")) {
     b.textContent = "Régler";
     b.addEventListener("click", () => {
-      dlgDiag.close();
+      leave();
       openSettings();
       showSettingsTab(action.slice(9));
     });
@@ -3501,6 +3603,139 @@ dlgSurprise.addEventListener("close", async () => {
 });
 $("#surprise-toggle").addEventListener("click", openSurprise);
 
+// ---------- Sons programmés ----------
+
+const dlgSchedule = $("#dlg-schedule");
+const formSchedule = $("form", dlgSchedule);
+let scheduleSound = null;
+
+const pad2 = (n) => String(n).padStart(2, "0");
+/** « demain à 00:00 », « jeu. 1 janv. à 00:00 » (secondes seulement si elles comptent). */
+function scheduleLabel(ms) {
+  const d = new Date(ms);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}` + (d.getSeconds() ? ":" + pad2(d.getSeconds()) : "");
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (d.toDateString() === today.toDateString()) return `aujourd'hui à ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `demain à ${time}`;
+  const day = d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+  return `${day} à ${time}`;
+}
+/** Heure choisie dans la fenêtre (heure du PC), en millisecondes. */
+function scheduleInputMs() {
+  const [y, mo, d] = formSchedule.date.value.split("-").map(Number);
+  const [h, mi, sec = 0] = formSchedule.time.value.split(":").map(Number);
+  if (!y || !mo || !d || Number.isNaN(h) || Number.isNaN(mi) || formSchedule.time.value === "") return NaN;
+  return new Date(y, mo - 1, d, h, mi, sec).getTime();
+}
+function setScheduleInput(date) {
+  formSchedule.date.value = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  formSchedule.time.value = `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+  scheduleWhen();
+}
+/** Sous le nom du son : dans combien de temps il partira. */
+function scheduleWhen() {
+  const ms = scheduleInputMs();
+  const left = ms - Date.now();
+  let text;
+  if (Number.isNaN(ms)) text = "Choisis le jour et l'heure.";
+  else if (left <= 0) text = "Cette heure est déjà passée.";
+  else {
+    const min = Math.floor(left / 60000);
+    const h = Math.floor(min / 60);
+    const days = Math.floor(h / 24);
+    text =
+      "Part dans " +
+      (days >= 1 ? `${days} j ${h % 24} h` : h >= 1 ? `${h} h ${pad2(min % 60)}` : min >= 1 ? `${min} min` : "moins d'une minute");
+  }
+  $("#schedule-when").textContent = text;
+}
+const quickTimes = {
+  newyear: () => new Date(new Date().getFullYear() + 1, 0, 1, 0, 0, 0),
+  midnight: () => {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 0);
+  },
+  5: () => {
+    const d = new Date(Date.now() + 5 * 60000);
+    d.setSeconds(0, 0);
+    return d;
+  },
+};
+$$(".schedule-quick button", dlgSchedule).forEach((b) =>
+  b.addEventListener("click", () => setScheduleInput(quickTimes[b.dataset.at]())),
+);
+formSchedule.date.addEventListener("input", scheduleWhen);
+formSchedule.time.addEventListener("input", scheduleWhen);
+
+function renderSchedule() {
+  const list = state.config.settings.scheduled || [];
+  const pill = $("#schedule-pill");
+  pill.hidden = !list.length;
+  if (dlgSchedule.open) renderScheduleList();
+  if (!list.length) return;
+  const first = list[0];
+  const name = state.config.sounds.find((s) => s.id === first.sound_id)?.name || "un son";
+  pill.querySelector(".lbl").textContent = list.length > 1 ? `${list.length} sons programmés` : "Son programmé";
+  pill.title = `Prochain : « ${name} » ${scheduleLabel(first.at_ms)}. Clique pour voir ou annuler.`;
+}
+function renderScheduleList() {
+  const list = state.config.settings.scheduled || [];
+  $("#schedule-list-wrap").hidden = !list.length;
+  $("#schedule-list").replaceChildren(
+    ...list.map((item) => {
+      const snd = state.config.sounds.find((s) => s.id === item.sound_id);
+      const row = document.createElement("div");
+      row.className = "sched-row";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      if (snd) dot.style.setProperty("--pad-color", snd.color);
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = snd ? (snd.emoji ? snd.emoji + " " : "") + snd.name : "Son supprimé";
+      const when = document.createElement("span");
+      when.className = "when";
+      when.textContent = scheduleLabel(item.at_ms);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "ghost icon";
+      del.title = "Annuler ce son programmé";
+      del.append(svgIcon("x"));
+      del.addEventListener("click", () => call("unschedule_sound", { id: item.id }));
+      row.append(dot, name, when, del);
+      return row;
+    }),
+  );
+}
+/** Sans son : seulement la liste des sons déjà programmés (bouton de la barre). */
+function openSchedule(sound = null) {
+  scheduleSound = sound;
+  $("#schedule-new").hidden = !sound;
+  formSchedule.date.disabled = formSchedule.time.disabled = !sound;
+  $('[value="save"]', dlgSchedule).hidden = !sound;
+  $("h2", dlgSchedule).textContent = sound ? "Programmer un son" : "Sons programmés";
+  if (sound) {
+    $("#schedule-sound").textContent = (sound.emoji ? sound.emoji + " " : "") + sound.name;
+    // En décembre, on propose tout de suite minuit au Nouvel An.
+    setScheduleInput(new Date().getMonth() === 11 ? quickTimes.newyear() : quickTimes.midnight());
+  }
+  renderScheduleList();
+  dlgSchedule.showModal();
+}
+$('[data-action="cancel"]', dlgSchedule).addEventListener("click", () => dlgSchedule.close());
+formSchedule.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!scheduleSound) return;
+  const at = scheduleInputMs();
+  if (Number.isNaN(at) || at <= Date.now()) return scheduleWhen();
+  if (!(await call("schedule_sound", { soundId: scheduleSound.id, atMs: at }))) return;
+  dlgSchedule.close();
+  toast(`« ${scheduleSound.name} » partira tout seul ${scheduleLabel(at)}`);
+});
+$("#schedule-pill").addEventListener("click", () => openSchedule());
+listen("scheduled-played", ({ payload }) => toast(`« ${payload} » est parti à l'heure prévue`));
+
+
 // ---------- Statistiques ----------
 
 const dlgStats = $("#dlg-stats");
@@ -3541,7 +3776,9 @@ function renderStats() {
   const total = sounds.reduce((n, s) => n + (s.plays || 0), 0);
   const time = sounds.reduce((n, s) => n + (s.played_ms || 0), 0);
   const top = [...sounds].filter((s) => s.plays).sort((a, b) => b.plays - a.plays);
-  const never = sounds.filter((s) => !s.plays);
+  // Un son programmé ou avec un mot magique attend son tour : on ne le propose pas au tri.
+  const waiting = new Set((state.config.settings.scheduled || []).map((x) => x.sound_id));
+  const never = sounds.filter((s) => !s.plays && !s.magic_word && !waiting.has(s.id));
   const tiles = [
     ["Sons", sounds.length],
     ["Lectures", total],
@@ -3562,22 +3799,41 @@ function renderStats() {
   );
   statBars($("#stats-top"), top.slice(0, 10).map((s) => ({ label: s.name, value: s.plays, color: s.color })), "×");
   $("#stats-never-count").textContent = never.length ? `(${never.length})` : "";
+  // Les plus anciens d'abord : ce sont eux qu'on a le plus de chances d'avoir oubliés.
+  never.sort((a, b) => (a.added_at || 0) - (b.added_at || 0));
   const chips = $("#stats-never");
+  const ids = new Set(never.map((s) => s.id));
+  for (const id of tidy.picked) if (!ids.has(id)) tidy.picked.delete(id);
+  if (!never.length) tidy.on = false;
+  chips.classList.toggle("tidy", tidy.on);
   chips.replaceChildren(
     ...never.map((s) => {
       const c = document.createElement("button");
       c.type = "button";
       c.className = "chip";
       c.textContent = s.name;
-      c.title = "Ouvrir la fiche du son (pour l'écouter, le renommer ou le supprimer)";
+      if (tidy.on) {
+        c.setAttribute("aria-pressed", String(tidy.picked.has(s.id)));
+        c.title = "Cocher ou décocher ce son";
+      } else {
+        c.title = "Ouvrir la fiche du son (pour l'écouter, le renommer ou le supprimer)";
+      }
       c.addEventListener("click", () => {
-        dlgStats.close();
-        openSoundDialog(s);
+        if (!tidy.on) {
+          dlgStats.close();
+          openSoundDialog(s);
+          return;
+        }
+        if (tidy.picked.has(s.id)) tidy.picked.delete(s.id);
+        else tidy.picked.add(s.id);
+        tidy.msg = null;
+        renderStats();
       });
       return c;
     })
   );
   if (!never.length) chips.textContent = "Tous tes sons ont été joués au moins une fois. 👏";
+  renderTidyBar(never);
   const cats = new Map();
   for (const s of sounds) {
     const k = s.category || "Sans onglet";
@@ -3590,8 +3846,72 @@ function renderStats() {
   );
 }
 
-function openStats() {
+// « Faire le tri » : cocher des sons jamais joués et les supprimer d'un coup.
+const tidy = { on: false, picked: new Set(), msg: null, undoId: null };
+const tidyBar = $("#stats-tidy");
+
+function renderTidyBar(never) {
+  $('[data-action="tidy"]', dlgStats).hidden = tidy.on || !never.length;
+  tidyBar.hidden = !tidy.on && !tidy.msg;
+  const n = tidy.picked.size;
+  const msg = $("#stats-tidy-msg");
+  msg.replaceChildren(tidy.msg || (n ? `${plural(n, "son")} coché${n > 1 ? "s" : ""}` : "Coche les sons à supprimer"));
+  if (tidy.msg && tidy.undoId) {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "ghost stats-link";
+    undo.textContent = "Annuler";
+    undo.addEventListener("click", async () => {
+      const id = tidy.undoId;
+      tidy.undoId = null;
+      tidy.msg = null;
+      if (!(await call("restore_sound", { id }))) renderStats();
+    });
+    msg.append(" ", undo);
+  }
+  for (const b of $$(":scope > button", tidyBar)) b.hidden = !tidy.on;
+  const all = $('[data-action="tidy-all"]', tidyBar);
+  all.textContent = n && n === never.length ? "Tout décocher" : "Tout cocher";
+  const del = $('[data-action="tidy-delete"]', tidyBar);
+  del.disabled = !n;
+  del.textContent = n ? `Supprimer ${plural(n, "son")}` : "Supprimer";
+}
+
+function resetTidy(on) {
+  Object.assign(tidy, { on, msg: null, undoId: null });
+  tidy.picked.clear();
   renderStats();
+}
+$('[data-action="tidy"]', dlgStats).addEventListener("click", () => resetTidy(true));
+$('[data-action="tidy-done"]', dlgStats).addEventListener("click", () => resetTidy(false));
+$('[data-action="tidy-all"]', dlgStats).addEventListener("click", () => {
+  const never = state.config.sounds.filter((s) => !s.plays);
+  if (tidy.picked.size === never.length) tidy.picked.clear();
+  else for (const s of never) tidy.picked.add(s.id);
+  renderStats();
+});
+$('[data-action="tidy-delete"]', dlgStats).addEventListener("click", async () => {
+  const ids = [...tidy.picked];
+  if (!ids.length) return;
+  if (ids.length > 1) {
+    const v = await ask(`Supprimer ces ${ids.length} sons ?`, "Tu pourras encore l'annuler juste après.", [
+      { label: "Garder", value: "keep" },
+      { label: "Supprimer", value: "delete", kind: "danger" },
+    ]);
+    if (v !== "delete") return;
+  }
+  const name = state.config.sounds.find((s) => s.id === ids[0])?.name;
+  Object.assign(tidy, {
+    on: false,
+    msg: ids.length > 1 ? `${ids.length} sons supprimés.` : `« ${name} » supprimé.`,
+    undoId: ids[0],
+  });
+  tidy.picked.clear();
+  if (!(await call("remove_sounds", { ids }))) resetTidy(false);
+});
+
+function openStats() {
+  resetTidy(false);
   dlgStats.showModal();
 }
 
@@ -3621,6 +3941,7 @@ function renderStartSteps() {
     cable: !!state.devices.vb_cable,
     discord: !!state.devices.vb_cable && !!s.virtual_device && !!s.setup_done,
     sound: state.config.sounds.length > 0,
+    room: !!s.room_code,
   };
   for (const li of $$("#empty [data-step]")) {
     const ok = done[li.dataset.step];
@@ -3634,6 +3955,12 @@ for (const b of $$('#empty [data-action="start-wizard"]')) b.addEventListener("c
 $('#empty [data-action="start-add"]').addEventListener("click", () => addFiles("pick_sounds"));
 $('#empty [data-action="start-online"]').addEventListener("click", () => $("#btn-online").click());
 $('#empty [data-action="start-import"]').addEventListener("click", () => importPack());
+$('#empty [data-action="start-follow"]').addEventListener("click", () => openFollow());
+$('#empty [data-action="start-room"]').addEventListener("click", async () => {
+  await openSettings();
+  showSettingsTab("friends");
+  formSettings.room_code.focus();
+});
 $("#btn-stop").addEventListener("click", () => call("stop_all"));
 $("#btn-settings").addEventListener("click", openSettings);
 $("#cable-status").addEventListener("click", () => (state.devices.vb_cable ? openDiagnostics() : openWizard()));
@@ -3980,7 +4307,11 @@ listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload)
 document.addEventListener("paste", (e) => {
   if (e.target.closest?.("input, textarea") || document.querySelector("dialog[open]")) return;
   const text = e.clipboardData?.getData("text")?.trim() ?? "";
-  if (LINK_RE.test(text) && sendOpen) {
+  const code = invitedCode(text);
+  if (code) {
+    e.preventDefault();
+    joinFromInvitation(code);
+  } else if (LINK_RE.test(text) && sendOpen) {
     // Onglet « Envoyer » : le lien devient un extrait, pas un son.
     e.preventDefault();
     setSendStep("pick");
@@ -4230,6 +4561,42 @@ listen("tauri://drag-drop", async (event) => {
 // ---------- Événements venant des raccourcis globaux ----------
 
 listen("sound-triggered", (event) => flash(event.payload));
+
+// ---------- Mot magique ----------
+
+let magicStatus = { state: "off", text: "", unknown: [] };
+function renderMagicStatus(status) {
+  magicStatus = status;
+  const el = $("#magic-status");
+  const unknown = status.unknown.length
+    ? ` Mots inconnus (leur son ne partira pas) : ${status.unknown.map((w) => `« ${w} »`).join(", ")}. Choisis un mot français courant.`
+    : "";
+  el.textContent = formSettings.magic_words.checked ? status.text + unknown : "";
+  el.classList.toggle("error", status.state === "error");
+  renderMagicWordHint();
+}
+/** Les mots comme la reconnaissance les écrit (même règle que magic.rs). */
+function magicWords(text) {
+  return text.toLowerCase().replace(/[’`]/g, "'").split(/[\s,.!?;:"«»]+/).map((w) => w.replace(/^['-]+|['-]+$/g, "")).filter(Boolean);
+}
+/** Sous le champ du son : mot en double, où l'allumer, mot inconnu, ou un conseil. */
+function renderMagicWordHint() {
+  const el = $("#magic-word-hint");
+  if (!el) return;
+  const words = magicWords(formSound.magic_word.value);
+  const unknown = words.filter((w) => magicStatus.unknown.includes(w));
+  const twin = words.length && state?.config.sounds.find((x) => x.id !== editing?.id && magicWords(x.magic_word ?? "").join(" ") === words.join(" "));
+  el.textContent = twin
+    ? `« ${twin.name} » a déjà ce mot magique : un seul des deux partira.`
+    : !state?.config.settings.magic_words
+      ? "Dis ce mot au micro pour lancer le son. À allumer dans Réglages › Micro."
+      : unknown.length
+        ? `La reconnaissance ne connaît pas « ${unknown.join(" ")} » : choisis un autre mot.`
+        : "Choisis un mot que tu ne dis jamais en parlant, sinon le son partira tout seul.";
+}
+formSound.magic_word.addEventListener("input", renderMagicWordHint);
+listen("magic-status", ({ payload }) => renderMagicStatus(payload));
+listen("magic-heard", ({ payload }) => toast(`🪄 « ${payload.word} » : ${payload.name}`));
 listen("playing", (event) => {
   const before = new Set(playing.map((p) => p.id));
   playing = event.payload ?? [];
@@ -6213,22 +6580,139 @@ $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () =>
   syncRoomCopy();
   toast("Code créé : copie-le et donne-le à tes potes, puis enregistre");
 });
+// Invitation : de quoi installer l'appli et rejoindre le salon, en un message.
+const DOWNLOAD_URL = "https://github.com/Seboulo/soundboard/releases/latest";
+const invitation = (code) =>
+  `Rejoins mon salon Soundboard 🎧\n1. Installe l'appli : ${DOWNLOAD_URL}\n2. Copie ce message et colle-le dans l'appli (Ctrl + V).\nCode du salon : ${code}`;
+/** Le code d'une invitation collée (ou d'un code seul collé dans le champ). */
+const invitedCode = (text) => /Code du salon\s*:\s*(\S+)/i.exec(text || "")?.[1] ?? null;
+
 $('[data-action="room-copy"]', dlgSettings).addEventListener("click", async () => {
   const code = formSettings.room_code.value.trim();
   if (!code) return toast("Crée d'abord un code", true);
   try {
-    await navigator.clipboard.writeText(code);
-    toast("Code copié");
+    await navigator.clipboard.writeText(invitation(code));
+    toast("Invitation copiée : colle-la à tes potes dans Discord");
   } catch {
     formSettings.room_code.select();
   }
 });
+// Toute l'invitation collée dans le champ : on n'en garde que le code.
+formSettings.room_code.addEventListener("paste", (e) => {
+  const code = invitedCode(e.clipboardData?.getData("text"));
+  if (!code) return;
+  e.preventDefault();
+  formSettings.room_code.value = code;
+  syncRoomCopy();
+});
+
+/** Invitation collée dans la fenêtre : proposer de rejoindre le salon. */
+async function joinFromInvitation(code) {
+  if (state.config.settings.room_code === code) return toast("Tu es déjà dans ce salon");
+  const v = await ask("Rejoindre le salon de ton pote ?", `Code : ${code}. Vous pourrez jouer vos sons l'un chez l'autre. Tu pourras le changer dans Réglages > Potes.`, [
+    { label: "Plus tard", value: "no" },
+    { label: "Rejoindre", value: "yes", kind: "primary" },
+  ]);
+  if (v !== "yes") return;
+  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient en bas à gauche");
+}
+
+// ---------- Quoi de neuf ----------
+
+// Dernière version dont la fenêtre « Quoi de neuf » a été vue.
+const SEEN_KEY = "soundboard.seenVersion";
+const NEWS_SHOWN = 4; // les suivants se déplient avec « Voir les … autres »
+const dlgNews = $("#dlg-news");
+
+/** Les points de NOUVEAUTES.md pour cette version (vide s'il n'y en a pas). */
+async function newsFor(version) {
+  let text = "";
+  try {
+    text = String(await invoke("whats_new"));
+  } catch {
+    return [];
+  }
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.trim() === `Nouveautés de la ${version} :`);
+  if (at < 0) return [];
+  const items = [];
+  for (const l of lines.slice(at + 1)) {
+    if (!l.startsWith("- ")) {
+      if (items.length) break;
+      continue;
+    }
+    // « (ci-dessous) » parle de la page de téléchargement, pas de l'appli.
+    items.push(l.slice(2).replace(/\s*\(ci-dessous\)/g, "").trim());
+  }
+  return items;
+}
+
+function newsItem(text) {
+  const li = document.createElement("li");
+  // « Appli Android : installe… » → le début en gras.
+  const cut = text.indexOf(" : ");
+  if (cut > 0 && cut <= 40) {
+    const b = document.createElement("b");
+    b.textContent = text.slice(0, cut);
+    li.append(b, text.slice(cut));
+  } else li.textContent = text;
+  return li;
+}
+
+async function showNews(version, afterUpdate) {
+  const items = await newsFor(version);
+  if (!items.length) {
+    if (!afterUpdate) toast(`Pas de liste des nouveautés pour la ${version}`);
+    return;
+  }
+  $("h2", dlgNews).textContent = `Quoi de neuf dans la ${version}`;
+  $(".ask-text", dlgNews).textContent = afterUpdate
+    ? "Ta soundboard vient d'être mise à jour, tes sons et réglages sont gardés. À essayer :"
+    : "Les nouveautés de ta version :";
+  const list = $(".news-list", dlgNews);
+  list.replaceChildren(...items.slice(0, NEWS_SHOWN).map(newsItem));
+  const more = $(".news-more", dlgNews);
+  const rest = items.slice(NEWS_SHOWN);
+  more.hidden = !rest.length;
+  more.textContent = rest.length > 1 ? `Voir les ${rest.length} autres` : "Voir l'autre";
+  more.onclick = () => {
+    list.append(...rest.map(newsItem));
+    more.hidden = true;
+  };
+  if (!dlgNews.open) dlgNews.showModal();
+}
+
+const newerThan = (a, b) => {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+
+/** Au lancement : la fenêtre s'ouvre une fois, juste après une mise à jour. */
+function newsAfterUpdate() {
+  const v = state.version;
+  let seen = null;
+  try {
+    seen = localStorage.getItem(SEEN_KEY);
+    localStorage.setItem(SEEN_KEY, v);
+  } catch {
+    return;
+  }
+  // Première installation : l'assistant passe d'abord, rien n'est « nouveau ».
+  if (!v || !state.config.settings.setup_done || seen === v) return;
+  if (seen && !newerThan(v, seen)) return;
+  showNews(v, true);
+}
+
+$('[data-action="news"]', dlgSettings).addEventListener("click", () => showNews(state.version, false));
 
 // ---------- Démarrage ----------
 
 (async () => {
   render(await invoke("get_state"));
   if (!state.config.settings.setup_done) openWizard();
+  newsAfterUpdate();
   migratePlayCounts();
   checkUpdate();
 })();

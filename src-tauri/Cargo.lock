@@ -4761,9 +4761,10 @@ dependencies = [
 
 [[package]]
 name = "soundboard"
-version = "3.8.0"
+version = "3.9.0"
 dependencies = [
  "deep_filter",
+ "libloading 0.8.9",
  "local-ip-address",
  "ndarray",
  "nnnoiseless",

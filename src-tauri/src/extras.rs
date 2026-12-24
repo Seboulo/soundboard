@@ -115,6 +115,7 @@ pub fn start(app: &AppHandle) {
     }
     replay::start_discord_capture();
     crate::arrival::start(app);
+    crate::magic_watch::start(app);
     start_room(app);
     // Packs : les potes relisent les liens, celui qui partage tient ses
     // fichiers à jour.

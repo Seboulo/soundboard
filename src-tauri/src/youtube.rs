@@ -118,7 +118,7 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn fetch(url: &str, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn fetch(url: &str, max: usize) -> Result<Vec<u8>, String> {
     let mut res = client()?
         .get(url)
         .send()
@@ -143,7 +143,7 @@ pub fn expected_hash(sums: &str, file: &str) -> Option<String> {
     })
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

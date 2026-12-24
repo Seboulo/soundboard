@@ -1,6 +1,9 @@
 // Essaie les gestes de l'interface avec un faux Tauri qui garde un état (sons,
 // onglets, réglages) : volume du menu, sélection, barre « En cours », raccourci
-// repris, recherche dans les réglages, onglets, liens en nombre, sons des potes.
+// repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
+// « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
+// à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
+// (VB-Cable repéré seul, test du micro), invitation au salon.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -36,14 +39,26 @@ function fakeApp() {
     ],
   };
   window.app = app;
+  // Fenêtre « Quoi de neuf » déjà vue, sauf dans l'essai qui la teste.
+  if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
-  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
   app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
   const cmds = {
     room_status: () => ({ on: true, connected: true, members: [{ id: 'm', name: 'Max', gift: true }, { id: 'l', name: 'Léa', gift: true }], target: null }),
+    whats_new: () => 'Télécharge ci-dessous.\n\nNouveautés de la 3.8.0 :\n- Appli Android : installe « Soundboard.apk » (ci-dessous).\n- Deux\n- Trois\n- Quatre\n- Cinq\n- Six\n\nNouveautés de la 3.7.0 :\n- Vieux\n',
+    run_diagnostics: () => [
+      { status: 'ok', title: 'VB-Cable est installé', detail: '' },
+      { status: 'ok', title: 'Casque', detail: '48000 Hz' },
+      { status: app.micBroken ? 'error' : 'ok', title: app.micBroken ? 'Micro introuvable' : 'Micro', detail: '', action: app.micBroken ? 'settings:mic' : null },
+      { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
+      { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
+      { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
+    ],
+    magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -78,7 +93,7 @@ function fakeApp() {
     search_online: () => [{ name: 'Vine boom', url: 'u1' }, { name: 'Sad trombone', url: 'u2' }],
     add_from_url: async ({ url }) => {
       app.now = (app.now ?? 0) + 1; app.most = Math.max(app.most ?? 0, app.now);
-      await new Promise((r) => setTimeout(r, url.includes('lent') ? 1500 : 150));
+      await new Promise((r) => setTimeout(r, url.includes('lent') ? 4000 : 150));
       app.now--;
       if (url.includes('casse')) throw 'ce lien ne mène pas à un fichier audio';
       add('u' + ++app.links, url.replace(/.*\/|\..*/g, ''));
@@ -305,10 +320,12 @@ function fakeApp() {
       await p.fill('#link-form textarea', 'https://x.fr/un.mp3 https://x.fr/lent.mp3 https://x.fr/trois.mp3');
       await p.click('#link-form button');
       await p.waitForFunction(() => /2 sur 3/.test(document.querySelector('.import-label').textContent));
+      // Le lien lent dure 4 s : de quoi cliquer sur ✕ même quand la machine des
+      // essais est chargée (1,5 s ne suffisait pas toujours).
       await p.click('.import-cancel');
       await p.waitForSelector('#dlg-added[open]');
       assert.match(await p.textContent('#dlg-added h2'), /Son ajouté/);
-      await p.waitForTimeout(1800);
+      await p.waitForTimeout(4500);
       assert.strictEqual((await config()).sounds.some((s) => s.name === 'trois'), false);
     }),
     test('8. onglet choisi dans la fenêtre « En ligne », et nouvel onglet', async ({ p, config, shot }) => {
@@ -378,6 +395,169 @@ function fakeApp() {
       await shot('volume-potes');
       await slide('#block-list .friend-row:has-text("Tom") input', 1);
       await eventually(async () => (await config()).settings.friend_volumes.length === 1, '100 % : retiré de la liste');
+    }),
+    test('12. « Quoi de neuf » une fois après une mise à jour', async ({ p, shot }) => {
+      assert.strictEqual(await p.isVisible('#dlg-news'), false, 'pas sans mise à jour');
+      await p.evaluate(() => localStorage.setItem('soundboard.seenVersion', '3.7.0'));
+      await p.reload();
+      await p.waitForSelector('#dlg-news[open]');
+      assert.match(await p.textContent('#dlg-news h2'), /3\.8\.0/);
+      const items = () => p.$$eval('#dlg-news li', (l) => l.map((x) => x.textContent));
+      assert.deepStrictEqual(await items(), ['Appli Android : installe « Soundboard.apk ».', 'Deux', 'Trois', 'Quatre']);
+      await shot('quoi-de-neuf');
+      await p.click('#dlg-news >> text=Voir les 2 autres');
+      assert.strictEqual((await items()).length, 6);
+      await p.click('#dlg-news >> text=C\'est noté');
+      await p.reload();
+      await p.waitForSelector('#grid .pad');
+      await p.waitForTimeout(300);
+      assert.strictEqual(await p.isVisible('#dlg-news'), false, 'une seule fois');
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.$eval('#update-status', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('quoi-de-neuf-reglages');
+      await p.click('#dlg-settings [data-action="news"]');
+      await p.waitForSelector('#dlg-news[open]');
+      assert.match(await p.textContent('#dlg-news .ask-text'), /de ta version/);
+    }),
+    test('13. faire le tri des sons jamais joués, puis Annuler', async ({ p, config, shot }) => {
+      await p.evaluate(() => { window.app.find('a').plays = 4; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click('#btn-stats');
+      const chips = () => p.$$eval('#stats-never .chip', (l) => l.map((x) => x.textContent));
+      assert.strictEqual((await chips()).length, 5);
+      await p.click('#dlg-stats >> text=Faire le tri');
+      await p.click('#stats-never .chip >> text=Airhorn');
+      await p.click('#stats-never .chip >> text=Victoire');
+      assert.strictEqual(await p.textContent('#dlg-stats [data-action="tidy-delete"]'), 'Supprimer 2 sons');
+      await shot('faire-le-tri');
+      await p.click('#dlg-stats [data-action="tidy-delete"]');
+      await p.click('#dlg-ask button.danger');
+      await p.waitForFunction(() => window.app.config.sounds.length === 4);
+      assert.deepStrictEqual((await config()).sounds.map((s) => s.id), ['a', 'c', 'e', 'f']);
+      assert.match(await p.textContent('#stats-tidy-msg'), /2 sons supprimés/);
+      assert.strictEqual((await chips()).length, 3);
+      await p.click('#stats-tidy-msg >> text=Annuler');
+      await p.waitForFunction(() => window.app.config.sounds.length === 6);
+      assert.strictEqual((await chips()).length, 5);
+      assert.strictEqual(await p.isVisible('#stats-tidy'), false);
+      // Tout cocher / décocher.
+      await p.click('#dlg-stats >> text=Faire le tri');
+      await p.click('#dlg-stats >> text=Tout cocher');
+      assert.strictEqual(await p.textContent('#dlg-stats [data-action="tidy-delete"]'), 'Supprimer 5 sons');
+      await p.click('#dlg-stats >> text=Tout décocher');
+      assert.strictEqual(await p.isDisabled('#dlg-stats [data-action="tidy-delete"]'), true);
+    }),
+    test('14. fin de l\'assistant : vérification avec le Diagnostic', async ({ p, config, calls, shot }) => {
+      await p.evaluate(() => { window.app.micBroken = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      await p.click('#dlg-wizard [data-action="verify"]');
+      await p.waitForSelector('#dlg-wizard [data-step="4"]:not([hidden]) .check');
+      assert.strictEqual((await config()).settings.setup_done, true, 'choix enregistrés avant la vérification');
+      assert.match(await p.textContent('#dlg-wizard [data-verdict]'), /2 points à régler/);
+      const rows = () => p.$$eval('#dlg-wizard [data-checks] .check b', (l) => l.map((x) => x.textContent));
+      // Les problèmes, puis les points qui vont bien en une ligne ; ni l'info déjà dite à l'étape 3, ni « Écouter ».
+      assert.deepStrictEqual(await rows(), ['Micro introuvable', "Discord n'est pas lancé", '2 points vérifiés']);
+      await shot('assistant-verification');
+      await p.evaluate(() => { window.app.micBroken = false; });
+      await p.click('#dlg-wizard [data-action="verify-again"]');
+      await p.waitForFunction(() => document.querySelector('#dlg-wizard [data-checks] .check b')?.textContent === "Discord n'est pas lancé");
+      assert.deepStrictEqual(await rows(), ["Discord n'est pas lancé", '3 points vérifiés']);
+      assert.strictEqual((await calls('run_diagnostics')).length, 2);
+      // « Régler » ferme l'assistant et ouvre le bon réglage.
+      await p.evaluate(() => { window.app.micBroken = true; });
+      await p.click('#dlg-wizard [data-action="verify-again"]');
+      await p.waitForFunction(() => document.querySelector('#dlg-wizard [data-checks] .check button'));
+      await p.click('#dlg-wizard [data-checks] .check button');
+      await p.waitForSelector('#dlg-settings[open]');
+      assert.strictEqual(await p.isVisible('#dlg-wizard'), false);
+      assert.strictEqual(await p.isVisible('#dlg-settings [data-pane="mic"]'), true);
+    }),
+    test('15. raccourcis de la fenêtre dans Réglages > Raccourcis', async ({ p, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=keys]');
+      const names = await p.$$eval('.window-keys .set-row b', (l) => l.map((x) => x.textContent));
+      assert.ok(names.includes('Chercher un son') && names.includes('Modifier le son choisi'), names.join(', '));
+      await p.$eval('.window-keys', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('raccourcis-fenetre');
+      // On les retrouve avec la recherche des réglages.
+      await p.fill('#set-search', 'onglet suivant');
+      assert.match(await p.textContent('#set-results'), /Onglet suivant/);
+    }),
+    test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
+      await p.evaluate(() => { window.app.noCable = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      assert.match(await p.textContent('#dlg-wizard [data-cable]'), /pas encore détecté/);
+      await p.evaluate(() => { window.app.noCable = false; });
+      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      assert.deepStrictEqual((await calls('set_meter')).at(-1), { on: true });
+      assert.match(await p.textContent('#dlg-wizard [data-wizard-meter] [data-state]'), /Parle/);
+      await p.evaluate(() => window.app.emit('mic-level', { level: 0.4, voice: 0.3, open: true }));
+      assert.match(await p.textContent('#dlg-wizard [data-wizard-meter] [data-state]'), /Ton micro marche/);
+      await p.keyboard.press('Escape');
+      // L'évènement « close » arrive juste après la fermeture : on l'attend.
+      await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
+      assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
+    }),
+    test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
+      const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
+      assert.match(text, /releases\/latest/);
+      assert.strictEqual(await p.evaluate((t) => invitedCode(t), text), 'WXYZ-2345-6789');
+      await p.evaluate((t) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t);
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+      }, text);
+      await p.waitForSelector('#dlg-ask[open]');
+      assert.match(await p.textContent('#dlg-ask'), /WXYZ-2345-6789/);
+      await p.click('#dlg-ask button.primary');
+      await p.waitForFunction(() => window.app.config.settings.room_code === 'WXYZ-2345-6789');
+      assert.strictEqual((await config()).sounds.length, 6, 'pas pris pour un lien de son');
+      // Collée dans le champ du code : seul le code reste.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=friends]');
+      await p.fill('#dlg-settings [name=room_code]', '');
+      await p.focus('#dlg-settings [name=room_code]');
+      await p.evaluate((t) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t.replace('WXYZ', 'QQQQ'));
+        document.querySelector('#dlg-settings [name=room_code]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, text);
+      assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
+      await shot('invitation');
+    }),
+    test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=mic]');
+      await p.check('[name=magic_words]');
+      await p.evaluate(() => window.app.emit('magic-status', { state: 'on', text: "J'écoute ton micro : 1 mot magique.", unknown: ['blablouf'] }));
+      assert.match(await p.textContent('#magic-status'), /1 mot magique.*« blablouf »/);
+      await p.$eval('#magic-status', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('mot-magique-reglage');
+      await p.click('#dlg-settings button[value=save]');
+      await eventually(async () => (await config()).settings.magic_words === true, 'réglage enregistré');
+      await p.evaluate(() => window.app.emit('snapshot', window.app.snapshot()));
+      await p.click(pad('b'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Modifier…');
+      await p.fill('#dlg-sound [name=magic_word]', 'Blablouf');
+      assert.match(await p.textContent('#magic-word-hint'), /ne connaît pas « blablouf »/);
+      await p.evaluate(() => { window.app.find('a').magic_word = "C'est l’heure"; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.fill('#dlg-sound [name=magic_word]', "c'est L'heure !");
+      assert.match(await p.textContent('#magic-word-hint'), /« Bruh » a déjà ce mot magique/);
+      await p.fill('#dlg-sound [name=magic_word]', '  Klaxon ');
+      assert.match(await p.textContent('#magic-word-hint'), /ne dis jamais/);
+      await p.$eval('#dlg-sound [name=magic_word]', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('mot-magique-son');
+      await p.click('#dlg-sound button[value=save]');
+      await eventually(async () => (await sound('b')).magic_word === 'Klaxon', 'mot enregistré');
+      await p.evaluate(() => window.app.emit('magic-heard', { word: 'Klaxon', name: 'Airhorn' }));
+      assert.match(await toast(), /🪄 « Klaxon » : Airhorn/);
     }),
   ]);
   await browser.close();

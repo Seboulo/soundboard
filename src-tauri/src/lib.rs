@@ -25,10 +25,12 @@ mod share;
 mod tts;
 mod clip;
 mod keyhook;
+mod magic;
+mod magic_watch;
 mod winpos;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
-use config::{Config, Settings, Sound};
+use config::{Config, Scheduled, Settings, Sound};
 use online::{OnlineSound, UpdateInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -999,6 +1001,72 @@ fn start_surprise(app: &AppHandle) {
     });
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Au-delà de ce retard (PC en veille, appli fermée), un son programmé ne
+/// part plus : il tomberait n'importe quand.
+const SCHEDULE_LATE_MS: u64 = 2 * 60 * 1000;
+
+/// Retire de la liste les sons programmés arrivés à l'heure. Rend ceux qui
+/// doivent partir maintenant ; ceux trop en retard sont juste oubliés.
+fn take_due(list: &mut Vec<Scheduled>, now: u64) -> (Vec<Scheduled>, bool) {
+    let before = list.len();
+    let mut due = Vec::new();
+    list.retain(|s| {
+        if s.at_ms > now {
+            return true;
+        }
+        if now - s.at_ms <= SCHEDULE_LATE_MS {
+            due.push(s.clone());
+        }
+        false
+    });
+    (due, list.len() != before)
+}
+
+/// Sons programmés : on regarde l'heure quatre fois par seconde, pour
+/// partir pile à l'heure (minuit au Nouvel An), même fenêtre fermée.
+fn watch_schedule(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let state = app.state::<AppState>();
+        let due = {
+            let mut config = state.config.lock_ok();
+            if config.settings.scheduled.is_empty() {
+                continue;
+            }
+            let (due, changed) = take_due(&mut config.settings.scheduled, now_ms());
+            if !changed {
+                continue;
+            }
+            let _ = state.save(&config);
+            due.into_iter()
+                .filter_map(|d| config.sounds.iter().find(|s| s.id == d.sound_id).cloned())
+                .collect::<Vec<_>>()
+        };
+        for sound in due {
+            if !sound.path.exists() {
+                continue;
+            }
+            // Déjà en train de jouer : on le relance au début, sinon le
+            // clic « bascule » l'arrêterait.
+            if state.playing_ids.lock_ok().contains(&sound.id) {
+                state.audio.stop(&sound.id);
+            }
+            note_play(&state, &sound);
+            state.audio.toggle_detached(play_request(&state, &sound));
+            let _ = app.emit("sound-triggered", &sound.id);
+            let _ = app.emit("scheduled-played", &sound.name);
+        }
+        let _ = app.emit("snapshot", state.snapshot());
+    });
+}
+
 const MAX_SOUND_FILE: u64 = 200 * 1024 * 1024;
 
 fn import_file(src: &Path, sounds_dir: &Path, color_index: usize) -> Result<Sound, String> {
@@ -1237,6 +1305,10 @@ fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound, take_hotke
         existing.favorite = sound.favorite;
         existing.keep_playing = sound.keep_playing;
         existing.background = sound.background;
+        existing.magic_word = sound
+            .magic_word
+            .map(|w| w.trim().chars().take(40).collect::<String>())
+            .filter(|w| !w.is_empty());
         existing.fx = sound.fx.sanitized();
         let total = existing.analysis.map(|a| a.duration_ms).unwrap_or(u64::MAX);
         existing.start_ms = sound.start_ms.min(total);
@@ -1506,6 +1578,12 @@ fn take_sounds(sounds: &mut Vec<Sound>, ids: &[String]) -> Vec<(Sound, usize)> {
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(sounds).into_iter().enumerate().partition(|(_, s)| ids.contains(&s.id));
     *sounds = kept.into_iter().map(|(_, s)| s).collect();
     gone.into_iter().map(|(i, s)| (s, i)).collect()
+}
+
+/// Texte de NOUVEAUTES.md, pour la fenêtre « Quoi de neuf » après une mise à jour.
+#[tauri::command]
+fn whats_new() -> &'static str {
+    include_str!("../../NOUVEAUTES.md")
 }
 
 /// Remet les derniers sons supprimés à leur place (bouton « Annuler »).
@@ -2115,6 +2193,10 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // la copie de l'interface peut être en retard et les débloquait.
         settings.room_blocked = config.settings.room_blocked.clone();
         settings.friend_volumes = config.settings.friend_volumes.clone();
+        // Les sons programmés changent par leurs propres commandes (et
+        // disparaissent quand ils sont partis) : la copie de l'interface
+        // les ferait revenir.
+        settings.scheduled = config.settings.scheduled.clone();
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);
@@ -2737,6 +2819,38 @@ async fn play_random(app: AppHandle, category: Option<String>) -> Result<Option<
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Programme un son pour qu'il parte tout seul à `at_ms` (une seule fois).
+#[tauri::command]
+fn schedule_sound(app: AppHandle, sound_id: String, at_ms: u64) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    if at_ms <= now_ms() {
+        return Err("Cette heure est déjà passée.".into());
+    }
+    {
+        let mut config = state.config.lock_ok();
+        if !config.sounds.iter().any(|s| s.id == sound_id) {
+            return Err("son introuvable".into());
+        }
+        let list = &mut config.settings.scheduled;
+        list.push(Scheduled { id: uuid::Uuid::new_v4().to_string(), sound_id, at_ms });
+        list.sort_by_key(|s| s.at_ms);
+        state.save(&config)?;
+    }
+    Ok(state.snapshot())
+}
+
+/// Annule un son programmé.
+#[tauri::command]
+fn unschedule_sound(app: AppHandle, id: String) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    {
+        let mut config = state.config.lock_ok();
+        config.settings.scheduled.retain(|s| s.id != id);
+        state.save(&config)?;
+    }
+    Ok(state.snapshot())
 }
 
 /// Allume ou éteint le mode Surprise.
@@ -3371,6 +3485,7 @@ pub fn run() {
             app.manage(state);
             let handle = app.handle().clone();
             keyhook::start(move |id| on_hotkey(&handle, id));
+            watch_schedule(app.handle().clone());
             register_hotkeys(app.handle());
             // Ouvrir le casque, le câble et le micro (et charger le
             // débruiteur) prend du temps : la fenêtre s'affiche sans attendre.
@@ -3435,6 +3550,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            whats_new,
+            magic_watch::magic_status,
             refresh_devices,
             add_sounds,
             pick_sounds,
@@ -3490,6 +3607,8 @@ pub fn run() {
             spotify_query,
             play_random,
             set_surprise,
+            schedule_sound,
+            unschedule_sound,
             set_meter,
             check_update,
             install_update,
@@ -3558,7 +3677,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{old_sound_entries, orphan_files, surprise_delay, take_sounds, Sound, SoundPatch};
+    use super::{old_sound_entries, orphan_files, surprise_delay, take_due, take_sounds, Scheduled, Sound, SoundPatch};
     use crate::config::Config;
     use std::fs;
 
@@ -3652,6 +3771,18 @@ mod tests {
         patch(r##"{"id":"a","emoji":"","category":"","color":"#4dabf7","favorite":true}"##).apply(&mut s);
         assert_eq!((s.emoji, s.category, s.color.as_str(), s.favorite), (None, None, "#4dabf7", true));
         assert_eq!(s.hotkey.as_deref(), Some("F5"));
+    }
+
+    #[test]
+    fn take_due_plays_on_time_and_forgets_late_ones() {
+        let at = |id: &str, at_ms| Scheduled { id: id.into(), sound_id: "s".into(), at_ms };
+        let mut list = vec![at("late", 1_000), at("now", 500_000), at("later", 900_000)];
+        let (due, changed) = take_due(&mut list, 500_100);
+        assert!(changed);
+        assert_eq!(due.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["now"]);
+        assert_eq!(list.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["later"]);
+        let (due, changed) = take_due(&mut list, 600_000);
+        assert!(due.is_empty() && !changed);
     }
 
     #[test]

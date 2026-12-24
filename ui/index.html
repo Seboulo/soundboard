@@ -76,6 +76,7 @@
     </div>
     <button id="btn-random" type="button" title="Jouer un son au hasard de cet onglet"><svg class="ico"><use href="#i-shuffle"/></svg><span class="lbl">Au hasard</span></button>
     <button id="surprise-toggle" type="button" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
+    <button id="schedule-pill" type="button" class="on" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span class="lbl"></span></button>
     <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Stop</span></button>
     <div class="spacer"></div>
     <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
@@ -177,7 +178,8 @@
       <ol class="start-steps">
         <li data-step="cable"><span class="mark"></span><span class="txt"><b>Installer le micro virtuel</b><small>Pour que Discord entende les sons.</small></span><button type="button" data-action="start-wizard">Assistant</button></li>
         <li data-step="discord"><span class="mark"></span><span class="txt"><b>Régler Discord</b><small>Choisir « CABLE Output » comme micro.</small></span><button type="button" data-action="start-wizard">Assistant</button></li>
-        <li data-step="sound"><span class="mark"></span><span class="txt"><b>Ajouter ton premier son</b><small>Glisse des fichiers audio dans la fenêtre, ou :</small></span><span class="start-btns"><button type="button" class="primary" data-action="start-add">Ajouter des sons</button><button type="button" data-action="start-online">En ligne</button><button type="button" data-action="start-import">Pack .zip</button></span></li>
+        <li data-step="sound"><span class="mark"></span><span class="txt"><b>Ajouter ton premier son</b><small>Glisse des fichiers audio dans la fenêtre, colle un lien YouTube, TikTok ou Instagram (Ctrl + V), ou :</small></span><span class="start-btns"><button type="button" class="primary" data-action="start-add">Ajouter des sons</button><button type="button" data-action="start-online">En ligne</button><button type="button" data-action="start-import">Pack .zip</button><button type="button" data-action="start-follow">Pack d'un pote</button></span></li>
+        <li data-step="room"><span class="mark"></span><span class="txt"><b>Rejoindre tes potes</b><small>Colle ici l'invitation qu'un pote t'a envoyée (Ctrl + V), ou entre son code.</small></span><button type="button" data-action="start-room">Code du salon</button></li>
       </ol>
     </div>
     <!-- Onglet « Envoyer » : un extrait sur l'écran d'un pote, en 3 étapes -->
@@ -431,6 +433,10 @@
         <input name="hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche">
       </label>
             <p class="hint">Astuce : le pavé numérique (Num 1, Num 2…) ou F13–F24 évitent les conflits avec les jeux. Retour arrière pour effacer.</p>
+            <label>Mot magique
+              <input name="magic_word" maxlength="40" placeholder="Ex. : banane, c'est la fête" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="hint" id="magic-word-hint"></p>
             <label class="set-row"><span class="txt"><b>Jouer en boucle</b><small>Avec un fondu au début et à la fin. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="looping" type="checkbox" class="switch"></label>
             <label class="set-row"><span class="txt"><b>Ne jamais être coupé par les autres sons</b><small>Les autres sons se jouent par-dessus.</small></span><input name="keep_playing" type="checkbox" class="switch"></label>
             <label class="set-row"><span class="txt"><b>Musique de fond</b><small>Plus bas que les autres sons, en boucle, et encore plus bas quand tu parles. Clique à nouveau sur le son pour l'arrêter.</small></span><input name="background" type="checkbox" class="switch"></label>
@@ -630,6 +636,11 @@
           </div>
           <p class="advanced hint">Ces filtres ne touchent que ton micro, jamais les sons. En automatique, laisse-lui quelques secondes pour apprendre ta pièce. En manuel : début des phrases coupé, baisse le seuil (le petit trait) ; bruits qui passent, monte-le. L'indicateur montre les réglages enregistrés.</p>
           </div>
+          <h3>Mot magique</h3>
+          <div class="set-card">
+          <label class="set-row"><span class="txt"><b>🪄 Lancer un son en disant son mot magique</b><small>Tu dis le mot au micro et le son part. Tout se passe sur ton PC, rien n'est enregistré ni envoyé. Le mot se choisit dans le crayon de chaque son. La première fois, l'appli télécharge la reconnaissance vocale (environ 55 Mo).</small></span><input name="magic_words" type="checkbox" class="switch"></label>
+          <p class="hint" id="magic-status"></p>
+          </div>
         </section>
         <section data-pane="keys" hidden>
           <h3>Raccourcis globaux</h3>
@@ -641,13 +652,27 @@
           <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
           <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (✎ sur le son). Retour arrière efface un raccourci.</p>
+          <h3>Dans la fenêtre</h3>
+          <div class="set-card window-keys">
+          <div class="set-row"><span class="txt"><b>Chercher un son</b><small>Ou tape une lettre n'importe où dans la fenêtre.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Ajouter des sons</b><small>Un lien copié (YouTube, Instagram…) s'ajoute avec Ctrl + V.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Onglet suivant / précédent</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Tab</kbd> / <kbd>Ctrl</kbd> + <kbd>Maj</kbd> + <kbd>Tab</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Arrêter les sons</b><small>Quand rien d'autre n'est ouvert.</small></span><span class="keys"><kbd>Échap</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Passer d'un son à l'autre</b><small>Entrée ou Espace joue le son choisi.</small></span><span class="keys"><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Modifier le son choisi</b></span><span class="keys"><kbd>F2</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Supprimer le son choisi</b><small>L'appli demande avant, et « Annuler » reste possible.</small></span><span class="keys"><kbd>Suppr</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Choisir plusieurs sons</b><small>Échap pour tout désélectionner.</small></span><span class="keys"><kbd>Ctrl</kbd> + clic</span></div>
+          <div class="set-row"><span class="txt"><b>Annuler / rétablir dans la fiche d'un son</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Agrandir / réduire la fenêtre</b><small>Ctrl + 0 remet la taille normale.</small></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>Ctrl</kbd> + <kbd>−</kbd></span></div>
+          <div class="set-row"><span class="txt"><b>Réglages</b></span><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></div>
+          </div>
         </section>
         <section data-pane="friends" hidden>
           <h3>Salon entre potes</h3>
           <div class="set-card">
             <p class="hint">Avec le même code, tes potes peuvent jouer un de leurs sons chez toi (il part dans Discord par ton micro), et toi chez eux. Choisis chez qui jouer avec le bouton « Salon » en bas à gauche.</p>
             <label class="set-field">Code du salon
-              <span class="room-code-row"><input name="room_code" autocomplete="off" spellcheck="false" placeholder="Pas encore de code"><button type="button" data-action="room-new">Créer un code</button><button type="button" data-action="room-copy">Copier</button></span>
+              <span class="room-code-row"><input name="room_code" autocomplete="off" spellcheck="false" placeholder="Pas encore de code"><button type="button" data-action="room-new">Créer un code</button><button type="button" data-action="room-copy" title="Copie un message avec le lien de l'appli et ce code, à coller à tes potes dans Discord">Copier l'invitation</button></span>
             </label>
             <label class="set-field">Ton nom dans le salon
               <input name="room_name" maxlength="32" autocomplete="off" placeholder="Ton pseudo">
@@ -729,7 +754,7 @@
           </div>
           <h3>Aide</h3>
           <div class="set-card">
-            <div class="set-row"><span class="txt"><b>Mises à jour</b><small id="update-status">Version actuelle : …</small></span><button type="button" data-action="check-update">Rechercher</button></div>
+            <div class="set-row"><span class="txt"><b>Mises à jour</b><small id="update-status">Version actuelle : …</small></span><button type="button" data-action="news">Quoi de neuf</button><button type="button" data-action="check-update">Rechercher</button></div>
             <div class="set-row"><span class="txt"><b>Diagnostic</b><small>Vérifie VB-Cable, le micro, Discord et les raccourcis, et te dit quoi régler.</small></span><button type="button" data-action="diagnose-settings">Lancer</button></div>
             <div class="set-row"><span class="txt"><b>Assistant de configuration</b><small>VB-Cable, réglages de Discord, test du micro.</small></span><button type="button" data-action="wizard">Revoir l'assistant</button></div>
           </div>
@@ -795,6 +820,28 @@
         <button type="button" class="primary" data-action="close">Fermer</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- Sons programmés -->
+  <dialog id="dlg-schedule">
+    <form class="form" method="dialog">
+      <h2>Programmer un son</h2>
+      <p class="hint">Le son part tout seul vers Discord à l'heure choisie, une seule fois. Laisse l'appli ouverte (près de l'horloge, ça suffit) et le PC allumé.</p>
+      <div id="schedule-new">
+        <div class="set-row"><span class="txt"><b id="schedule-sound"></b><small id="schedule-when"></small></span>
+          <span class="schedule-at"><input name="date" type="date" required> à <input name="time" type="time" step="1" required></span></div>
+        <div class="schedule-quick"><button type="button" class="ghost" data-at="newyear">Minuit au Nouvel An</button><button type="button" class="ghost" data-at="midnight">Ce soir à minuit</button><button type="button" class="ghost" data-at="5">Dans 5 min</button></div>
+      </div>
+      <div id="schedule-list-wrap">
+        <div class="surprise-head"><b>Déjà programmés</b></div>
+        <div id="schedule-list" class="surprise-list"></div>
+      </div>
+      <div class="actions">
+        <div class="spacer"></div>
+        <button type="button" data-action="cancel">Fermer</button>
+        <button type="submit" class="primary" value="save">Programmer</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Mode Surprise -->
@@ -948,6 +995,17 @@
       </div>
     </div>
   </dialog>
+  <!-- Quoi de neuf (après une mise à jour, ou depuis Réglages) -->
+  <dialog id="dlg-news" class="ask news">
+    <form class="form" method="dialog">
+      <h2></h2>
+      <p class="ask-text"></p>
+      <ul class="news-list"></ul>
+      <button type="button" class="ghost stats-link news-more" hidden></button>
+      <div class="actions"><button type="submit" class="primary" value="ok" autofocus>C'est noté</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-ask" class="ask">
     <form class="form" method="dialog">
       <h2></h2>
@@ -964,8 +1022,18 @@
       <div id="stats-tiles" class="stat-tiles"></div>
       <h3 class="stats-h">Les plus joués</h3>
       <div id="stats-top" class="stats-top"></div>
-      <h3 class="stats-h">Jamais joués <span id="stats-never-count" class="muted"></span></h3>
+      <div class="stats-h-row">
+        <h3 class="stats-h">Jamais joués <span id="stats-never-count" class="muted"></span></h3>
+        <button type="button" class="ghost stats-link" data-action="tidy" hidden>Faire le tri</button>
+      </div>
       <div id="stats-never" class="stats-chips"></div>
+      <div id="stats-tidy" class="stats-tidy" hidden>
+        <span id="stats-tidy-msg"></span>
+        <div class="spacer"></div>
+        <button type="button" data-action="tidy-all">Tout cocher</button>
+        <button type="button" data-action="tidy-done">Terminer</button>
+        <button type="button" class="danger" data-action="tidy-delete" disabled>Supprimer</button>
+      </div>
       <h3 class="stats-h">Par onglet</h3>
       <div id="stats-cats" class="stats-top"></div>
       <div class="actions">
@@ -1003,6 +1071,10 @@
         <label>Ton micro
           <select name="mic_device"></select>
         </label>
+        <div class="meter wizard-meter" data-wizard-meter>
+          <div class="meter-row"><span>Niveau</span><div class="bar"><div class="fill" data-level></div></div></div>
+          <div class="meter-state" data-state>Parle : la barre doit bouger.</div>
+        </div>
         <p class="hint">Ta voix passera par l'app, puis dans Discord avec les sons.</p>
         <div class="actions">
           <button type="button" data-prev>Retour</button>
@@ -1020,9 +1092,20 @@
           <li><b>Atténuation : 0 %</b><small>Sinon Discord baisse les sons dès que quelqu'un parle. Pareil dans Windows : Panneau de configuration → Son → Communications → « Ne rien faire ».</small></li>
           <li><b>Détection de la voix : sensibilité manuelle, curseur presque tout à gauche</b><small>Pour que les sons passent même quand tu ne parles pas.</small></li>
         </ol>
+        <div class="actions">
+          <button type="button" data-prev>Retour</button>
+          <div class="spacer"></div>
+          <button type="button" class="primary" data-action="verify">Vérifier</button>
+        </div>
+      </section>
+      <section data-step="4" hidden>
+        <h2>4. Vérifier</h2>
+        <p class="wizard-verdict" data-verdict></p>
+        <div class="checks" data-checks></div>
         <p class="hint">Tu peux revenir à cet assistant à tout moment depuis les réglages.</p>
         <div class="actions">
           <button type="button" data-prev>Retour</button>
+          <button type="button" data-action="verify-again">Vérifier à nouveau</button>
           <div class="spacer"></div>
           <button type="button" class="primary" data-action="finish">C'est parti</button>
         </div>

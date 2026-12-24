@@ -991,6 +991,14 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .stat-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .stats-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--muted); max-height: 110px; overflow-y: auto; }
 .stats-chips .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; box-shadow: none; }
+.stats-chips.tidy { max-height: 180px; }
+.stats-chips.tidy .chip::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid var(--muted); border-radius: 3px; }
+.stats-chips .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); border-color: var(--danger); color: var(--text); }
+.stats-chips .chip[aria-pressed="true"]::before { background: var(--danger); border-color: var(--danger); }
+.stats-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+button.ghost.stats-link { padding: 2px 6px; font-size: 13px; color: var(--accent); }
+.stats-tidy { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); }
+.stats-tidy[hidden] { display: none; }
 @media (max-width: 640px) { .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Focus clavier visible partout (Tab), invisible à la souris. */
@@ -1179,7 +1187,7 @@ dialog { border-radius: 18px; }
 }
 
 /* Écran vide : premiers pas */
-.start-steps { list-style: none; margin: 18px auto 0; padding: 0; width: min(460px, 100%); display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.start-steps { list-style: none; margin: 18px auto 0; padding: 0; width: min(540px, 100%); display: flex; flex-direction: column; gap: 8px; text-align: left; }
 .start-steps li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
 .start-steps .mark { width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--panel-2); color: var(--text); font-weight: 600; font-size: 13px; }
 .start-steps li.done .mark { background: var(--ok); color: #fff; }
@@ -1253,6 +1261,13 @@ dialog { border-radius: 18px; }
 .surprise-list input { width: auto; margin: 0; flex-shrink: 0; }
 .surprise-list .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .surprise-list .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--pad-color, var(--accent)); }
+.schedule-at { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; flex-shrink: 0; }
+.schedule-at input { width: auto; }
+.schedule-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.schedule-quick button { font-size: 12.5px; padding: 4px 10px; box-shadow: none; }
+.surprise-list .sched-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; font-size: 13.5px; }
+.surprise-list .sched-row .when { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.surprise-list .sched-row button { padding: 2px 6px; box-shadow: none; }
 
 /* ---------- Ergonomie 1.7 ---------- */
 
@@ -1416,6 +1431,7 @@ details.fx:not([open]) { gap: 0; }
 /* App vide : la barre des onglets n'a rien d'utile (l'import est proposé au centre). */
 body.no-sounds .tabbar { display: none; }
 li:has(> .start-btns) { flex-wrap: wrap; }
+.start-btns { flex-wrap: wrap; }
 .start-btns { display: flex; gap: 6px; flex-basis: 100%; padding-left: 38px; }
 .start-btns button { white-space: nowrap; }
 
@@ -2021,6 +2037,10 @@ body.send-mode .tabbar > .view-title { visibility: visible !important; }
 .topbar #surprise-toggle.on .lbl { display: inline; }
 @media (max-width: 760px) { .topbar #surprise-toggle.on { width: 36px; padding: 0; } .topbar #surprise-toggle.on .lbl { display: none; } }
 #surprise-toggle .dice { width: 18px; height: 18px; }
+/* Sons programmés : visible seulement quand il y en a, comme Surprise activée. */
+.topbar #schedule-pill { width: auto; padding: 0 12px; gap: 6px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.topbar #schedule-pill[hidden] { display: none; }
+@media (max-width: 760px) { .topbar #schedule-pill { width: 36px; padding: 0; justify-content: center; } .topbar #schedule-pill .lbl { display: none; } }
 
 /* Taille des pads : une petite et une grande grille de part et d'autre du curseur. */
 .tabbar .size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -2047,6 +2067,21 @@ dialog.ask { width: min(420px, calc(100vw - 32px)); }
 dialog.ask h2 { margin: 0 0 6px; font-size: 17px; }
 dialog.ask .ask-text { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
 dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+dialog.news { width: min(480px, calc(100vw - 32px)); }
+.wizard-verdict { margin: 0 0 10px; line-height: 1.45; }
+.wizard-meter { margin: 4px 0 2px; }
+.window-keys .set-row { display: flex; padding: 4px 0; }
+.window-keys .keys { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.window-keys kbd { display: inline-block; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); color: var(--text); font: 600 12px/1.3 inherit; font-family: inherit; text-align: center; }
+.wizard-verdict.ok { color: var(--ok); font-weight: 600; }
+.wizard-verdict.ko { font-weight: 600; }
+dialog.news .ask-text { margin-bottom: 10px; }
+.news-list { margin: 0 0 12px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
+.news-list li { position: relative; padding-left: 18px; line-height: 1.45; font-size: 14px; }
+.news-list li::before { content: ""; position: absolute; left: 3px; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.news-list b { font-weight: 600; }
+button.news-more { display: block; margin: -4px 0 12px 12px; }
+.news-more[hidden] { display: none; }
 
 /* Tuiles : le raccourci en petit en haut à droite, tous les noms restent alignés en bas.
    Il s'efface au survol pour laisser la place aux boutons. */
