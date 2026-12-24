@@ -380,7 +380,7 @@ function fakeApp() {
       await slide('#block-list .friend-row:has-text("Tom") input', 1);
       await eventually(async () => (await config()).settings.friend_volumes.length === 1, '100 % : retiré de la liste');
     }),
-    test('11. mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
+    test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
       await p.click('#btn-settings');
       await p.click('.set-nav [data-tab=mic]');
       await p.check('[name=magic_words]');
