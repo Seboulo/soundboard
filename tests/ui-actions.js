@@ -2,7 +2,8 @@
 // onglets, réglages) : volume du menu, sélection, barre « En cours », raccourci
 // repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
 // « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
-// à la fin de l'assistant, liste des raccourcis de la fenêtre.
+// à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
+// (VB-Cable repéré seul, test du micro), invitation au salon.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -42,7 +43,7 @@ function fakeApp() {
   if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
-  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
   app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
@@ -482,6 +483,50 @@ function fakeApp() {
       // On les retrouve avec la recherche des réglages.
       await p.fill('#set-search', 'onglet suivant');
       assert.match(await p.textContent('#set-results'), /Onglet suivant/);
+    }),
+    test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
+      await p.evaluate(() => { window.app.noCable = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      assert.match(await p.textContent('#dlg-wizard [data-cable]'), /pas encore détecté/);
+      await p.evaluate(() => { window.app.noCable = false; });
+      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      assert.deepStrictEqual((await calls('set_meter')).at(-1), { on: true });
+      assert.match(await p.textContent('#dlg-wizard [data-wizard-meter] [data-state]'), /Parle/);
+      await p.evaluate(() => window.app.emit('mic-level', { level: 0.4, voice: 0.3, open: true }));
+      assert.match(await p.textContent('#dlg-wizard [data-wizard-meter] [data-state]'), /Ton micro marche/);
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('#dlg-wizard').open);
+      assert.deepStrictEqual((await calls('set_meter')).at(-1), { on: false }, 'barre arrêtée en fermant');
+    }),
+    test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
+      const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
+      assert.match(text, /releases\/latest/);
+      assert.strictEqual(await p.evaluate((t) => invitedCode(t), text), 'WXYZ-2345-6789');
+      await p.evaluate((t) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t);
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+      }, text);
+      await p.waitForSelector('#dlg-ask[open]');
+      assert.match(await p.textContent('#dlg-ask'), /WXYZ-2345-6789/);
+      await p.click('#dlg-ask button.primary');
+      await p.waitForFunction(() => window.app.config.settings.room_code === 'WXYZ-2345-6789');
+      assert.strictEqual((await config()).sounds.length, 6, 'pas pris pour un lien de son');
+      // Collée dans le champ du code : seul le code reste.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=friends]');
+      await p.fill('#dlg-settings [name=room_code]', '');
+      await p.focus('#dlg-settings [name=room_code]');
+      await p.evaluate((t) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t.replace('WXYZ', 'QQQQ'));
+        document.querySelector('#dlg-settings [name=room_code]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, text);
+      assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
+      await shot('invitation');
     }),
   ]);
   await browser.close();

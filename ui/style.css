@@ -1187,7 +1187,7 @@ dialog { border-radius: 18px; }
 }
 
 /* Écran vide : premiers pas */
-.start-steps { list-style: none; margin: 18px auto 0; padding: 0; width: min(460px, 100%); display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.start-steps { list-style: none; margin: 18px auto 0; padding: 0; width: min(540px, 100%); display: flex; flex-direction: column; gap: 8px; text-align: left; }
 .start-steps li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
 .start-steps .mark { width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--panel-2); color: var(--text); font-weight: 600; font-size: 13px; }
 .start-steps li.done .mark { background: var(--ok); color: #fff; }
@@ -1424,6 +1424,7 @@ details.fx:not([open]) { gap: 0; }
 /* App vide : la barre des onglets n'a rien d'utile (l'import est proposé au centre). */
 body.no-sounds .tabbar { display: none; }
 li:has(> .start-btns) { flex-wrap: wrap; }
+.start-btns { flex-wrap: wrap; }
 .start-btns { display: flex; gap: 6px; flex-basis: 100%; padding-left: 38px; }
 .start-btns button { white-space: nowrap; }
 
@@ -2057,6 +2058,7 @@ dialog.ask .ask-text { margin: 0 0 16px; color: var(--muted); line-height: 1.45;
 dialog.ask .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 dialog.news { width: min(480px, calc(100vw - 32px)); }
 .wizard-verdict { margin: 0 0 10px; line-height: 1.45; }
+.wizard-meter { margin: 4px 0 2px; }
 .window-keys .set-row { display: flex; padding: 4px 0; }
 .window-keys .keys { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .window-keys kbd { display: inline-block; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--panel); color: var(--text); font: 600 12px/1.3 inherit; font-family: inherit; text-align: center; }

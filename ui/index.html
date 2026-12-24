@@ -177,7 +177,8 @@
       <ol class="start-steps">
         <li data-step="cable"><span class="mark"></span><span class="txt"><b>Installer le micro virtuel</b><small>Pour que Discord entende les sons.</small></span><button type="button" data-action="start-wizard">Assistant</button></li>
         <li data-step="discord"><span class="mark"></span><span class="txt"><b>Régler Discord</b><small>Choisir « CABLE Output » comme micro.</small></span><button type="button" data-action="start-wizard">Assistant</button></li>
-        <li data-step="sound"><span class="mark"></span><span class="txt"><b>Ajouter ton premier son</b><small>Glisse des fichiers audio dans la fenêtre, ou :</small></span><span class="start-btns"><button type="button" class="primary" data-action="start-add">Ajouter des sons</button><button type="button" data-action="start-online">En ligne</button><button type="button" data-action="start-import">Pack .zip</button></span></li>
+        <li data-step="sound"><span class="mark"></span><span class="txt"><b>Ajouter ton premier son</b><small>Glisse des fichiers audio dans la fenêtre, colle un lien YouTube, TikTok ou Instagram (Ctrl + V), ou :</small></span><span class="start-btns"><button type="button" class="primary" data-action="start-add">Ajouter des sons</button><button type="button" data-action="start-online">En ligne</button><button type="button" data-action="start-import">Pack .zip</button><button type="button" data-action="start-follow">Pack d'un pote</button></span></li>
+        <li data-step="room"><span class="mark"></span><span class="txt"><b>Rejoindre tes potes</b><small>Colle ici l'invitation qu'un pote t'a envoyée (Ctrl + V), ou entre son code.</small></span><button type="button" data-action="start-room">Code du salon</button></li>
       </ol>
     </div>
     <!-- Onglet « Envoyer » : un extrait sur l'écran d'un pote, en 3 étapes -->
@@ -661,7 +662,7 @@
           <div class="set-card">
             <p class="hint">Avec le même code, tes potes peuvent jouer un de leurs sons chez toi (il part dans Discord par ton micro), et toi chez eux. Choisis chez qui jouer avec le bouton « Salon » en bas à gauche.</p>
             <label class="set-field">Code du salon
-              <span class="room-code-row"><input name="room_code" autocomplete="off" spellcheck="false" placeholder="Pas encore de code"><button type="button" data-action="room-new">Créer un code</button><button type="button" data-action="room-copy">Copier</button></span>
+              <span class="room-code-row"><input name="room_code" autocomplete="off" spellcheck="false" placeholder="Pas encore de code"><button type="button" data-action="room-new">Créer un code</button><button type="button" data-action="room-copy" title="Copie un message avec le lien de l'appli et ce code, à coller à tes potes dans Discord">Copier l'invitation</button></span>
             </label>
             <label class="set-field">Ton nom dans le salon
               <input name="room_name" maxlength="32" autocomplete="off" placeholder="Ton pseudo">
@@ -1038,6 +1039,10 @@
         <label>Ton micro
           <select name="mic_device"></select>
         </label>
+        <div class="meter wizard-meter" data-wizard-meter>
+          <div class="meter-row"><span>Niveau</span><div class="bar"><div class="fill" data-level></div></div></div>
+          <div class="meter-state" data-state>Parle : la barre doit bouger.</div>
+        </div>
         <p class="hint">Ta voix passera par l'app, puis dans Discord avec les sons.</p>
         <div class="actions">
           <button type="button" data-prev>Retour</button>

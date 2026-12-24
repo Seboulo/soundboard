@@ -3035,6 +3035,8 @@ let step = 0;
 function showStep(i) {
   step = Math.max(0, Math.min(steps.length - 1, i));
   steps.forEach((s, j) => (s.hidden = j !== step));
+  watchCable(step === 0);
+  wizardMeter(step === 1);
   if (step === 0) renderWizardCable();
   if (step === 3) verifySetup();
   if (step === 1) {
@@ -3062,9 +3064,64 @@ function renderWizardCable() {
 
 async function openWizard() {
   await refreshDevices();
-  showStep(0);
   dlgWizard.showModal();
+  showStep(0);
 }
+
+// Étape 1 : VB-Cable est repéré tout seul dès qu'il est installé (sans
+// cliquer sur « Vérifier à nouveau »).
+let cableTimer = null;
+function watchCable(on) {
+  clearInterval(cableTimer);
+  cableTimer = null;
+  if (!on || state.devices.vb_cable) return;
+  cableTimer = setInterval(async () => {
+    if (!dlgWizard.open || step !== 0) return watchCable(false);
+    await refreshDevices();
+    if (state.devices.vb_cable) {
+      watchCable(false);
+      renderWizardCable();
+    }
+  }, 3000);
+}
+
+// Étape 2 : la barre du micro bouge quand on parle. Le micro choisi est pris
+// tout de suite, pour que la barre suive le bon.
+const wMeter = $("[data-wizard-meter]", dlgWizard);
+let wMeterHeard = false;
+let wMeterTimer = null;
+function wizardMeter(on) {
+  clearTimeout(wMeterTimer);
+  invoke("set_meter", { on: on || dlgSettings.open }).catch(() => {});
+  if (!on) return;
+  wMeterHeard = false;
+  $("[data-level]", wMeter).style.width = "0%";
+  wMeter.classList.remove("open", "closed");
+  $("[data-state]", wMeter).textContent = "Parle : la barre doit bouger.";
+  wMeterTimer = setTimeout(() => {
+    if (!wMeterHeard) $("[data-state]", wMeter).textContent = "Toujours rien ? Vérifie que ton micro est branché, ou choisis-en un autre ci-dessus.";
+  }, 6000);
+}
+listen("mic-level", ({ payload: m }) => {
+  if (!dlgWizard.open || step !== 1) return;
+  $("[data-level]", wMeter).style.width = m.level * 100 + "%";
+  if (m.level > 0.05 && !wMeterHeard) {
+    wMeterHeard = true;
+    clearTimeout(wMeterTimer);
+    wMeter.classList.add("open");
+    $("[data-state]", wMeter).textContent = "✓ Ton micro marche.";
+  }
+});
+for (const name of ["monitor_device", "mic_device"]) {
+  $(`[name=${name}]`, steps[1]).addEventListener("change", async (e) => {
+    await call("update_settings", { settings: { ...state.config.settings, [name]: e.target.value || null }, takeHotkeys: [] });
+    if (name === "mic_device") wizardMeter(true);
+  });
+}
+dlgWizard.addEventListener("close", () => {
+  watchCable(false);
+  wizardMeter(false);
+});
 
 dlgWizard.addEventListener("cancel", (e) => {
   // Échap ferme l'assistant sans le marquer terminé : il reviendra au prochain lancement.
@@ -3741,6 +3798,7 @@ function renderStartSteps() {
     cable: !!state.devices.vb_cable,
     discord: !!state.devices.vb_cable && !!s.virtual_device && !!s.setup_done,
     sound: state.config.sounds.length > 0,
+    room: !!s.room_code,
   };
   for (const li of $$("#empty [data-step]")) {
     const ok = done[li.dataset.step];
@@ -3754,6 +3812,12 @@ for (const b of $$('#empty [data-action="start-wizard"]')) b.addEventListener("c
 $('#empty [data-action="start-add"]').addEventListener("click", () => addFiles("pick_sounds"));
 $('#empty [data-action="start-online"]').addEventListener("click", () => $("#btn-online").click());
 $('#empty [data-action="start-import"]').addEventListener("click", () => importPack());
+$('#empty [data-action="start-follow"]').addEventListener("click", () => openFollow());
+$('#empty [data-action="start-room"]').addEventListener("click", async () => {
+  await openSettings();
+  showSettingsTab("friends");
+  formSettings.room_code.focus();
+});
 $("#btn-stop").addEventListener("click", () => call("stop_all"));
 $("#btn-settings").addEventListener("click", openSettings);
 $("#cable-status").addEventListener("click", () => (state.devices.vb_cable ? openDiagnostics() : openWizard()));
@@ -4100,7 +4164,11 @@ listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload)
 document.addEventListener("paste", (e) => {
   if (e.target.closest?.("input, textarea") || document.querySelector("dialog[open]")) return;
   const text = e.clipboardData?.getData("text")?.trim() ?? "";
-  if (LINK_RE.test(text) && sendOpen) {
+  const code = invitedCode(text);
+  if (code) {
+    e.preventDefault();
+    joinFromInvitation(code);
+  } else if (LINK_RE.test(text) && sendOpen) {
     // Onglet « Envoyer » : le lien devient un extrait, pas un son.
     e.preventDefault();
     setSendStep("pick");
@@ -6333,16 +6401,42 @@ $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () =>
   syncRoomCopy();
   toast("Code créé : copie-le et donne-le à tes potes, puis enregistre");
 });
+// Invitation : de quoi installer l'appli et rejoindre le salon, en un message.
+const DOWNLOAD_URL = "https://github.com/Seboulo/soundboard/releases/latest";
+const invitation = (code) =>
+  `Rejoins mon salon Soundboard 🎧\n1. Installe l'appli : ${DOWNLOAD_URL}\n2. Copie ce message et colle-le dans l'appli (Ctrl + V).\nCode du salon : ${code}`;
+/** Le code d'une invitation collée (ou d'un code seul collé dans le champ). */
+const invitedCode = (text) => /Code du salon\s*:\s*(\S+)/i.exec(text || "")?.[1] ?? null;
+
 $('[data-action="room-copy"]', dlgSettings).addEventListener("click", async () => {
   const code = formSettings.room_code.value.trim();
   if (!code) return toast("Crée d'abord un code", true);
   try {
-    await navigator.clipboard.writeText(code);
-    toast("Code copié");
+    await navigator.clipboard.writeText(invitation(code));
+    toast("Invitation copiée : colle-la à tes potes dans Discord");
   } catch {
     formSettings.room_code.select();
   }
 });
+// Toute l'invitation collée dans le champ : on n'en garde que le code.
+formSettings.room_code.addEventListener("paste", (e) => {
+  const code = invitedCode(e.clipboardData?.getData("text"));
+  if (!code) return;
+  e.preventDefault();
+  formSettings.room_code.value = code;
+  syncRoomCopy();
+});
+
+/** Invitation collée dans la fenêtre : proposer de rejoindre le salon. */
+async function joinFromInvitation(code) {
+  if (state.config.settings.room_code === code) return toast("Tu es déjà dans ce salon");
+  const v = await ask("Rejoindre le salon de ton pote ?", `Code : ${code}. Vous pourrez jouer vos sons l'un chez l'autre. Tu pourras le changer dans Réglages > Potes.`, [
+    { label: "Plus tard", value: "no" },
+    { label: "Rejoindre", value: "yes", kind: "primary" },
+  ]);
+  if (v !== "yes") return;
+  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient en bas à gauche");
+}
 
 // ---------- Quoi de neuf ----------
 
