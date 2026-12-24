@@ -1,6 +1,15 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.9.0 :
+- Son programmé : clic droit sur un son → « Programmer à une heure… ». Il part tout seul dans Discord à l'heure choisie, même fenêtre fermée (« Minuit au Nouvel An » est proposé d'office). La pastille en haut montre les sons programmés et permet de les annuler.
+- Mot magique : dis un mot au micro et le son part. Allume-le dans Réglages > Micro (téléchargement d'environ 55 Mo la première fois), puis choisis le mot dans la fiche du son (crayon).
+- « Quoi de neuf » : après chaque mise à jour, cette petite fenêtre montre les nouveautés. Elle se rouvre dans Réglages > Général.
+- Faire le tri : Statistiques → « Jamais joués » → « Faire le tri » pour supprimer d'un coup les sons jamais joués (« Annuler » ramène tout). Les sons programmés ou avec un mot magique ne sont pas proposés.
+- Premier lancement : VB-Cable est repéré tout seul, une barre montre que le micro marche, et la fin de l'assistant vérifie que tout est bien réglé.
+- Réglages > Potes : « Copier l'invitation » copie un message avec le lien de téléchargement et le code du salon. Collé dans la fenêtre (Ctrl + V), il propose de rejoindre le salon.
+- Réglages > Raccourcis : la liste des raccourcis de la fenêtre (Ctrl+F, flèches, F2, Suppr…).
+
 Nouveautés de la 3.8.0 :
 - Appli Android : installe « Soundboard.apk » (ci-dessous) sur ton téléphone. Tes sons et tes extraits y sont copiés et se jouent même PC éteint. Relie-la au PC avec le QR code de Réglages > Téléphone. Elle retrouve le PC s'il change d'adresse, envoie une photo ou une vidéo de ta galerie à un pote, et cherche dans tes sons.
 - Télécommande du téléphone : jouer un son sur le haut-parleur du téléphone ou sur le PC, page à poser sur l'écran d'accueil, message clair quand le PC ne répond pas.
