@@ -269,6 +269,7 @@ function render(snapshot) {
   renderStatus();
   renderMic();
   renderSurprise();
+  renderSchedule();
   renderRoom();
   renderWarnings();
   renderTabs();
@@ -892,6 +893,7 @@ function openPadMenu(sound, anchor, at = null) {
       else openSoundDialog(sound);
     }),
   ];
+  items.push(ctxItem("clock", "Programmer à une heure…", () => openSchedule(sound)));
   items.unshift(items.shift(), volumeRow([sound]));
   const isArrival = state.config.settings.arrival_sound === sound.id;
   items.push(
@@ -3594,6 +3596,139 @@ dlgSurprise.addEventListener("close", async () => {
   toast(on ? `Mode Surprise activé : un son toutes les ${min} à ${max} min` : "Réglages enregistrés");
 });
 $("#surprise-toggle").addEventListener("click", openSurprise);
+
+// ---------- Sons programmés ----------
+
+const dlgSchedule = $("#dlg-schedule");
+const formSchedule = $("form", dlgSchedule);
+let scheduleSound = null;
+
+const pad2 = (n) => String(n).padStart(2, "0");
+/** « demain à 00:00 », « jeu. 1 janv. à 00:00 » (secondes seulement si elles comptent). */
+function scheduleLabel(ms) {
+  const d = new Date(ms);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}` + (d.getSeconds() ? ":" + pad2(d.getSeconds()) : "");
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (d.toDateString() === today.toDateString()) return `aujourd'hui à ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `demain à ${time}`;
+  const day = d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+  return `${day} à ${time}`;
+}
+/** Heure choisie dans la fenêtre (heure du PC), en millisecondes. */
+function scheduleInputMs() {
+  const [y, mo, d] = formSchedule.date.value.split("-").map(Number);
+  const [h, mi, sec = 0] = formSchedule.time.value.split(":").map(Number);
+  if (!y || !mo || !d || Number.isNaN(h) || Number.isNaN(mi) || formSchedule.time.value === "") return NaN;
+  return new Date(y, mo - 1, d, h, mi, sec).getTime();
+}
+function setScheduleInput(date) {
+  formSchedule.date.value = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  formSchedule.time.value = `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+  scheduleWhen();
+}
+/** Sous le nom du son : dans combien de temps il partira. */
+function scheduleWhen() {
+  const ms = scheduleInputMs();
+  const left = ms - Date.now();
+  let text;
+  if (Number.isNaN(ms)) text = "Choisis le jour et l'heure.";
+  else if (left <= 0) text = "Cette heure est déjà passée.";
+  else {
+    const min = Math.floor(left / 60000);
+    const h = Math.floor(min / 60);
+    const days = Math.floor(h / 24);
+    text =
+      "Part dans " +
+      (days >= 1 ? `${days} j ${h % 24} h` : h >= 1 ? `${h} h ${pad2(min % 60)}` : min >= 1 ? `${min} min` : "moins d'une minute");
+  }
+  $("#schedule-when").textContent = text;
+}
+const quickTimes = {
+  newyear: () => new Date(new Date().getFullYear() + 1, 0, 1, 0, 0, 0),
+  midnight: () => {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 0);
+  },
+  5: () => {
+    const d = new Date(Date.now() + 5 * 60000);
+    d.setSeconds(0, 0);
+    return d;
+  },
+};
+$$(".schedule-quick button", dlgSchedule).forEach((b) =>
+  b.addEventListener("click", () => setScheduleInput(quickTimes[b.dataset.at]())),
+);
+formSchedule.date.addEventListener("input", scheduleWhen);
+formSchedule.time.addEventListener("input", scheduleWhen);
+
+function renderSchedule() {
+  const list = state.config.settings.scheduled || [];
+  const pill = $("#schedule-pill");
+  pill.hidden = !list.length;
+  if (dlgSchedule.open) renderScheduleList();
+  if (!list.length) return;
+  const first = list[0];
+  const name = state.config.sounds.find((s) => s.id === first.sound_id)?.name || "un son";
+  pill.querySelector(".lbl").textContent = list.length > 1 ? `${list.length} sons programmés` : "Son programmé";
+  pill.title = `Prochain : « ${name} » ${scheduleLabel(first.at_ms)}. Clique pour voir ou annuler.`;
+}
+function renderScheduleList() {
+  const list = state.config.settings.scheduled || [];
+  $("#schedule-list-wrap").hidden = !list.length;
+  $("#schedule-list").replaceChildren(
+    ...list.map((item) => {
+      const snd = state.config.sounds.find((s) => s.id === item.sound_id);
+      const row = document.createElement("div");
+      row.className = "sched-row";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      if (snd) dot.style.setProperty("--pad-color", snd.color);
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = snd ? (snd.emoji ? snd.emoji + " " : "") + snd.name : "Son supprimé";
+      const when = document.createElement("span");
+      when.className = "when";
+      when.textContent = scheduleLabel(item.at_ms);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "ghost icon";
+      del.title = "Annuler ce son programmé";
+      del.append(svgIcon("x"));
+      del.addEventListener("click", () => call("unschedule_sound", { id: item.id }));
+      row.append(dot, name, when, del);
+      return row;
+    }),
+  );
+}
+/** Sans son : seulement la liste des sons déjà programmés (bouton de la barre). */
+function openSchedule(sound = null) {
+  scheduleSound = sound;
+  $("#schedule-new").hidden = !sound;
+  formSchedule.date.disabled = formSchedule.time.disabled = !sound;
+  $('[value="save"]', dlgSchedule).hidden = !sound;
+  $("h2", dlgSchedule).textContent = sound ? "Programmer un son" : "Sons programmés";
+  if (sound) {
+    $("#schedule-sound").textContent = (sound.emoji ? sound.emoji + " " : "") + sound.name;
+    // En décembre, on propose tout de suite minuit au Nouvel An.
+    setScheduleInput(new Date().getMonth() === 11 ? quickTimes.newyear() : quickTimes.midnight());
+  }
+  renderScheduleList();
+  dlgSchedule.showModal();
+}
+$('[data-action="cancel"]', dlgSchedule).addEventListener("click", () => dlgSchedule.close());
+formSchedule.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!scheduleSound) return;
+  const at = scheduleInputMs();
+  if (Number.isNaN(at) || at <= Date.now()) return scheduleWhen();
+  if (!(await call("schedule_sound", { soundId: scheduleSound.id, atMs: at }))) return;
+  dlgSchedule.close();
+  toast(`« ${scheduleSound.name} » partira tout seul ${scheduleLabel(at)}`);
+});
+$("#schedule-pill").addEventListener("click", () => openSchedule());
+listen("scheduled-played", ({ payload }) => toast(`« ${payload} » est parti à l'heure prévue`));
+
 
 // ---------- Statistiques ----------
 
