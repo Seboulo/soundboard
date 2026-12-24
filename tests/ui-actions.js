@@ -58,6 +58,7 @@ function fakeApp() {
       { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
     ],
+    magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -530,6 +531,33 @@ function fakeApp() {
       }, text);
       assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
       await shot('invitation');
+    }),
+    test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=mic]');
+      await p.check('[name=magic_words]');
+      await p.evaluate(() => window.app.emit('magic-status', { state: 'on', text: "J'écoute ton micro : 1 mot magique.", unknown: ['blablouf'] }));
+      assert.match(await p.textContent('#magic-status'), /1 mot magique.*« blablouf »/);
+      await p.$eval('#magic-status', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('mot-magique-reglage');
+      await p.click('#dlg-settings button[value=save]');
+      await eventually(async () => (await config()).settings.magic_words === true, 'réglage enregistré');
+      await p.evaluate(() => window.app.emit('snapshot', window.app.snapshot()));
+      await p.click(pad('b'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Modifier…');
+      await p.fill('#dlg-sound [name=magic_word]', 'Blablouf');
+      assert.match(await p.textContent('#magic-word-hint'), /ne connaît pas « blablouf »/);
+      await p.evaluate(() => { window.app.find('a').magic_word = "C'est l’heure"; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.fill('#dlg-sound [name=magic_word]', "c'est L'heure !");
+      assert.match(await p.textContent('#magic-word-hint'), /« Bruh » a déjà ce mot magique/);
+      await p.fill('#dlg-sound [name=magic_word]', '  Klaxon ');
+      assert.match(await p.textContent('#magic-word-hint'), /ne dis jamais/);
+      await p.$eval('#dlg-sound [name=magic_word]', (el) => el.scrollIntoView({ block: 'center' }));
+      await shot('mot-magique-son');
+      await p.click('#dlg-sound button[value=save]');
+      await eventually(async () => (await sound('b')).magic_word === 'Klaxon', 'mot enregistré');
+      await p.evaluate(() => window.app.emit('magic-heard', { word: 'Klaxon', name: 'Airhorn' }));
+      assert.match(await toast(), /🪄 « Klaxon » : Airhorn/);
     }),
   ]);
   await browser.close();
