@@ -184,6 +184,11 @@ pub(crate) async fn undo_discord(app: AppHandle) -> Result<Snapshot, String> {
 /// Ouvre Discord sur Voix et vidéo (ou Discord tout court s'il ne connaît pas la page).
 #[tauri::command]
 pub fn open_discord_voice(app: AppHandle) -> Result<(), String> {
+    // Sans Discord, Windows proposerait de chercher une appli dans le Store.
+    #[cfg(windows)]
+    if windows_registry::CLASSES_ROOT.open("discord").is_err() {
+        return Err("Discord n'est pas installé sur ce PC".into());
+    }
     app.opener()
         .open_url(DISCORD_VOICE, None::<&str>)
         .map_err(|_| "Discord n'a pas pu s'ouvrir : est-il installé ?".to_string())

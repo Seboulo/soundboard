@@ -2200,6 +2200,12 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
         settings.discord_undo = config.settings.discord_undo.clone();
+        // Le câble est le micro par défaut de Windows (« Régler Discord pour
+        // moi ») : « Par défaut » ferait écouter le câble à l'app, on garde
+        // le vrai micro.
+        if settings.mic_device.is_none() && settings.discord_undo.is_some() {
+            settings.mic_device = config.settings.mic_device.clone();
+        }
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);

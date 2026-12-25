@@ -43,7 +43,7 @@ function fakeApp() {
   if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
-  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], default_input: app.cableDefault ? 'CABLE Output (VB-Audio Virtual Cable)' : 'Micro USB', vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
   app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
@@ -59,8 +59,8 @@ function fakeApp() {
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
     ],
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
-    setup_discord: () => { app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
-    undo_discord: () => { app.config.settings.discord_undo = null; return snap(); },
+    setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -540,6 +540,7 @@ function fakeApp() {
       await p.click('#dlg-wizard [data-action="discord-undo"]');
       await p.waitForFunction(() => !document.querySelector('#dlg-wizard [data-action="discord-setup"]').hidden);
       assert.strictEqual((await calls('undo_discord')).length, 1);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-undo"]'), false);
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));

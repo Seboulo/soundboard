@@ -3048,14 +3048,16 @@ function showStep(i) {
   if (step === 0) renderWizardCable();
   if (step === 2) renderDiscordAuto();
   if (step === 3) verifySetup();
-  if (step === 1) {
-    const s = state.config.settings;
-    const d = state.devices;
-    // On ne propose pas le câble virtuel comme casque.
-    const outputs = d.outputs.filter((n) => n !== d.vb_cable);
-    fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
-    fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
-  }
+  if (step === 1) fillWizardDevices();
+}
+
+function fillWizardDevices() {
+  const s = state.config.settings;
+  const d = state.devices;
+  // On ne propose pas le câble virtuel comme casque.
+  const outputs = d.outputs.filter((n) => n !== d.vb_cable);
+  fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
+  fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
 }
 
 function renderWizardCable() {
@@ -3106,15 +3108,16 @@ async function openWizard() {
 // Windows (Discord le suit tant qu'il est sur « Par défaut ») et coupe la
 // baisse du son de Windows. Le reste se règle dans Discord.
 function renderDiscordAuto() {
-  const done = !!state.config.settings.discord_undo;
+  // D'après Windows (le micro par défaut a pu être changé à la main depuis).
+  const done = /CABLE Output/.test(state.devices.default_input ?? "");
   const el = $("[data-discord]", dlgWizard);
-  el.className = "status " + (done ? "ok" : "");
+  el.className = done ? "status ok" : "hint";
   el.textContent = done
     ? "✓ CABLE Output est le micro par défaut de Windows : Discord le prend tout seul s'il est sur « Par défaut ». Windows ne baisse plus le son pendant les appels. Il reste Krisp et le gain automatique, ci-dessous."
     : "« Régler pour moi » met CABLE Output comme micro par défaut de Windows (l'app garde ton vrai micro) : Discord le prend tout seul. Les autres applis qui utilisent le micro par défaut recevront aussi ta voix avec les sons.";
   $('[data-action="discord-setup"]', dlgWizard).hidden = done;
   $('[data-action="discord-setup"]', dlgWizard).classList.toggle("primary", !done);
-  $('[data-action="discord-undo"]', dlgWizard).hidden = !done;
+  $('[data-action="discord-undo"]', dlgWizard).hidden = !state.config.settings.discord_undo;
   $('[data-action="verify"]', dlgWizard).classList.toggle("primary", done);
   $("[data-discord-input]", dlgWizard).textContent = done
     ? "« Par défaut » marche aussi maintenant. Si tu avais choisi ton vrai micro, remets « Par défaut »."
@@ -3189,6 +3192,9 @@ $('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e
   const btn = e.currentTarget;
   btn.disabled = true;
   if (await call("setup_discord")) {
+    await refreshDevices();
+    // « Vérifier » enregistre l'étape 2 : elle doit garder le vrai micro noté.
+    fillWizardDevices();
     renderDiscordAuto();
     call("open_discord_voice");
   }
@@ -3196,6 +3202,8 @@ $('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e
 });
 $('[data-action="discord-undo"]', dlgWizard).addEventListener("click", async () => {
   if (await call("undo_discord")) {
+    await refreshDevices();
+    fillWizardDevices();
     renderDiscordAuto();
     toast("Micro par défaut de Windows remis comme avant.");
   }
