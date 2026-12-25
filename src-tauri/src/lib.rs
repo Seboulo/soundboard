@@ -28,6 +28,7 @@ mod keyhook;
 mod magic;
 mod magic_watch;
 mod winpos;
+mod vbcable;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
 use config::{Config, Scheduled, Settings, Sound};
@@ -3578,6 +3579,7 @@ pub fn run() {
             add_online,
             stop_all,
             open_vb_cable_page,
+            vbcable::install_vb_cable,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,

@@ -3067,7 +3067,32 @@ function renderWizardCable() {
   // Déjà installé : on cache la marche à suivre pour l'installer.
   $("[data-install]", dlgWizard).hidden = !!found;
   $('[data-action="open-vb"]', dlgWizard).hidden = !!found;
-  $('[data-action="recheck"]', dlgWizard).hidden = !!found;
+  $('[data-action="install-vb"]', dlgWizard).hidden = !!found;
+  // Un seul bouton bleu : « Installer » tant que le câble manque.
+  $("[data-next]", steps[0]).classList.toggle("primary", !!found);
+  if (!found && vbInstalling) el.textContent = vbInstalling;
+}
+
+// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
+// son installeur ; le câble est repéré tout seul une fois installé.
+let vbInstalling = "";
+async function installVbCable() {
+  const btn = $('[data-action="install-vb"]', dlgWizard);
+  btn.disabled = true;
+  vbInstalling = "Téléchargement de VB-Cable…";
+  renderWizardCable();
+  let ok = true;
+  await call("install_vb_cable", undefined, {
+    onError: (e) => {
+      ok = false;
+      toast(e, true);
+    },
+  });
+  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. L'app le verra toute seule." : "";
+  btn.disabled = false;
+  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
+  renderWizardCable();
+  watchCable(step === 0);
 }
 
 async function openWizard() {
@@ -3139,10 +3164,7 @@ dlgWizard.addEventListener("cancel", (e) => {
 dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("click", () => showStep(step + 1)));
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
-$('[data-action="recheck"]', dlgWizard).addEventListener("click", async () => {
-  await refreshDevices();
-  renderWizardCable();
-});
+$('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
 // L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
 $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;
@@ -3484,7 +3506,10 @@ function diagAction(action, leave) {
   b.type = "button";
   if (action === "vbcable") {
     b.textContent = "Installer";
-    b.addEventListener("click", () => call("open_vb_cable_page"));
+    b.addEventListener("click", () => {
+      leave();
+      openWizard();
+    });
   } else if (action === "wizard") {
     b.textContent = "Assistant";
     b.addEventListener("click", () => {

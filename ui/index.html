@@ -1051,14 +1051,21 @@
         <h2>1. Installer le micro virtuel</h2>
         <p>Pour que Discord entende les sons, l'app les joue dans un « micro virtuel » gratuit : <b>VB-Audio Virtual Cable</b>.</p>
         <div class="status" data-cable></div>
-        <ol data-install>
-          <li>Télécharge le pack Windows sur le site de VB-Audio.</li>
-          <li>Décompresse-le, puis clic droit sur <code>VBCABLE_Setup_x64.exe</code> → « Exécuter en tant qu'administrateur » → <i>Install Driver</i>.</li>
-          <li>Redémarre ton PC si l'installeur le demande, puis reviens ici.</li>
-        </ol>
+        <div data-install>
+          <p class="hint">Clique sur « Installer VB-Cable » : l'app télécharge le pack officiel sur le site de VB-Audio et lance son installeur. Réponds « Oui » à Windows, puis clique sur <i>Install Driver</i>. Redémarre ton PC si l'installeur le demande.</p>
+          <p class="hint">VB-Cable est un logiciel de VB-Audio, gratuit en donationware : si tu l'aimes, tu peux les soutenir sur leur site.</p>
+          <details>
+            <summary>L'installer à la main</summary>
+            <ol>
+              <li>Télécharge le pack Windows sur le site de VB-Audio.</li>
+              <li>Décompresse-le, puis clic droit sur <code>VBCABLE_Setup_x64.exe</code> → « Exécuter en tant qu'administrateur » → <i>Install Driver</i>.</li>
+              <li>Redémarre ton PC si l'installeur le demande, puis reviens ici.</li>
+            </ol>
+          </details>
+        </div>
         <div class="actions">
-          <button type="button" data-action="open-vb">Ouvrir le site de VB-Cable</button>
-          <button type="button" data-action="recheck">Vérifier à nouveau</button>
+          <button type="button" class="primary" data-action="install-vb">Installer VB-Cable</button>
+          <button type="button" data-action="open-vb">Site officiel</button>
           <div class="spacer"></div>
           <button type="button" class="primary" data-next>Suivant</button>
         </div>

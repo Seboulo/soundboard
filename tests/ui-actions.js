@@ -505,6 +505,23 @@ function fakeApp() {
       await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
       assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
     }),
+    test('16 bis. assistant : « Installer VB-Cable » lance l\'installeur officiel', async ({ p, calls, shot }) => {
+      await p.evaluate(() => { window.app.noCable = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), true);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
+      await shot('vbcable-installer');
+      await p.click('#dlg-wizard [data-action="install-vb"]');
+      await p.waitForFunction(() => /Installeur lancé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
+      assert.strictEqual((await calls('install_vb_cable')).length, 1);
+      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Relancer l'installeur");
+      await shot('vbcable-installeur-lance');
+      await p.evaluate(() => { window.app.noCable = false; });
+      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+    }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
       assert.match(text, /releases\/latest/);
