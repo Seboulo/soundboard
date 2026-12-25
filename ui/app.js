@@ -3225,6 +3225,13 @@ $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   showStep(3);
 });
 $('[data-action="verify-again"]', dlgWizard).addEventListener("click", verifySetup);
+// Bip test : deux notes dans le câble (et le casque), par-dessus ta voix.
+$('[data-action="test-chime"]', dlgWizard).addEventListener("click", async () => {
+  const msg = $("[data-chime-msg]", dlgWizard);
+  let ok = true;
+  await call("test_chime", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+  if (ok) msg.textContent = "Bip envoyé. Tes potes l'ont entendu ? Sinon, vérifie que Discord est bien sur « CABLE Output » (ou « Par défaut »).";
+});
 $('[data-action="finish"]', dlgWizard).addEventListener("click", () => dlgWizard.close());
 
 async function verifySetup() {
@@ -3515,7 +3522,7 @@ async function fillChecks(list, { compact = false, leave }) {
   checks.sort((a, b) => order[a.status] - order[b.status]);
   list.textContent = "";
   const fine = checks.filter((c) => c.status === "ok");
-  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && c.action?.startsWith("settings:")));
+  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && (c.action?.startsWith("settings:") || c.action === "cable48")));
   if (compact && fine.length) {
     checks.push({ status: "ok", title: `${plural(fine.length, "point")} vérifié${fine.length > 1 ? "s" : ""}`, detail: fine.map((c) => c.title).join(", ") });
   }
@@ -3548,7 +3555,19 @@ function diagAction(action, leave) {
   if (!action) return null;
   const b = document.createElement("button");
   b.type = "button";
-  if (action === "vbcable") {
+  if (action === "cable48") {
+    b.textContent = "Régler";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      let ok = true;
+      await call("set_cable_48k", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+      if (ok) {
+        toast("Le câble est réglé en 48000 Hz.");
+        b.closest(".check")?.remove();
+      }
+      b.disabled = false;
+    });
+  } else if (action === "vbcable") {
     b.textContent = "Installer";
     b.addEventListener("click", () => {
       leave();

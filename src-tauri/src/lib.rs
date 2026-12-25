@@ -1883,6 +1883,12 @@ fn reset_stats(state: State<AppState>) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
+/// Bip test de l'assistant (dans Discord et le casque).
+#[tauri::command]
+fn test_chime(state: State<AppState>) -> Result<(), String> {
+    state.audio.test_chime()
+}
+
 #[tauri::command]
 fn listen_cable(state: State<AppState>, on: bool) -> Result<(), String> {
     state.audio.listen_cable(on)
@@ -1941,7 +1947,7 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard" ou "listen".
+    /// Bouton proposé : "vbcable", "cable48", "settings:<onglet>", "wizard" ou "listen".
     action: Option<&'static str>,
 }
 
@@ -2018,17 +2024,17 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 "warn",
                 "Les deux côtés du câble n'ont pas la même fréquence",
                 format!(
-                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. Dans Windows (Paramètres du son → Plus de paramètres de son), règle les deux sur 48000 Hz dans l'onglet Avancé.",
+                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. « Régler » met les deux en 48000 Hz.",
                     a.rate, b.rate
                 ),
-                None,
+                Some("cable48"),
             ));
         } else if a.rate != 48_000 {
             checks.push(check(
                 "info",
                 format!("Le câble tourne à {} Hz", a.rate),
-                "Discord travaille en 48000 Hz : régler CABLE Input et CABLE Output sur 48000 Hz (Paramètres du son → Plus de paramètres de son → Avancé) évite une conversion de plus.",
-                None,
+                "Discord travaille en 48000 Hz : « Régler » met CABLE Input et CABLE Output en 48000 Hz, une conversion de moins.",
+                Some("cable48"),
             ));
         } else {
             checks.push(check("ok", "Format du câble", "48000 Hz des deux côtés, comme Discord.", None));
@@ -3591,6 +3597,8 @@ pub fn run() {
             discord::setup_discord,
             discord::undo_discord,
             discord::open_discord_voice,
+            discord::set_cable_48k,
+            test_chime,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,

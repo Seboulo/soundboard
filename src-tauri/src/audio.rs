@@ -117,6 +117,8 @@ enum Command {
     SetMicMuted(bool),
     /// Bip de censure : vrai à l'appui de la touche, faux au relâchement.
     Bleep(bool),
+    /// Bip test de l'assistant : deux notes dans Discord et le casque.
+    TestChime(Reply),
     /// Fait entendre dans le casque ce qui sort du câble (ce que Discord reçoit).
     ListenCable(bool, Reply),
     /// Fait entendre ta voix traitée (antibruit, porte, volume) dans le casque.
@@ -165,6 +167,13 @@ impl AudioHandle {
     /// Bip de censure : ta voix est remplacée par un bip jusqu'à `bleep(false)`.
     pub fn bleep(&self, on: bool) {
         let _ = self.send(Command::Bleep(on));
+    }
+
+    /// Bip test : tes potes l'entendent dans Discord si tout est bien réglé.
+    pub fn test_chime(&self) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Command::TestChime(reply))?;
+        wait(rx)
     }
 
     /// Active l'envoi du niveau du micro (indicateur des réglages).
@@ -704,6 +713,17 @@ impl Engine {
         }
     }
 
+    /// Bip test : par-dessus ta voix (sans la couper), assez fort pour être
+    /// repéré dans un salon.
+    fn test_chime(&mut self) -> Result<(), String> {
+        let virt = self.virt.as_ref().ok_or("pas de sortie vers Discord : choisis « CABLE Input » dans les réglages")?;
+        virt.bus.add(Box::new(Chime::new(virt.rate())), BLEEP_LEVEL * self.settings.master_volume.max(0.3));
+        if let Some(monitor) = &self.monitor {
+            monitor.bus.add(Box::new(Chime::new(monitor.rate())), BLEEP_LEVEL * 0.5 * self.settings.monitor_volume);
+        }
+        Ok(())
+    }
+
     fn hear_myself(&mut self, on: bool) -> Result<(), String> {
         self.stop_hearing();
         if !on {
@@ -972,6 +992,9 @@ impl Engine {
                 self.apply_mic_level();
             }
             Command::Bleep(on) => self.bleep(on),
+            Command::TestChime(reply) => {
+                let _ = reply.send(self.test_chime());
+            }
         }
     }
 
@@ -1639,6 +1662,60 @@ impl Source for Beep {
     }
     fn total_duration(&self) -> Option<Duration> {
         None
+    }
+}
+
+/// Bip test : deux notes douces (la puis mi, 180 ms chacune), comme une
+/// sonnette, avec fondu pour ne pas claquer.
+struct Chime {
+    rate: u32,
+    n: u32,
+}
+
+impl Chime {
+    const NOTES: [f32; 2] = [880.0, 1318.5];
+    const NOTE_S: f32 = 0.18;
+
+    fn new(rate: u32) -> Self {
+        Self { rate: rate.max(8000), n: 0 }
+    }
+
+    fn len(&self) -> u32 {
+        (self.rate as f32 * Self::NOTE_S) as u32 * Self::NOTES.len() as u32
+    }
+}
+
+impl Iterator for Chime {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.n >= self.len() {
+            return None;
+        }
+        let per_note = (self.rate as f32 * Self::NOTE_S) as u32;
+        let i = self.n / per_note;
+        let k = (self.n % per_note) as f32;
+        let t = k / self.rate as f32;
+        // Montée de 5 ms, puis descente douce jusqu'à la fin de la note.
+        let attack = (k / (self.rate as f32 * 0.005)).min(1.0);
+        let decay = 1.0 - k / per_note as f32;
+        self.n += 1;
+        Some((t * Self::NOTES[i as usize] * std::f32::consts::TAU).sin() * attack * decay)
+    }
+}
+
+impl Source for Chime {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        1
+    }
+    fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        Some(Duration::from_secs_f32(Self::NOTE_S * Self::NOTES.len() as f32))
     }
 }
 

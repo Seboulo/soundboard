@@ -56,10 +56,13 @@ function fakeApp() {
       { status: app.micBroken ? 'error' : 'ok', title: app.micBroken ? 'Micro introuvable' : 'Micro', detail: '', action: app.micBroken ? 'settings:mic' : null },
       { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
       { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
+      ...(app.cable44 ? [{ status: 'info', title: 'Le câble tourne à 44100 Hz', detail: '', action: 'cable48' }] : []),
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
     ],
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    set_cable_48k: () => { app.cable44 = false; return null; },
+    test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
@@ -541,6 +544,24 @@ function fakeApp() {
       await p.waitForFunction(() => !document.querySelector('#dlg-wizard [data-action="discord-setup"]').hidden);
       assert.strictEqual((await calls('undo_discord')).length, 1);
       assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-undo"]'), false);
+    }),
+    test('16 quater. assistant : câble en 48000 Hz en un clic, bip test', async ({ p, calls, shot, toast }) => {
+      await p.evaluate(() => { window.app.cable44 = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      await p.click('#dlg-wizard [data-action="verify"]');
+      await p.waitForSelector('#dlg-wizard [data-checks] .check >> text=44100 Hz');
+      await shot('cable-48k-et-bip');
+      await p.click('#dlg-wizard [data-checks] .check:has-text("44100 Hz") button');
+      await p.waitForFunction(() => ![...document.querySelectorAll('#dlg-wizard [data-checks] .check')].some((r) => /44100/.test(r.textContent)));
+      assert.strictEqual((await calls('set_cable_48k')).length, 1);
+      assert.match(await toast(), /48000 Hz/);
+      await p.click('#dlg-wizard [data-action="test-chime"]');
+      await p.waitForFunction(() => /Bip envoyé/.test(document.querySelector('#dlg-wizard [data-chime-msg]').textContent));
+      assert.strictEqual((await calls('test_chime')).length, 1);
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
