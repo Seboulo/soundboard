@@ -3088,7 +3088,7 @@ async function installVbCable() {
       toast(e, true);
     },
   });
-  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. L'app le verra toute seule." : "";
+  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
   btn.disabled = false;
   btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
   renderWizardCable();

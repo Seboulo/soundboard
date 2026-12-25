@@ -117,7 +117,8 @@ mod tests {
 
     #[test]
     fn takes_newest_pack_from_page() {
-        let page = r#"<a href="https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip">old</a>
+        // La vraie page cite aussi l'ancien pack (« Old package: …Pack43 »).
+        let page = r#"<a href="https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip">old</a>
             <a href='Download_CABLE/VBCABLE_Driver_Pack47.zip'>new</a>"#;
         assert_eq!(pack_url(page), "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack47.zip");
         assert_eq!(pack_url(""), format!("{DOWNLOAD_BASE}{FALLBACK_PACK}"));
@@ -125,9 +126,11 @@ mod tests {
 
     #[test]
     fn picks_setup_for_the_pc() {
-        let names = ["readme.txt", "VBCABLE_Setup.exe", "VBCABLE_Setup_x64.exe", "VBCABLE_ControlPanel.exe"];
+        // Fichiers du vrai VBCABLE_Driver_Pack46.zip (le pilote ARM64 est
+        // installé par VBCABLE_Setup_x64.exe).
+        let names = ["readme.txt", "vbaudio_cable64arm_win10.sys", "VBCABLE_ControlPanel.exe", "VBCABLE_Setup.exe", "VBCABLE_Setup_x64.exe"];
         assert_eq!(pick_setup(&names, false), Some("VBCABLE_Setup_x64.exe"));
-        // Pas d'installeur ARM dans le pack : celui en x64 (émulé).
+        // Pas d'installeur ARM à part dans le pack : celui en x64.
         assert_eq!(pick_setup(&names, true), Some("VBCABLE_Setup_x64.exe"));
         let arm = ["pack/VBCABLE_Setup_x64.exe", "pack/VBCABLE_Setup_ARM64.exe"];
         assert_eq!(pick_setup(&arm, true), Some("pack/VBCABLE_Setup_ARM64.exe"));
