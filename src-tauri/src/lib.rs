@@ -29,6 +29,7 @@ mod magic;
 mod magic_watch;
 mod winpos;
 mod vbcable;
+mod discord;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
 use config::{Config, Scheduled, Settings, Sound};
@@ -2198,6 +2199,7 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // disparaissent quand ils sont partis) : la copie de l'interface
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
+        settings.discord_undo = config.settings.discord_undo.clone();
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);
@@ -3580,6 +3582,9 @@ pub fn run() {
             stop_all,
             open_vb_cable_page,
             vbcable::install_vb_cable,
+            discord::setup_discord,
+            discord::undo_discord,
+            discord::open_discord_voice,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,

@@ -59,6 +59,8 @@ function fakeApp() {
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
     ],
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
+    setup_discord: () => { app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    undo_discord: () => { app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -521,6 +523,23 @@ function fakeApp() {
       await p.evaluate(() => { window.app.noCable = false; });
       await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
       assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+    }),
+    test('16 ter. assistant : « Régler pour moi » règle le micro de Windows pour Discord', async ({ p, calls, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      assert.match(await p.textContent('#dlg-wizard [data-discord]'), /micro par défaut de Windows/);
+      await shot('discord-regler-pour-moi');
+      await p.click('#dlg-wizard [data-action="discord-setup"]');
+      await p.waitForFunction(() => /^✓/.test(document.querySelector('#dlg-wizard [data-discord]').textContent));
+      assert.strictEqual((await calls('open_discord_voice')).length, 1, 'Discord ouvert sur Voix et vidéo');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-setup"]'), false);
+      await shot('discord-regle');
+      await p.click('#dlg-wizard [data-action="discord-undo"]');
+      await p.waitForFunction(() => !document.querySelector('#dlg-wizard [data-action="discord-setup"]').hidden);
+      assert.strictEqual((await calls('undo_discord')).length, 1);
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));

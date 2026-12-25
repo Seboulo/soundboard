@@ -3046,6 +3046,7 @@ function showStep(i) {
   watchCable(step === 0);
   wizardMeter(step === 1);
   if (step === 0) renderWizardCable();
+  if (step === 2) renderDiscordAuto();
   if (step === 3) verifySetup();
   if (step === 1) {
     const s = state.config.settings;
@@ -3099,6 +3100,25 @@ async function openWizard() {
   await refreshDevices();
   dlgWizard.showModal();
   showStep(0);
+}
+
+// Étape 3 : « Régler pour moi » met CABLE Output en micro par défaut de
+// Windows (Discord le suit tant qu'il est sur « Par défaut ») et coupe la
+// baisse du son de Windows. Le reste se règle dans Discord.
+function renderDiscordAuto() {
+  const done = !!state.config.settings.discord_undo;
+  const el = $("[data-discord]", dlgWizard);
+  el.className = "status " + (done ? "ok" : "");
+  el.textContent = done
+    ? "✓ CABLE Output est le micro par défaut de Windows : Discord le prend tout seul s'il est sur « Par défaut ». Windows ne baisse plus le son pendant les appels. Il reste Krisp et le gain automatique, ci-dessous."
+    : "« Régler pour moi » met CABLE Output comme micro par défaut de Windows (l'app garde ton vrai micro) : Discord le prend tout seul. Les autres applis qui utilisent le micro par défaut recevront aussi ta voix avec les sons.";
+  $('[data-action="discord-setup"]', dlgWizard).hidden = done;
+  $('[data-action="discord-setup"]', dlgWizard).classList.toggle("primary", !done);
+  $('[data-action="discord-undo"]', dlgWizard).hidden = !done;
+  $('[data-action="verify"]', dlgWizard).classList.toggle("primary", done);
+  $("[data-discord-input]", dlgWizard).textContent = done
+    ? "« Par défaut » marche aussi maintenant. Si tu avais choisi ton vrai micro, remets « Par défaut »."
+    : "C'est par là que passent ta voix et les sons.";
 }
 
 // Étape 1 : VB-Cable est repéré tout seul dès qu'il est installé (sans
@@ -3165,6 +3185,22 @@ dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("cli
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
 $('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
+$('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  if (await call("setup_discord")) {
+    renderDiscordAuto();
+    call("open_discord_voice");
+  }
+  btn.disabled = false;
+});
+$('[data-action="discord-undo"]', dlgWizard).addEventListener("click", async () => {
+  if (await call("undo_discord")) {
+    renderDiscordAuto();
+    toast("Micro par défaut de Windows remis comme avant.");
+  }
+});
+$('[data-action="discord-open"]', dlgWizard).addEventListener("click", () => call("open_discord_voice"));
 // L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
 $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;

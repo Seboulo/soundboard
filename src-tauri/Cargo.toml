@@ -49,6 +49,8 @@ wasapi = "0.26"
 webview2-com = "0.39"
 # « Lancer avec Windows » coupé dans le Gestionnaire des tâches : on suit ce choix.
 windows-registry = "0.6"
+# « Régler Discord pour moi » : interface COM de Windows déclarée à la main.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Foundation",
     "Foundation_Collections",

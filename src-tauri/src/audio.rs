@@ -418,7 +418,12 @@ fn learned_fits(learned: &crate::config::MicLearned, name: Option<&str>) -> bool
 fn find_input(name: Option<&str>) -> Option<cpal::Device> {
     let host = cpal::default_host();
     match name {
-        None => host.default_input_device(),
+        // Le câble en micro par défaut (« Régler Discord pour moi ») : l'app
+        // s'écouterait elle-même, elle prend un vrai micro.
+        None => host
+            .default_input_device()
+            .filter(|d| !d.name().is_ok_and(|n| n.contains(VB_CABLE_CAPTURE)))
+            .or_else(|| find_input_where(|n| !n.contains(VB_CABLE_CAPTURE))),
         Some(name) => find_input_where(|n| n == name),
     }
 }
