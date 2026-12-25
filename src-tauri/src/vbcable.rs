@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
@@ -36,15 +37,15 @@ pub fn pick_setup<'a>(names: &[&'a str], arm64: bool) -> Option<&'a str> {
 }
 
 /// Décompresse tout le pack (l'installeur a besoin des pilotes à côté de lui).
-fn unpack(zip_bytes: &[u8], dir: &Path) -> Result<PathBuf, String> {
-    let _ = fs::remove_dir_all(dir);
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+fn unpack(zip_bytes: &[u8], dir: &Path) -> Result<(), String> {
+    let tmp = dir.with_extension("download");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|_| "le pack de VB-Cable est abîmé".to_string())?;
-    let mut files = Vec::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else { continue };
-        let out = dir.join(&rel);
+        let out = tmp.join(&rel);
         if entry.is_dir() {
             fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             continue;
@@ -54,12 +55,32 @@ fn unpack(zip_bytes: &[u8], dir: &Path) -> Result<PathBuf, String> {
         }
         let mut f = fs::File::create(&out).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
-        files.push(rel.to_string_lossy().into_owned());
     }
+    if find_setup(&tmp).is_none() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err("installeur introuvable dans le pack de VB-Cable".into());
+    }
+    fs::rename(&tmp, dir).map_err(|e| e.to_string())
+}
+
+/// L'installeur déjà décompressé dans ce dossier, s'il y est.
+fn find_setup(dir: &Path) -> Option<PathBuf> {
+    let files: Vec<String> = walk(dir).iter().filter_map(|p| p.strip_prefix(dir).ok()).map(|p| p.to_string_lossy().into_owned()).collect();
     let names: Vec<&str> = files.iter().map(String::as_str).collect();
-    let setup = pick_setup(&names, cfg!(target_arch = "aarch64") || is_arm64_windows())
-        .ok_or("installeur introuvable dans le pack de VB-Cable")?;
-    Ok(dir.join(setup))
+    pick_setup(&names, cfg!(target_arch = "aarch64") || is_arm64_windows()).map(|n| dir.join(n))
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 /// L'appli x64 peut tourner émulée sur un PC ARM : on regarde Windows.
@@ -72,13 +93,17 @@ fn is_arm64_windows() -> bool {
 fn run_as_admin(exe: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let file = wide(exe);
     let cwd = wide(exe.parent().unwrap_or(exe));
-    // « runas » : Windows affiche sa fenêtre « Autoriser cette application… ».
+    // Conseillé par Microsoft avant ShellExecute (fil à part, déjà fait = sans effet).
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    // « runas » : Windows affiche sa fenêtre « Autoriser cette application… »
+    // et ne rend la main qu'une fois qu'on y a répondu.
     let code = unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(file.as_ptr()), PCWSTR::null(), PCWSTR(cwd.as_ptr()), SW_SHOWNORMAL) };
     match code.0 as isize {
         n if n > 32 => Ok(()),
@@ -93,22 +118,35 @@ fn run_as_admin(_exe: &Path) -> Result<(), String> {
     Err("l'installation de VB-Cable ne marche que sous Windows".into())
 }
 
-/// Télécharge le pack officiel et lance son installeur.
+/// Télécharge le pack officiel et lance son installeur. Un pack déjà
+/// décompressé est repris tel quel (« Relancer l'installeur »).
 #[tauri::command]
 pub async fn install_vb_cable(app: AppHandle) -> Result<(), String> {
-    let page = match crate::online::client()?.get(PAGE_URL).send().await {
+    let page = match crate::online::client()?.get(PAGE_URL).timeout(Duration::from_secs(8)).send().await {
         Ok(res) => res.text().await.unwrap_or_default(),
         Err(_) => String::new(),
     };
     let url = pack_url(&page);
-    let data = crate::youtube::fetch(&url, 20 << 20)
-        .await
-        .map_err(|_| "téléchargement de VB-Cable impossible : vérifie ta connexion, ou installe-le depuis son site".to_string())?;
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("vbcable");
-    let setup = tauri::async_runtime::spawn_blocking(move || unpack(&data, &dir))
+    let pack = url.rsplit('/').next().unwrap_or(FALLBACK_PACK).trim_end_matches(".zip").to_string();
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("vbcable");
+    let dir = root.join(&pack);
+    if find_setup(&dir).is_none() {
+        let data = crate::youtube::fetch(&url, 20 << 20)
+            .await
+            .map_err(|_| "téléchargement de VB-Cable impossible : vérifie ta connexion, ou installe-le depuis son site".to_string())?;
+        let dir = dir.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Les anciens packs ne servent plus.
+            for old in fs::read_dir(&root).into_iter().flatten().flatten() {
+                let _ = fs::remove_dir_all(old.path());
+            }
+            unpack(&data, &dir)
+        })
         .await
         .map_err(|e| e.to_string())??;
-    run_as_admin(&setup)
+    }
+    let setup = find_setup(&dir).ok_or("installeur introuvable dans le pack de VB-Cable")?;
+    tauri::async_runtime::spawn_blocking(move || run_as_admin(&setup)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
