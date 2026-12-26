@@ -5,11 +5,13 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.database.Cursor;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.WindowInsets;
@@ -74,6 +76,10 @@ public class MainActivity extends Activity {
     private Added added;
     private Sender sender;
     private volatile long keyAsked;
+    /** Une mise à jour se télécharge ou attend la réponse d'Android. */
+    private final AtomicBoolean updating = new AtomicBoolean();
+    /** Parti autoriser l'installation dans les réglages d'Android : on reprend au retour. */
+    private boolean updateAfterSettings;
 
     /** Un fichier ou un lien reçu par le menu « Partager ». */
     private static final class Shared {
@@ -121,6 +127,7 @@ public class MainActivity extends Activity {
         if (saved == null && !again) {
             follow(getIntent().getData());
             receive(getIntent());
+            installed(getIntent());
         }
         open();
     }
@@ -129,7 +136,120 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         follow(intent.getData());
+        installed(intent);
         if (receive(intent)) web.evaluateJavascript("window.shared?.()", null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (updateAfterSettings) {
+            updateAfterSettings = false;
+            if (getPackageManager().canRequestPackageInstalls()) update();
+            else updateState("error", "Sans cette autorisation, Android ne laisse pas l'appli se mettre à jour.");
+        }
+    }
+
+    // ---------- Mise à jour de l'appli ----------
+
+    /** Dit à la page où en est la mise à jour : progress, ready, idle ou error. */
+    private void updateState(String what, Object detail) {
+        String arg = detail == null ? "null" : JSONObject.quote(String.valueOf(detail));
+        runOnUiThread(() -> {
+            if (!isDestroyed()) web.evaluateJavascript("window.updateState?.(\"" + what + "\"," + arg + ")", null);
+        });
+    }
+
+    /** Dernière version publiée, demandée à GitHub au plus toutes les 6 heures. */
+    private void checkUpdate(boolean now) {
+        SharedPreferences p = prefs();
+        long at = p.getLong("latestAt", 0);
+        String known = p.getString("latest", null);
+        if (!now && known != null && System.currentTimeMillis() - at < 6 * 3600_000L) {
+            updateFound(known, false);
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String v = Update.latest();
+                if (v != null) p.edit().putString("latest", v).putLong("latestAt", System.currentTimeMillis()).apply();
+                updateFound(v, now);
+            } catch (IOException e) {
+                if (now) updateState("error", "Impossible de joindre GitHub : vérifie internet.");
+                else if (known != null) updateFound(known, false);
+            }
+        }).start();
+    }
+
+    private void updateFound(String version, boolean asked) {
+        String arg = version == null ? "null" : JSONObject.quote(version);
+        runOnUiThread(() -> {
+            if (!isDestroyed()) web.evaluateJavascript("window.updateFound?.(" + arg + "," + asked + ")", null);
+        });
+    }
+
+    /** Télécharge la nouvelle version et la remet à Android, qui demande « Mettre à jour ? ». */
+    private void update() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            // Une seule fois : Android demande d'autoriser l'appli à installer des mises à jour.
+            say("Autorise « Soundboard » à installer des applis, puis reviens ici.");
+            updateAfterSettings = true;
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException e) {
+                updateAfterSettings = false;
+                updateState("error", "Réglage introuvable : ouvre la page de la soundboard sur GitHub pour l'installer.");
+            }
+            return;
+        }
+        if (!updating.compareAndSet(false, true)) return;
+        updateState("progress", 0);
+        new Thread(() -> {
+            try {
+                File apk = Update.download(this, percent -> updateState("progress", percent));
+                String wrong = Update.check(this, apk);
+                if (wrong != null) {
+                    Update.clean(this);
+                    updating.set(false);
+                    updateState("error", wrong);
+                    return;
+                }
+                Update.install(this, apk);
+            } catch (IOException | RuntimeException e) {
+                Update.clean(this);
+                updating.set(false);
+                updateState("error", "Téléchargement raté (" + e.getMessage() + "). Réessaie.");
+            }
+        }).start();
+    }
+
+    /** Réponse d'Android après {@link Update#install}. */
+    private void installed(Intent intent) {
+        if (intent == null || !Update.DONE.equals(intent.getAction())) return;
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) {
+                try {
+                    startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    updateState("ready", null);
+                    return;
+                } catch (ActivityNotFoundException ignored) {
+                    // traité comme un échec ci-dessous
+                }
+            }
+        }
+        updating.set(false);
+        Update.clean(this);
+        if (status == PackageInstaller.STATUS_SUCCESS || status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            updateState("idle", null);
+        } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
+            updateState("error", "Android refuse : cette version n'est pas signée pareil. Désinstalle l'appli puis réinstalle-la.");
+        } else if (status == PackageInstaller.STATUS_FAILURE_STORAGE) {
+            updateState("error", "Plus assez de place sur le téléphone pour la mise à jour.");
+        } else {
+            updateState("error", "Android a refusé la mise à jour. Réessaie plus tard.");
+        }
     }
 
     /** Menu « Partager » d'une autre appli : un lien, un son ou une vidéo. */
@@ -601,6 +721,18 @@ public class MainActivity extends Activity {
                     keyAsked = 0; // PC trop vieux ou reparti : on redemandera
                 }
             }).start();
+        }
+
+        /** Cherche une nouvelle version de l'appli (now : demandé par la personne). */
+        @JavascriptInterface
+        public void checkUpdate(boolean now) {
+            runOnUiThread(() -> MainActivity.this.checkUpdate(now));
+        }
+
+        /** Bouton « Mettre à jour ». */
+        @JavascriptInterface
+        public void update() {
+            runOnUiThread(MainActivity.this::update);
         }
 
         /** Son partagé depuis une autre appli et ajouté : retour à cette appli. */

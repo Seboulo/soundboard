@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- « Mettre à jour » : l'appli installe elle-même sa nouvelle version (Update.java). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- usesCleartextTraffic : le PC parle en HTTP simple sur le réseau de la maison. -->
     <application

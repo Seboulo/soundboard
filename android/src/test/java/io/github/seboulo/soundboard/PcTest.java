@@ -42,14 +42,14 @@ public class PcTest {
             answer(other, seen, n -> "un autre appareil du reseau");
             answer(moved, seen, n -> Pc.proof(CODE, n));
             Pc lost = Pc.parse("http://127.0.0.3:" + other.getLocalPort() + "/?t=" + CODE);
+            // Sur un autre réseau, on ne cherche pas. Vérifié avant la recherche : après,
+            // une connexion encore en route vers 127.0.0.7 peut arriver en retard.
+            assertNull(lost.search(List.of("192.168.1.20")));
+            assertEquals(List.of(), seen);
             assertEquals("http://127.0.0.200:" + other.getLocalPort() + "/?t=" + CODE, lost.search(List.of("10.0.0.4", "127.0.0.1")).link());
             // Le code n'est donné à personne.
             assertFalse(seen.isEmpty());
             for (String request : seen) assertFalse(request, request.contains(CODE));
-            // Sur un autre réseau, on ne cherche pas.
-            seen.clear();
-            assertNull(lost.search(List.of("192.168.1.20")));
-            assertEquals(List.of(), seen);
         }
     }
 

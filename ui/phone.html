@@ -169,6 +169,9 @@
     .notice p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
     .notice .row { margin-top: 10px; }
     .notice.offline { background: color-mix(in srgb, var(--danger) 11%, var(--bg)); }
+    #update-btn { min-width: 118px; text-align: center; }
+    #update-btn.off { opacity: .6; pointer-events: none; }
+    .sheet .foot .link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); }
     .notice .x { border: 0; background: none; color: var(--muted); padding: 2px; margin: -2px -4px 0 0; }
     .toast {
       position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 9; padding: 12px 14px;
@@ -299,8 +302,8 @@
       <div><b>Le PC ne répond pas</b><p id="offline-text"></p></div>
     </div>
     <div class="notice" id="update" hidden>
-      <div><b>Nouvelle version de l'appli</b><p>Installe-la par-dessus : tes sons restent dans le téléphone.</p></div>
-      <a class="btn primary" data-apk>Installer</a>
+      <div><b id="update-title">Nouvelle version de l'appli</b><p id="update-text">Installe-la par-dessus : tes sons restent dans le téléphone.</p></div>
+      <a class="btn primary" id="update-btn" data-apk>Mettre à jour</a>
     </div>
     <div class="notice" id="app-tip" hidden>
       <div><b>L'appli Android</b><p>Elle garde tes sons et tes extraits dans le téléphone et les joue partout, même quand le PC est éteint.</p>
@@ -350,7 +353,7 @@
     <div id="pc-app" hidden style="display:grid;gap:12px">
       <button type="button" class="btn primary big" data-scan>Scanner le QR code du PC</button>
       <form class="row" data-paste><input class="field" inputmode="url" placeholder="ou colle son adresse" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Relier</button></form>
-      <p class="foot" id="pc-foot"></p>
+      <p class="foot"><span id="pc-foot"></span> <button type="button" class="link" id="update-check" hidden>Chercher une mise à jour</button></p>
     </div>
     <button type="button" class="btn big" id="pc-close">Fermer</button>
   </div>
@@ -1005,6 +1008,46 @@
       return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
     };
 
+    // ---------- Mise à jour de l'appli ----------
+    // L'appli demande à GitHub (Update.java) ; le PC dit aussi sa version.
+    let updateTo = "";
+    let updateBusy = false;
+    function showUpdate(version) {
+      if (!version || !newer(version, APP_VERSION) || (updateTo && !newer(version, updateTo))) return;
+      updateTo = version;
+      $("update-title").textContent = `La version ${version} est sortie`;
+      $("update").hidden = false;
+    }
+    window.updateFound = (version, asked) => {
+      showUpdate(version);
+      if (asked && !updateTo) showError(`L'appli est à jour (${APP_VERSION})`);
+    };
+    window.updateState = (what, detail) => {
+      const btn = $("update-btn");
+      updateBusy = what === "progress";
+      btn.classList.toggle("off", updateBusy);
+      if (updateBusy) {
+        $("update").hidden = false;
+        btn.textContent = `${detail || 0} %`;
+        $("update-text").textContent = "Téléchargement… Android te demandera ensuite « Mettre à jour ? ».";
+        return;
+      }
+      btn.textContent = "Mettre à jour";
+      $("update-text").textContent = what === "ready"
+        ? "Touche « Mettre à jour » dans la fenêtre d'Android : tes sons restent dans le téléphone."
+        : "Installe-la par-dessus : tes sons restent dans le téléphone.";
+      if (what === "error") showError(detail);
+    };
+    if (APP && window.Appli?.update) {
+      $("update-btn").onclick = (e) => {
+        e.preventDefault();
+        if (!updateBusy) window.Appli.update();
+      };
+      $("update-check").hidden = false;
+      $("update-check").onclick = () => window.Appli.checkUpdate(true);
+      window.Appli.checkUpdate(false);
+    }
+
     let last = "";
     let lastSounds = "";
     let refreshing = false;
@@ -1034,7 +1077,7 @@
             if (APP) try { localStorage.setItem("state", saved); } catch {}
             render();
           } else markPlaying();
-          if (APP && APP_VERSION && state.version) $("update").hidden = !newer(state.version, APP_VERSION);
+          if (APP && APP_VERSION && state.version) showUpdate(state.version);
         }
         showStatus();
         sync();
