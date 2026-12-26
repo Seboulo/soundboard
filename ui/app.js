@@ -2942,6 +2942,7 @@ async function renderPhoneInfo() {
   // SVG produit par l'app elle-même (bibliothèque qrcode).
   $("#phone-qr").innerHTML = info.qr_svg;
   $("#phone-url").textContent = info.url;
+  $("#phone-public").hidden = !info.public_network;
   box.hidden = false;
 }
 
@@ -4518,9 +4519,16 @@ async function addFiles(cmd, args) {
 // ---------- Nouvelle version ----------
 
 const banner = $("#update-banner");
+// Avancement du téléchargement en cours (null s'il n'y en a pas).
+let updateProgress = null;
+listen("update-progress", ({ payload }) => updateProgress?.(payload));
 // Télécharge et installe la nouvelle version ; `onStatus` affiche l'avancement.
 async function installUpdate(info, onStatus) {
   onStatus(`Téléchargement de la version ${info.version}, l'app va redémarrer toute seule.`);
+  updateProgress = ({ percent, done }) => {
+    const how = percent == null ? `${(done / 1e6).toFixed(1)} Mo` : `${percent} %`;
+    onStatus(percent === 100 ? `Installation de la version ${info.version}… l'app va redémarrer toute seule.` : `Téléchargement de la version ${info.version} : ${how}`);
+  };
   try {
     await invoke("install_update");
     return true;
@@ -4528,6 +4536,8 @@ async function installUpdate(info, onStatus) {
     // Version publiée sans mise à jour intégrée, ou pas de connexion.
     onStatus(`Mise à jour impossible : ${e}`);
     return false;
+  } finally {
+    updateProgress = null;
   }
 }
 async function checkUpdate() {

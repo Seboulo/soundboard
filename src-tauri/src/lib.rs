@@ -2901,6 +2901,8 @@ async fn clip_to_sound(
 struct PhoneInfo {
     url: String,
     qr_svg: String,
+    /// Réseau « public » pour Windows : à déconseiller (voir `phone`).
+    public_network: bool,
 }
 
 #[tauri::command]
@@ -2912,7 +2914,7 @@ fn get_phone_info(state: State<AppState>) -> Result<Option<PhoneInfo>, String> {
     let url = phone::page_url(settings.phone_port, &settings.phone_token)
         .ok_or("adresse du PC sur le réseau introuvable (es-tu connecté en Wi-Fi ou en câble ?)")?;
     let qr_svg = phone::qr_svg(&url)?;
-    Ok(Some(PhoneInfo { url, qr_svg }))
+    Ok(Some(PhoneInfo { url, qr_svg, public_network: phone::on_public_network() }))
 }
 
 /// Change le code secret : les anciens liens du téléphone ne marchent plus.
@@ -3035,8 +3037,22 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     state.audio.stop_all();
     // L'installeur ferme l'appli sans passer par la sortie normale.
     state.flush_plays();
+    // Avancement affiché dans l'appli (un message par pour cent).
+    let progress = app.clone();
+    let mut done = 0u64;
+    let mut shown = None;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            move |chunk, total| {
+                done += chunk as u64;
+                let percent = total.filter(|t| *t > 0).map(|t| (done * 100 / t).min(100));
+                if percent != shown {
+                    shown = percent;
+                    let _ = progress.emit("update-progress", serde_json::json!({ "percent": percent, "done": done }));
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| format!("mise à jour impossible : {e}"))?;
     // Windows peut refuser de lancer l'installeur tout juste téléchargé

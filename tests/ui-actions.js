@@ -4,7 +4,8 @@
 // « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
 // à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
 // (VB-Cable repéré seul, test du micro), invitation au salon, recherche à
-// plusieurs mots, délai mesuré, jeu en administrateur, son relancé après une veille.
+// plusieurs mots, délai mesuré, jeu en administrateur, son relancé après une veille,
+// avancement d'une mise à jour, téléphone sur un Wi-Fi public.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -61,9 +62,10 @@ function fakeApp() {
       { status: 'info', title: "Délai jusqu'à Discord", detail: 'Mesure le temps…', action: 'measure' },
       ...(app.elevatedGame ? [{ status: 'warn', title: 'Raccourcis bloqués dans un jeu', detail: '« Jeu.exe » tourne en administrateur.', action: 'admin' }] : []),
     ],
+    get_phone_info: () => ({ url: 'http://192.168.1.20:8787/?t=abc', qr_svg: '<svg></svg>', public_network: !!app.publicWifi }),
     measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
-    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
+    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -554,6 +556,29 @@ function fakeApp() {
       // Son relancé tout seul après une veille.
       await p.evaluate(() => window.app.emit('audio-restarted', 'câble'));
       assert.match(await p.textContent('#toast'), /Son relancé : Windows avait coupé le câble/);
+    }),
+    test('20. mise à jour : avancement du téléchargement', async ({ p }) => {
+      await p.evaluate(() => { window.app.updateReady = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('[data-action="check-update"]');
+      await eventually(async () => /4\.0\.0 disponible/.test(await p.textContent('#update-status')), 'version trouvée');
+      await p.click('[data-action="check-update"]');
+      await p.evaluate(() => window.app.emit('update-progress', { percent: 42, done: 4e6 }));
+      assert.match(await p.textContent('#update-status'), /Téléchargement de la version 4\.0\.0 : 42 %/);
+      await p.evaluate(() => window.app.emit('update-progress', { percent: null, done: 5.5e6 }));
+      assert.match(await p.textContent('#update-status'), /5\.5 Mo/);
+      await p.evaluate(() => window.app.emit('update-progress', { percent: 100, done: 1e7 }));
+      assert.match(await p.textContent('#update-status'), /Installation de la version 4\.0\.0/);
+      await p.evaluate(() => window.app.finishUpdate());
+    }),
+    test('21. téléphone sur un Wi-Fi public : mise en garde', async ({ p, shot }) => {
+      await p.evaluate(() => { window.app.publicWifi = true; window.app.config.settings.phone_enabled = true; window.app.config.settings.phone_token = 'abc'; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=remote]');
+      await eventually(async () => p.isVisible('#phone-qr'), 'QR code affiché');
+      assert.strictEqual(await p.isVisible('#phone-public'), true);
+      await shot('telephone-wifi-public');
     }),
     test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
       await p.evaluate(() => { window.app.noCable = true; });
