@@ -1962,6 +1962,45 @@ fn recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
+/// Délai mesuré entre un son lancé et son arrivée dans le câble.
+#[derive(Serialize)]
+struct DelayReport {
+    median_ms: u32,
+    min_ms: u32,
+    max_ms: u32,
+    verdict: &'static str,
+}
+
+/// « Mesurer le délai » du diagnostic : quelques bips dans le câble,
+/// chronométrés à leur retour par CABLE Output.
+#[tauri::command]
+async fn measure_delay(app: AppHandle) -> Result<DelayReport, String> {
+    let audio = app.state::<AppState>().audio.clone();
+    let mut delays = tauri::async_runtime::spawn_blocking(move || audio.measure_delay())
+        .await
+        .map_err(|e| e.to_string())??;
+    delays.sort_by(f32::total_cmp);
+    let median = delays[delays.len() / 2];
+    let report = DelayReport {
+        median_ms: median.round() as u32,
+        min_ms: delays[0].round() as u32,
+        max_ms: delays[delays.len() - 1].round() as u32,
+        verdict: delay_verdict(median),
+    };
+    journal::write(&format!("Délai mesuré jusqu'au câble : {} ms ({} à {} ms)", report.median_ms, report.min_ms, report.max_ms));
+    Ok(report)
+}
+
+fn delay_verdict(median_ms: f32) -> &'static str {
+    if median_ms <= 60.0 {
+        "Très rapide : le son arrive dans Discord presque aussitôt."
+    } else if median_ms <= 120.0 {
+        "Correct : à peine perceptible."
+    } else {
+        "Plus lent que d'habitude : le PC est peut-être très occupé, ou le câble n'est pas en 48000 Hz (voir plus haut)."
+    }
+}
+
 /// Test de voix : 5 s de silence puis 5 s de parole. Enregistre ta voix
 /// brute et traitée, mesure ta pièce et ton micro, puis règle le micro
 /// (calibrage et égaliseur conseillé).
@@ -2004,7 +2043,8 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard", "listen" ou "admin".
+    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard", "listen",
+    /// "admin" ou "measure".
     action: Option<&'static str>,
 }
 
@@ -2139,6 +2179,16 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
             ));
         }
     }
+    // Délai jusqu'à Discord, mesuré à la demande.
+    if devices.vb_cable.is_some() && settings.virtual_device.is_some() {
+        checks.push(check(
+            "info",
+            "Délai jusqu'à Discord",
+            "Mesure le temps entre un son lancé et son arrivée dans le câble, là où Discord le prend. Discord ajoute ensuite son propre délai (réseau).",
+            Some("measure"),
+        ));
+    }
+
     // Raccourcis et jeux en administrateur.
     if elevated::self_elevated() {
         checks.push(check(
@@ -3691,6 +3741,7 @@ pub fn run() {
             stop_all,
             open_vb_cable_page,
             relaunch_as_admin,
+            measure_delay,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,

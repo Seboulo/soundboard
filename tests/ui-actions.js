@@ -4,7 +4,7 @@
 // « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
 // à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
 // (VB-Cable repéré seul, test du micro), invitation au salon, recherche à
-// plusieurs mots.
+// plusieurs mots, délai mesuré, jeu en administrateur, son relancé après une veille.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -58,7 +58,10 @@ function fakeApp() {
       { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
       { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
+      { status: 'info', title: "Délai jusqu'à Discord", detail: 'Mesure le temps…', action: 'measure' },
+      ...(app.elevatedGame ? [{ status: 'warn', title: 'Raccourcis bloqués dans un jeu', detail: '« Jeu.exe » tourne en administrateur.', action: 'admin' }] : []),
     ],
+    measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
     edit_sounds: ({ patches }) => {
@@ -534,6 +537,23 @@ function fakeApp() {
       });
       console.log(`  (600 sons : ${ms.toFixed(1)} ms par frappe au pire)`);
       assert.ok(ms < 50, `${ms} ms`);
+    }),
+    test('19. diagnostic : mesurer le délai, jeu en administrateur', async ({ p, calls, shot }) => {
+      await p.evaluate(() => { window.app.elevatedGame = true; });
+      await p.click('#cable-status');
+      const row = '#diag-list .check:has(b:text("Délai jusqu\'à Discord"))';
+      await p.click(`${row} button`);
+      await eventually(async () => /38 ms \(de 31 à 47 ms\)\. Très rapide/.test(await p.textContent(`${row} small`)), 'résultat affiché');
+      assert.strictEqual(await p.textContent(`${row} button`), 'Refaire');
+      await shot('diagnostic-delai');
+      await p.click('#diag-list .check:has(b:text("Raccourcis bloqués")) button');
+      await eventually(async () => (await calls('relaunch_as_admin')).length === 1, 'relance demandée');
+      // Le bandeau propose la même chose.
+      await p.evaluate(() => { const s = window.app.snapshot(); s.warnings = ['Jeu : « Jeu.exe » tourne en administrateur : Windows y bloque tes raccourcis.']; window.app.emit('snapshot', s); });
+      assert.strictEqual(await p.textContent('#warnings .warning button:not(.ghost)'), 'Relancer en administrateur');
+      // Son relancé tout seul après une veille.
+      await p.evaluate(() => window.app.emit('audio-restarted', 'câble'));
+      assert.match(await p.textContent('#toast'), /Son relancé : Windows avait coupé le câble/);
     }),
     test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
       await p.evaluate(() => { window.app.noCable = true; });

@@ -3524,6 +3524,20 @@ function diagAction(action, leave) {
       leave();
       openWizard();
     });
+  } else if (action === "measure") {
+    b.textContent = "Mesurer";
+    b.addEventListener("click", async () => {
+      const small = b.closest(".check")?.querySelector("small");
+      b.disabled = true;
+      b.textContent = "Mesure…";
+      const res = await call("measure_delay", undefined, { onError: (e) => small && (small.textContent = `Mesure impossible : ${e}`) });
+      b.disabled = false;
+      b.textContent = "Refaire";
+      if (res && small) {
+        const spread = res.max_ms - res.min_ms > 5 ? ` (de ${res.min_ms} à ${res.max_ms} ms)` : "";
+        small.textContent = `${res.median_ms} ms${spread}. ${res.verdict}`;
+      }
+    });
   } else if (action === "admin") {
     b.textContent = "Relancer en administrateur";
     b.addEventListener("click", relaunchAsAdmin);

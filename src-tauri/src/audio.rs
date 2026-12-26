@@ -133,6 +133,8 @@ enum Command {
     RecordSlot(Sender<Result<Arc<Mutex<RecordSlot>>, String>>),
     /// Sons à préparer en mémoire en tâche de fond (raccourcis, favoris).
     Prepare(Vec<PlayRequest>),
+    /// Mesure le délai entre un son lancé et son retour par CABLE Output.
+    MeasureDelay(Sender<Result<Vec<f32>, String>>),
 }
 
 /// Échange entre le moteur et le fil du micro pour le test de voix.
@@ -261,6 +263,14 @@ impl AudioHandle {
 
     pub fn stop_preview(&self) {
         let _ = self.send(Command::StopPreview);
+    }
+
+    /// Délais mesurés (ms) entre un son lancé et son arrivée de l'autre côté
+    /// du câble, là où Discord le prend (quelques secondes).
+    pub fn measure_delay(&self) -> Result<Vec<f32>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Command::MeasureDelay(reply))?;
+        wait(rx)
     }
 
     /// Prépare ces sons en mémoire, en tâche de fond : le premier appui sur
@@ -1061,6 +1071,9 @@ impl Engine {
             Command::StopPreview => {
                 self.stop(PREVIEW_ID);
             }
+            Command::MeasureDelay(reply) => {
+                let _ = reply.send(self.measure_delay());
+            }
             Command::Prepare(sounds) => {
                 self.prepared = sounds;
                 // Le cache ne se vide pas avant 10 min sans son.
@@ -1226,6 +1239,76 @@ impl Engine {
         let r = render_fx(req)?;
         self.cache.put(key, r.clone());
         Ok(r)
+    }
+
+    /// Envoie un petit bip dans le câble et chronomètre son retour par
+    /// CABLE Output, comme Discord le reçoit : bus de mélange, Windows,
+    /// VB-Cable et capture compris. Ta voix est coupée pendant la mesure.
+    fn measure_delay(&mut self) -> Result<Vec<f32>, String> {
+        if self.playing.iter().any(|p| p.stopping.is_none()) {
+            return Err("arrête d'abord les sons en cours".into());
+        }
+        let virt = self.virt.as_ref().ok_or("le câble n'est pas ouvert : choisis CABLE Input dans les réglages")?;
+        let device = find_input_where(|n| n.contains(VB_CABLE_CAPTURE))
+            .ok_or("« CABLE Output » introuvable : VB-Cable est-il installé ?")?;
+        let supported = device.default_input_config().map_err(|e| e.to_string())?;
+        let channels = supported.channels().max(1) as usize;
+        let rate = supported.sample_rate().0.max(1);
+        let format = supported.sample_format();
+        let config: cpal::StreamConfig = supported.into();
+        let heard: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let armed = Arc::new(AtomicBool::new(false));
+        let (heard2, armed2) = (heard.clone(), armed.clone());
+        let filter: CaptureFilter = Box::new(move |samples| {
+            let now = Instant::now();
+            if !armed2.load(Ordering::Relaxed) {
+                samples.for_each(drop);
+                return Vec::new();
+            }
+            let data: Vec<f32> = samples.collect();
+            if let Some(i) = data.iter().position(|s| s.abs() > CLICK_HEARD) {
+                // Le paquet arrive d'un coup : le bip est arrivé autant de
+                // trames avant la fin du paquet.
+                let after = (data.len() - i) / channels;
+                let at = now.checked_sub(Duration::from_secs_f64(after as f64 / rate as f64)).unwrap_or(now);
+                armed2.store(false, Ordering::Relaxed);
+                if let Ok(mut h) = heard2.lock() {
+                    *h = Some(at);
+                }
+            }
+            Vec::new()
+        });
+        let stream = open_capture(&device, &config, format, Arc::new(Mutex::new(VecDeque::new())), 1, filter)?;
+        stream.play().map_err(|e| e.to_string())?;
+        if let Some(v) = &self.mic_voice {
+            v.set_volume(0.0);
+        }
+        thread::sleep(Duration::from_millis(300));
+        let mut delays = Vec::new();
+        for _ in 0..DELAY_MEASURES {
+            if let Ok(mut h) = heard.lock() {
+                *h = None;
+            }
+            armed.store(true, Ordering::Relaxed);
+            let t0 = Instant::now();
+            let voice = virt.bus.add(click(virt.rate()), 1.0);
+            while t0.elapsed() < Duration::from_secs(1) {
+                if let Some(at) = heard.lock().ok().and_then(|h| *h) {
+                    delays.push(at.saturating_duration_since(t0).as_secs_f32() * 1000.0);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            armed.store(false, Ordering::Relaxed);
+            voice.stop();
+            thread::sleep(Duration::from_millis(150));
+        }
+        drop(stream);
+        self.apply_mic_level();
+        if delays.is_empty() {
+            return Err("le bip n'est pas revenu par CABLE Output : vérifie que le câble choisi est CABLE Input et que le volume d'enregistrement de CABLE Output n'est pas à zéro dans Windows".into());
+        }
+        Ok(delays)
     }
 
     /// Lance la préparation des sons de `prepared`, en arrêtant celle d'avant.
@@ -1747,6 +1830,18 @@ impl<S: Source<Item = f32>> Source for EndFade<S> {
 
 /// Ta voix est coupée en ce moment (raccourci, bip ou volume à zéro).
 static MIC_SILENT: AtomicBool = AtomicBool::new(false);
+
+/// Nombre de bips de la mesure du délai.
+const DELAY_MEASURES: usize = 5;
+/// Au-dessus (-34 dBFS), le bip est arrivé : le câble est muet sinon (voix coupée).
+const CLICK_HEARD: f32 = 0.02;
+
+/// Bip de 10 ms à 1 kHz pour la mesure du délai.
+fn click(rate: u32) -> Box<dyn Source<Item = f32> + Send> {
+    let n = (rate / 100).max(1) as usize;
+    let data: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / rate as f32).sin() * 0.5).collect();
+    Box::new(rodio::buffer::SamplesBuffer::new(1, rate, data))
+}
 
 /// Volume du bip de censure (-12 dBFS) : net, sans couvrir les sons.
 const BLEEP_LEVEL: f32 = 0.25;
