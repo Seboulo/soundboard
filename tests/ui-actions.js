@@ -3,7 +3,8 @@
 // repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
 // « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
 // à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
-// (VB-Cable repéré seul, test du micro), invitation au salon.
+// (VB-Cable repéré seul, test du micro), invitation au salon, recherche à
+// plusieurs mots.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -486,6 +487,53 @@ function fakeApp() {
       // On les retrouve avec la recherche des réglages.
       await p.fill('#set-search', 'onglet suivant');
       assert.match(await p.textContent('#set-results'), /Onglet suivant/);
+    }),
+    test('18. recherche : plusieurs mots, meilleur résultat en premier, Entrée le joue', async ({ p, calls, shot }) => {
+      await p.evaluate(() => {
+        const base = window.app.find('f');
+        const more = [['g', 'Cri de chèvre', 'Memes'], ['h', 'La chèvre qui crie', null], ['i', 'Écrire au tableau', null], ['j', 'Ouragan', 'Cris']];
+        for (const [id, name, category] of more) window.app.config.sounds.push({ ...JSON.parse(JSON.stringify(base)), id, name, category, path: `${id}.mp3` });
+        window.app.config.categories.push('Cris');
+        window.app.emit('snapshot', window.app.snapshot());
+      });
+      const shown = () => p.$$eval('#grid .pad[data-id]', (els) => els.map((e) => e.dataset.id).join(''));
+      for (const q of ['chevre cri', 'cri chevre', 'CHÈV']) {
+        await p.fill('#search', q);
+        assert.strictEqual(await shown(), 'gh', `« ${q} »`);
+      }
+      // Le nom qui commence par la recherche d'abord, puis un mot du nom, puis
+      // le milieu d'un mot, puis l'onglet seulement.
+      await p.fill('#search', 'cri');
+      assert.strictEqual(await shown(), 'ghij');
+      assert.strictEqual(await p.getAttribute('#grid .pad.first-hit', 'data-id'), 'g');
+      assert.strictEqual(await p.isVisible('#grid .group-head'), false, 'une seule liste pendant la recherche');
+      await shot('recherche-plusieurs-mots');
+      await p.press('#search', 'Enter');
+      assert.deepStrictEqual((await calls('play_sound')).map((c) => c.id), ['g']);
+      // À égalité, le plus joué d'abord.
+      await p.evaluate(() => { window.app.find('h').plays = 9; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.fill('#search', 'chevre');
+      assert.strictEqual(await shown(), 'hg');
+      // Sans recherche, l'ordre et les groupes reviennent.
+      await p.fill('#search', '');
+      assert.strictEqual(await p.isVisible('#grid .group-head'), true);
+      // 600 sons : chaque frappe s'affiche vite.
+      const ms = await p.evaluate(() => {
+        const base = window.app.find('f');
+        for (let i = 0; i < 600; i++) window.app.config.sounds.push({ ...JSON.parse(JSON.stringify(base)), id: `n${i}`, name: `Son numéro ${i} cri`, path: `n${i}.mp3` });
+        window.app.emit('snapshot', window.app.snapshot());
+        const search = document.querySelector('#search');
+        const times = [];
+        for (const q of ['s', 'so', 'son', 'son 1', 'son 12', 'son 12 cri']) {
+          const t = performance.now();
+          search.value = q;
+          search.dispatchEvent(new Event('input'));
+          times.push(performance.now() - t);
+        }
+        return Math.max(...times.slice(1));
+      });
+      console.log(`  (600 sons : ${ms.toFixed(1)} ms par frappe au pire)`);
+      assert.ok(ms < 50, `${ms} ms`);
     }),
     test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
       await p.evaluate(() => { window.app.noCable = true; });
