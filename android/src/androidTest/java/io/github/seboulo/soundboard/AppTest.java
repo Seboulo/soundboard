@@ -234,6 +234,10 @@ public class AppTest {
 
     /** Un vrai doigt : la page n'a le droit d'ouvrir la galerie que comme ça. */
     private static void touch(ActivityScenario<MainActivity> app, String selector) throws Exception {
+        // Une fiche monte en 0,2 s : touchée pendant qu'elle bouge, le doigt peut
+        // tomber à côté du bouton. On attend qu'elle soit posée.
+        waitFor(app, "(() => { for (let e = document.querySelector('" + selector + "'); e; e = e.parentElement)"
+                + " if (e.getAnimations().some((a) => a.playState === 'running')) return false; return true; })()", "true");
         String at = js(app, "(() => { const r = document.querySelector('" + selector + "').getBoundingClientRect();"
                 + "return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio; })()");
         String[] xy = at.replace("\"", "").split(" ");
