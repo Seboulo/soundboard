@@ -758,6 +758,7 @@ dialog, .set-panes, .results { overscroll-behavior: contain; }
 .phone-qr svg { display: block; width: 100%; height: auto; }
 .phone-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .phone-text p { margin: 0; }
+.phone-text .phone-public { padding: 8px 10px; border-radius: 8px; font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
 .phone-text code { word-break: break-all; font-size: 12px; user-select: all; }
 .phone-text button { align-self: flex-start; font-size: 12px; padding: 5px 10px; }
 

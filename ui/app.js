@@ -462,6 +462,12 @@ function renderStatus() {
 }
 
 /** Bouton adapté à chaque problème : on va droit à ce qui le corrige. */
+/** Relance la soundboard en administrateur (Windows demande la permission). */
+async function relaunchAsAdmin() {
+  toast("Accepte la demande de Windows : la soundboard va se relancer");
+  await call("relaunch_as_admin");
+}
+
 function warningAction(w) {
   const settings = (tab) => ({ label: "Régler", run: () => openSettings().then(() => showSettingsTab(tab)) });
   if (w.startsWith("Audio : ")) {
@@ -472,6 +478,7 @@ function warningAction(w) {
   if (w.startsWith("Téléphone : ")) return settings("remote");
   if (w.startsWith("Démarrage : ")) return settings("general");
   if (w.startsWith("Réglages : ")) return null;
+  if (w.startsWith("Jeu : ")) return { label: "Relancer en administrateur", run: relaunchAsAdmin };
   if (w.startsWith("Sons : ")) return { label: "Les retrouver", run: recoverSounds };
   return { label: "Diagnostic", run: openDiagnostics };
 }
@@ -547,9 +554,11 @@ function setChildren(parent, nodes) {
 
 function renderGrid() {
   const grid = $("#grid");
-  const q = fold($("#search").value.trim());
-  // Sans accents ni majuscules, dans le nom ou l'onglet.
-  const matches = (s) => !q || fold(s.name).includes(q) || fold(s.category || "").includes(q);
+  const q = fold($("#search").value.trim()).replace(/\s+/g, " ");
+  // Sans accents ni majuscules, dans le nom ou l'onglet ; chaque mot tapé
+  // doit s'y trouver, dans n'importe quel ordre (« chevre cri »).
+  const words = q ? q.split(" ") : [];
+  const matches = (s) => !q || words.every((w) => fold(`${s.name} ${s.category || ""}`).includes(w));
   let sounds;
   if (currentTab === TOP_TAB) {
     sounds = state.config.sounds
@@ -567,6 +576,8 @@ function renderGrid() {
   } else {
     sounds = sortSounds(state.config.sounds.filter((s) => (!currentTab || s.category === currentTab) && matches(s)));
   }
+  // Pendant une recherche, le meilleur résultat d'abord : Entrée le joue.
+  if (q) sounds = rankSearch(sounds, q, words);
   // Oubli des sons sélectionnés qui n'existent plus.
   for (const id of selection) if (!soundById(id)) selection.delete(id);
   const pads = [];
@@ -575,7 +586,8 @@ function renderGrid() {
   // Calculé une fois ici, pas pour chaque tuile (600 sons : 600 × 600 passages).
   const tabCount = categories().length;
   padTabShown = !!((currentTab && !isSpecialTab(currentTab)) || (!currentTab && tabCount));
-  const groups = !currentTab && tabCount ? soundGroups(sounds, !q) : null;
+  // Une recherche montre une seule liste, classée (pas par onglet).
+  const groups = !currentTab && tabCount && !q ? soundGroups(sounds, true) : null;
   if (groups) {
     let n = 0;
     for (const g of groups) {
@@ -633,6 +645,27 @@ let closedGroups = new Set();
 try {
   closedGroups = new Set(JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]"));
 } catch {}
+
+/**
+ * Classe les résultats d'une recherche : le nom commence par la recherche,
+ * puis chaque mot tapé commence un mot du nom, puis le nom contient les
+ * mots, puis seulement l'onglet. À égalité, les plus joués d'abord, puis
+ * l'ordre habituel.
+ */
+function rankSearch(sounds, q, words) {
+  const rank = (s) => {
+    const name = fold(s.name);
+    if (name.startsWith(q)) return 0;
+    const parts = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 1;
+    if (words.every((w) => name.includes(w))) return 2;
+    return 3;
+  };
+  return sounds
+    .map((s, i) => ({ s, i, r: rank(s) }))
+    .sort((a, b) => a.r - b.r || (b.s.plays || 0) - (a.s.plays || 0) || a.i - b.i)
+    .map((x) => x.s);
+}
 
 function soundGroups(sounds, showEmpty) {
   const groups = [];
@@ -2909,6 +2942,7 @@ async function renderPhoneInfo() {
   // SVG produit par l'app elle-même (bibliothèque qrcode).
   $("#phone-qr").innerHTML = info.qr_svg;
   $("#phone-url").textContent = info.url;
+  $("#phone-public").hidden = !info.public_network;
   box.hidden = false;
 }
 
@@ -3491,6 +3525,23 @@ function diagAction(action, leave) {
       leave();
       openWizard();
     });
+  } else if (action === "measure") {
+    b.textContent = "Mesurer";
+    b.addEventListener("click", async () => {
+      const small = b.closest(".check")?.querySelector("small");
+      b.disabled = true;
+      b.textContent = "Mesure…";
+      const res = await call("measure_delay", undefined, { onError: (e) => small && (small.textContent = `Mesure impossible : ${e}`) });
+      b.disabled = false;
+      b.textContent = "Refaire";
+      if (res && small) {
+        const spread = res.max_ms - res.min_ms > 5 ? ` (de ${res.min_ms} à ${res.max_ms} ms)` : "";
+        small.textContent = `${res.median_ms} ms${spread}. ${res.verdict}`;
+      }
+    });
+  } else if (action === "admin") {
+    b.textContent = "Relancer en administrateur";
+    b.addEventListener("click", relaunchAsAdmin);
   } else if (action.startsWith("settings:")) {
     b.textContent = "Régler";
     b.addEventListener("click", () => {
@@ -4468,9 +4519,16 @@ async function addFiles(cmd, args) {
 // ---------- Nouvelle version ----------
 
 const banner = $("#update-banner");
+// Avancement du téléchargement en cours (null s'il n'y en a pas).
+let updateProgress = null;
+listen("update-progress", ({ payload }) => updateProgress?.(payload));
 // Télécharge et installe la nouvelle version ; `onStatus` affiche l'avancement.
 async function installUpdate(info, onStatus) {
   onStatus(`Téléchargement de la version ${info.version}, l'app va redémarrer toute seule.`);
+  updateProgress = ({ percent, done }) => {
+    const how = percent == null ? `${(done / 1e6).toFixed(1)} Mo` : `${percent} %`;
+    onStatus(percent === 100 ? `Installation de la version ${info.version}… l'app va redémarrer toute seule.` : `Téléchargement de la version ${info.version} : ${how}`);
+  };
   try {
     await invoke("install_update");
     return true;
@@ -4478,6 +4536,8 @@ async function installUpdate(info, onStatus) {
     // Version publiée sans mise à jour intégrée, ou pas de connexion.
     onStatus(`Mise à jour impossible : ${e}`);
     return false;
+  } finally {
+    updateProgress = null;
   }
 }
 async function checkUpdate() {
@@ -5333,6 +5393,8 @@ listen("room-sent", ({ payload }) => {
   toast(`« ${payload} » envoyé chez ${t?.name ?? "ton pote"}`);
 });
 listen("room-error", ({ payload }) => toast(String(payload), true));
+// Veille, pilote redémarré… : l'audio s'est rouvert tout seul.
+listen("audio-restarted", ({ payload }) => toast(`Son relancé : Windows avait coupé le ${payload}`));
 // « Ne pas déranger » : rien ne s'affiche ni ne joue de la part des potes.
 // Les extraits sont gardés dans l'historique ; coupé au prochain lancement.
 const dndBtn = $("#dnd-toggle");

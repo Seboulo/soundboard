@@ -11,7 +11,7 @@
 use crate::dynamics::TruePeak;
 use crate::replay::Ring;
 use rodio::Source;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -111,6 +111,9 @@ struct Track {
 pub struct Bus {
     tracks: Arc<Mutex<Vec<Track>>>,
     rate: u32,
+    /// Blocs déjà joués : s'il n'avance plus, Windows a coupé la sortie
+    /// (veille, pilote redémarré…) et le moteur la rouvre.
+    ticks: Arc<AtomicU64>,
 }
 
 impl Bus {
@@ -126,9 +129,11 @@ impl Bus {
         let channels = channels.max(1);
         let rate = rate.max(1);
         let tracks = Arc::new(Mutex::new(Vec::new()));
+        let ticks = Arc::new(AtomicU64::new(0));
         let block = (rate as usize / 200).max(32);
         let source = BusSource {
             tracks: tracks.clone(),
+            ticks: ticks.clone(),
             channels: channels as usize,
             rate,
             block,
@@ -144,11 +149,16 @@ impl Bus {
             meters: vec![TruePeak::default(); channels.max(1) as usize],
             tap,
         };
-        (Self { tracks, rate }, source)
+        (Self { tracks, rate, ticks }, source)
     }
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Nombre de blocs joués depuis l'ouverture (avance même en silence).
+    pub fn ticks(&self) -> u64 {
+        self.ticks.load(Ordering::Relaxed)
     }
 
     /// Joue `source` (déjà à la fréquence du bus) à ce volume.
@@ -192,6 +202,7 @@ impl Bus {
 /// Côté rodio : source infinie qui sort le mélange limité.
 pub struct BusSource {
     tracks: Arc<Mutex<Vec<Track>>>,
+    ticks: Arc<AtomicU64>,
     channels: usize,
     rate: u32,
     /// Taille d'un bloc, en trames.
@@ -277,6 +288,7 @@ impl BusSource {
     }
 
     fn refill(&mut self) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
         if !self.primed {
             self.ahead_target = self.mix_block();
             std::mem::swap(&mut self.ahead, &mut self.mix);
@@ -421,5 +433,14 @@ mod tests {
         voice.stop();
         (&mut out).take(960).count();
         assert!(voice.is_done());
+    }
+
+    #[test]
+    fn ticks_advance_even_in_silence() {
+        let (bus, mut out) = Bus::new(2, 48_000);
+        assert_eq!(bus.ticks(), 0);
+        // 100 ms de silence : 20 blocs de 5 ms.
+        (&mut out).take(48_00 * 2).count();
+        assert!(bus.ticks() >= 20, "{}", bus.ticks());
     }
 }

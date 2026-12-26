@@ -6,12 +6,15 @@ mod calibration;
 mod config;
 mod cuts;
 mod decoder;
+mod devwatch;
+mod elevated;
 mod denoise;
 mod dynamics;
 mod effects;
 mod giphy;
 mod journal;
 mod mixer;
+mod ready;
 mod resample;
 mod sound_fx;
 mod online;
@@ -106,6 +109,8 @@ struct AppState {
     rev: AtomicU64,
     /// Compteurs de lecture changés mais pas encore écrits sur le disque.
     plays_dirty: AtomicBool,
+    /// Jeux vus en administrateur depuis le lancement (raccourcis bloqués).
+    elevated_games: Mutex<Vec<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -184,6 +189,7 @@ const WARN_HOTKEY: &str = "Raccourci : ";
 const WARN_STARTUP: &str = "Démarrage : ";
 const WARN_PHONE: &str = "Téléphone : ";
 const WARN_CONFIG: &str = "Réglages : ";
+const WARN_GAME: &str = "Jeu : ";
 const WARN_SOUNDS: &str = "Sons : ";
 /// Démarre, redémarre ou arrête la page du téléphone selon les réglages.
 fn apply_phone(app: &AppHandle) {
@@ -883,6 +889,7 @@ fn audio_route(settings: &Settings, d: &DeviceList) -> [Option<String>; 3] {
 /// Surveille les casques et micros : quand l'un est débranché, rebranché ou
 /// que Windows change le périphérique par défaut, l'audio se reconnecte seul.
 fn watch_devices(app: AppHandle) {
+    let app2 = app.clone();
     let check = move || {
         let state = app.state::<AppState>();
         // Au passage : les compteurs de lecture en attente partent sur le disque.
@@ -900,17 +907,75 @@ fn watch_devices(app: AppHandle) {
         }
         let _ = app.emit("snapshot", state.snapshot());
     };
+    devwatch::start();
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        // Windows prévient tout de suite d'un branchement ; sinon, une
+        // vérification toutes les 3 s.
+        if devwatch::wait(std::time::Duration::from_secs(3)) {
+            // Plusieurs avis arrivent d'un coup, et le pilote a besoin d'un
+            // instant avant de pouvoir s'ouvrir.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            devwatch::wait(std::time::Duration::ZERO);
+        }
         // Un plantage une fois (pilote audio capricieux…) n'arrête pas la
         // surveillance pour de bon : le casque rebranché revenait plus.
         let _ = survive(&check);
+        let _ = survive(|| watch_elevated_game(&app2));
     });
+}
+
+/// Un jeu en administrateur au premier plan : Windows y bloque les
+/// raccourcis de la soundboard (voir `elevated`). Signalé une fois par jeu.
+fn watch_elevated_game(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() {
+        return;
+    }
+    let Some(game) = elevated::foreground_elevated_game() else { return };
+    let names = {
+        let mut seen = state.elevated_games.lock_ok();
+        if seen.contains(&game) {
+            return;
+        }
+        seen.push(game);
+        seen.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+    };
+    let verb = if names.contains(", ") { "tournent" } else { "tourne" };
+    state.set_warnings(
+        WARN_GAME,
+        vec![format!("{names} {verb} en administrateur : Windows y bloque tes raccourcis. Relance la soundboard en administrateur pour qu'ils y marchent.")],
+    );
+    let _ = app.emit("snapshot", state.snapshot());
+}
+
+/// Relance la soundboard en administrateur, puis ferme celle-ci.
+#[tauri::command]
+fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.flush_plays();
+    elevated::relaunch_as_admin()?;
+    if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
+        winpos::save(&w);
+    }
+    app.exit(0);
+    Ok(())
+}
+
+/// Sons à garder prêts en mémoire : ceux qui ont un raccourci, puis les
+/// favoris les plus joués. Leur premier lancement part aussi vite que les
+/// suivants, effets compris (voir `ready`).
+fn prepare_sounds(state: &AppState, config: &Config) {
+    const MAX: usize = 48;
+    let mut picked: Vec<&Sound> = config.sounds.iter().filter(|s| s.hotkey.is_some() || s.favorite).collect();
+    picked.sort_by_key(|s| (s.hotkey.is_none(), std::cmp::Reverse(s.plays)));
+    let requests = picked.into_iter().take(MAX).map(|s| play_request(state, s)).collect();
+    state.audio.prepare(requests);
 }
 
 fn register_hotkeys(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
+    prepare_sounds(&state, &config);
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
@@ -2023,6 +2088,45 @@ fn recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
+/// Délai mesuré entre un son lancé et son arrivée dans le câble.
+#[derive(Serialize)]
+struct DelayReport {
+    median_ms: u32,
+    min_ms: u32,
+    max_ms: u32,
+    verdict: &'static str,
+}
+
+/// « Mesurer le délai » du diagnostic : quelques bips dans le câble,
+/// chronométrés à leur retour par CABLE Output.
+#[tauri::command]
+async fn measure_delay(app: AppHandle) -> Result<DelayReport, String> {
+    let audio = app.state::<AppState>().audio.clone();
+    let mut delays = tauri::async_runtime::spawn_blocking(move || audio.measure_delay())
+        .await
+        .map_err(|e| e.to_string())??;
+    delays.sort_by(f32::total_cmp);
+    let median = delays[delays.len() / 2];
+    let report = DelayReport {
+        median_ms: median.round() as u32,
+        min_ms: delays[0].round() as u32,
+        max_ms: delays[delays.len() - 1].round() as u32,
+        verdict: delay_verdict(median),
+    };
+    journal::write(&format!("Délai mesuré jusqu'au câble : {} ms ({} à {} ms)", report.median_ms, report.min_ms, report.max_ms));
+    Ok(report)
+}
+
+fn delay_verdict(median_ms: f32) -> &'static str {
+    if median_ms <= 60.0 {
+        "Très rapide : le son arrive dans Discord presque aussitôt."
+    } else if median_ms <= 120.0 {
+        "Correct : à peine perceptible."
+    } else {
+        "Plus lent que d'habitude : le PC est peut-être très occupé, ou le câble n'est pas en 48000 Hz (voir plus haut)."
+    }
+}
+
 /// Test de voix : 5 s de silence puis 5 s de parole. Enregistre ta voix
 /// brute et traitée, mesure ta pièce et ton micro, puis règle le micro
 /// (calibrage et égaliseur conseillé).
@@ -2065,7 +2169,8 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard" ou "listen".
+    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard", "listen",
+    /// "admin" ou "measure".
     action: Option<&'static str>,
 }
 
@@ -2199,6 +2304,47 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 Some("settings:mic"),
             ));
         }
+    }
+    // Délai jusqu'à Discord, mesuré à la demande.
+    if devices.vb_cable.is_some() && settings.virtual_device.is_some() {
+        checks.push(check(
+            "info",
+            "Délai jusqu'à Discord",
+            "Mesure le temps entre un son lancé et son arrivée dans le câble, là où Discord le prend. Discord ajoute ensuite son propre délai (réseau).",
+            Some("measure"),
+        ));
+    }
+
+    // Raccourcis et jeux en administrateur.
+    if elevated::self_elevated() {
+        checks.push(check(
+            "info",
+            "La soundboard tourne en administrateur",
+            "Tes raccourcis marchent aussi dans les jeux lancés en administrateur. Glisser des fichiers depuis l'Explorateur ne marche pas dans ce mode : utilise « Ajouter ».",
+            None,
+        ));
+    } else {
+        let games = state.elevated_games.lock_ok().clone();
+        if !games.is_empty() {
+            checks.push(check(
+                "warn",
+                "Raccourcis bloqués dans un jeu",
+                format!(
+                    "{} tourne en administrateur : Windows n'y laisse pas passer les raccourcis d'une appli normale. Relance la soundboard en administrateur.",
+                    games.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+                ),
+                Some("admin"),
+            ));
+        }
+    }
+    let late = ready::LATE.load(Ordering::Relaxed);
+    if late > 0 {
+        checks.push(check(
+            "warn",
+            "Un son a eu un petit blanc",
+            format!("{late} fois depuis le lancement, un son n'était pas encore prêt en mémoire : le PC était très occupé (jeu qui charge, antivirus…)."),
+            None,
+        ));
     }
 
     // Discord.
@@ -2881,6 +3027,8 @@ async fn clip_to_sound(
 struct PhoneInfo {
     url: String,
     qr_svg: String,
+    /// Réseau « public » pour Windows : à déconseiller (voir `phone`).
+    public_network: bool,
 }
 
 #[tauri::command]
@@ -2892,7 +3040,7 @@ fn get_phone_info(state: State<AppState>) -> Result<Option<PhoneInfo>, String> {
     let url = phone::page_url(settings.phone_port, &settings.phone_token)
         .ok_or("adresse du PC sur le réseau introuvable (es-tu connecté en Wi-Fi ou en câble ?)")?;
     let qr_svg = phone::qr_svg(&url)?;
-    Ok(Some(PhoneInfo { url, qr_svg }))
+    Ok(Some(PhoneInfo { url, qr_svg, public_network: phone::on_public_network() }))
 }
 
 /// Change le code secret : les anciens liens du téléphone ne marchent plus.
@@ -3015,8 +3163,22 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     state.audio.stop_all();
     // L'installeur ferme l'appli sans passer par la sortie normale.
     state.flush_plays();
+    // Avancement affiché dans l'appli (un message par pour cent).
+    let progress = app.clone();
+    let mut done = 0u64;
+    let mut shown = None;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            move |chunk, total| {
+                done += chunk as u64;
+                let percent = total.filter(|t| *t > 0).map(|t| (done * 100 / t).min(100));
+                if percent != shown {
+                    shown = percent;
+                    let _ = progress.emit("update-progress", serde_json::json!({ "percent": percent, "done": done }));
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| format!("mise à jour impossible : {e}"))?;
     // Windows peut refuser de lancer l'installeur tout juste téléchargé
@@ -3517,6 +3679,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Relancée en administrateur : l'ancienne doit être fermée d'abord.
+    elevated::wait_for_previous();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // Une seule instance, sinon les raccourcis globaux se marchent dessus.
@@ -3567,6 +3731,19 @@ pub fn run() {
                 AudioEvent::Mic(level) => {
                     let _ = handle.emit("mic-level", level);
                 }
+                AudioEvent::Reopened(stream, result) => {
+                    journal::write(&format!("Audio : le {stream} ne répondait plus (veille ou pilote), audio rouvert"));
+                    let handle = handle.clone();
+                    std::thread::spawn(move || {
+                        let Some(state) = handle.try_state::<AppState>() else { return };
+                        let ok = result.is_ok();
+                        state.set_warnings(WARN_AUDIO, result.err().map_or_else(Vec::new, |e| e.lines().map(String::from).collect()));
+                        if ok {
+                            let _ = handle.emit("audio-restarted", stream);
+                        }
+                        let _ = handle.emit("snapshot", state.snapshot());
+                    });
+                }
                 AudioEvent::Learned(device, speech_db) => {
                     // Hors du fil audio : il ne doit attendre ni les
                     // réglages ni le disque.
@@ -3603,6 +3780,7 @@ pub fn run() {
                 clips: Default::default(),
                 rev: AtomicU64::new(0),
                 plays_dirty: AtomicBool::new(false),
+                elevated_games: Mutex::new(Vec::new()),
             };
             empty_trash(&state);
             if let Some(note) = config_note {
@@ -3704,6 +3882,8 @@ pub fn run() {
             add_online,
             stop_all,
             open_vb_cable_page,
+            relaunch_as_admin,
+            measure_delay,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,
