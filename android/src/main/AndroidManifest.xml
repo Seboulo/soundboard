@@ -21,6 +21,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Menu « Partager » d'une autre appli : un lien, un son ou une vidéo devient un son. -->
+            <intent-filter android:label="Ajouter à la soundboard">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
             <!-- « Relier à ce PC », sur la page ouverte avec le QR code. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
