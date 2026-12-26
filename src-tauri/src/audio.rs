@@ -38,6 +38,7 @@ type Reply = Sender<Result<(), String>>;
 type PlayReply = Sender<Result<PlayOutcome, String>>;
 
 /// Ce qu'il faut pour jouer un son (découpe et gain déjà calculés).
+#[derive(Clone)]
 pub struct PlayRequest {
     pub id: String,
     pub path: PathBuf,
@@ -94,6 +95,9 @@ pub enum AudioEvent {
     /// lancement : envoyé quand il est connu, puis s'il bouge de 2 dB.
     /// Avec le nom du micro réellement ouvert (pas « par défaut »).
     Learned(Option<String>, f32),
+    /// Windows avait coupé ce flux (veille, pilote redémarré…) : l'audio a
+    /// été rouvert, avec ce résultat.
+    Reopened(&'static str, Result<(), String>),
 }
 
 /// Identifiant réservé à la pré-écoute dans l'éditeur (casque uniquement).
@@ -477,6 +481,8 @@ struct Playing {
     fade: Duration,
     /// Arrêt en fondu en cours depuis cet instant.
     stopping: Option<Instant>,
+    /// Son en boucle (musique de fond…) : relancé si l'audio est rouvert.
+    request: Option<PlayRequest>,
 }
 
 impl Playing {
@@ -515,6 +521,81 @@ struct Engine {
     fx_cache: VecDeque<(FxKey, Rendered)>,
     /// Dernier son joué ou arrêté (voir `FX_CACHE_IDLE`).
     last_activity: Option<Instant>,
+    /// Trames captées par le micro : s'il n'avance plus, Windows l'a coupé.
+    mic_ticks: Option<Arc<AtomicU64>>,
+    health: Health,
+}
+
+/// Un flux qui n'avance plus depuis ce temps a été coupé par Windows.
+const STALL: Duration = Duration::from_secs(2);
+/// Entre deux réouvertures ratées, on attend de plus en plus (au plus 1 min).
+const REOPEN_FIRST_WAIT: Duration = Duration::from_secs(5);
+const REOPEN_MAX_WAIT: Duration = Duration::from_secs(60);
+/// Noms des flux surveillés, dans l'ordre de `Engine::counters`.
+const STREAMS: [&str; 3] = ["casque", "câble", "micro"];
+
+/// Surveille que le casque, le câble et le micro avancent encore.
+///
+/// Quand Windows coupe un flux (sortie de veille, pilote USB qui redémarre,
+/// casque qui revient sous le même nom), cpal le signale seulement dans la
+/// console puis arrête le flux pour de bon : sans ça, plus aucun son ni
+/// voix n'arrivait dans Discord jusqu'au redémarrage de l'appli.
+#[derive(Default)]
+struct Health {
+    /// Dernière valeur vue de chaque compteur, et depuis quand.
+    seen: [Option<(u64, Instant)>; 3],
+    /// Pas de nouvelle réouverture avant cet instant.
+    next_try: Option<Instant>,
+    wait: Duration,
+    /// Dernière fois qu'un flux était arrêté.
+    last_stall: Option<Instant>,
+}
+
+impl Health {
+    /// Le premier flux arrêté depuis `STALL`, s'il y en a un.
+    fn check(&mut self, counters: [Option<u64>; 3], now: Instant) -> Option<usize> {
+        let mut stalled = None;
+        for (i, counter) in counters.into_iter().enumerate() {
+            let slot = &mut self.seen[i];
+            match (counter, slot.as_mut()) {
+                (None, _) => *slot = None,
+                (Some(v), None) => *slot = Some((v, now)),
+                (Some(v), Some((last, since))) => {
+                    if v != *last {
+                        (*last, *since) = (v, now);
+                    } else if now.duration_since(*since) >= STALL && stalled.is_none() {
+                        stalled = Some(i);
+                    }
+                }
+            }
+        }
+        match stalled {
+            Some(_) => self.last_stall = Some(now),
+            // Une minute sans souci : la prochaine coupure est réparée aussitôt.
+            None if self.last_stall.is_some_and(|t| now.duration_since(t) > REOPEN_MAX_WAIT) => {
+                self.wait = Duration::ZERO;
+                self.next_try = None;
+                self.last_stall = None;
+            }
+            None => {}
+        }
+        stalled
+    }
+
+    /// Vrai si on peut rouvrir maintenant ; la fois suivante attendra plus.
+    fn may_reopen(&mut self, now: Instant) -> bool {
+        if self.next_try.is_some_and(|t| now < t) {
+            return false;
+        }
+        self.wait = if self.wait.is_zero() { REOPEN_FIRST_WAIT } else { (self.wait * 2).min(REOPEN_MAX_WAIT) };
+        self.next_try = Some(now + self.wait);
+        true
+    }
+
+    /// Les flux viennent d'être rouverts : on repart de zéro pour chacun.
+    fn reset_streams(&mut self) {
+        self.seen = Default::default();
+    }
 }
 
 /// Voix enregistrée pour en faire un son, partagée avec le fil du micro.
@@ -584,10 +665,39 @@ fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, on_event: impl Fn(Audio
                 None => last_learned = None,
             }
         }
+        let now = Instant::now();
+        if let Some(which) = engine.health.check(engine.counters(), now) {
+            if engine.health.may_reopen(now) {
+                let result = engine.reopen();
+                on_event(AudioEvent::Reopened(STREAMS[which], result));
+            }
+        }
     }
 }
 
 impl Engine {
+    /// Compteurs du casque, du câble et du micro (`None` : pas ouvert).
+    fn counters(&self) -> [Option<u64>; 3] {
+        [
+            self.monitor.as_ref().map(|o| o.bus.ticks()),
+            self.virt.as_ref().map(|o| o.bus.ticks()),
+            self.mic_ticks.as_ref().map(|t| t.load(Ordering::Relaxed)),
+        ]
+    }
+
+    /// Rouvre tout l'audio avec les mêmes réglages, comme quand on rebranche
+    /// un casque ; les sons en boucle (musique de fond…) repartent.
+    fn reopen(&mut self) -> Result<(), String> {
+        let loops: Vec<PlayRequest> =
+            self.playing.iter().filter(|p| p.stopping.is_none()).filter_map(|p| p.request.clone()).collect();
+        let settings = self.settings.clone();
+        let result = self.configure(settings);
+        for req in loops {
+            let _ = self.start(req, false);
+        }
+        result
+    }
+
     fn configure(&mut self, settings: Settings) -> Result<(), String> {
         self.stop_all();
         self.stop_cable();
@@ -599,8 +709,10 @@ impl Engine {
             v.stop();
         }
         self.mic_stream = None;
+        self.mic_ticks = None;
         self.monitor = None;
         self.virt = None;
+        self.health.reset_streams();
         self.settings = settings;
 
         let mut errors = Vec::new();
@@ -858,7 +970,10 @@ impl Engine {
                 crate::mixer::VOICE_DUCK.store(1.0f32.to_bits(), Ordering::Relaxed);
             })
             .map_err(|e| e.to_string())?;
+        let ticks = Arc::new(AtomicU64::new(0));
+        let ticks2 = ticks.clone();
         let filter: CaptureFilter = Box::new(move |samples| {
+            ticks2.fetch_add(1, Ordering::Relaxed);
             if raw_tx.try_send(samples.collect()).is_err() {
                 CAPTURE_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
             }
@@ -875,6 +990,7 @@ impl Engine {
             .add(Box::new(Resample::new(mic, virt.rate())), volume);
 
         self.mic_stream = Some(stream);
+        self.mic_ticks = Some(ticks);
         self.mic_voice = Some(voice);
         self.mic_tap = Some((tap_on, tap));
         self.mic_record = Some(record);
@@ -1003,6 +1119,7 @@ impl Engine {
     }
 
     fn start(&mut self, req: PlayRequest, monitor_only: bool) -> Result<(), String> {
+        let request = (req.looping && !monitor_only && req.id != PREVIEW_ID).then(|| req.clone());
         // Effets : calculés une fois, partagés par le casque et le câble.
         let rendered = if req.fx.is_neutral() { None } else { Some(self.rendered(&req)?) };
         let mut targets = Vec::new();
@@ -1072,6 +1189,7 @@ impl Engine {
             fade_target,
             fade,
             stopping: None,
+            request,
         });
         Ok(())
     }
@@ -1740,7 +1858,7 @@ fn open_capture(
     max_len: usize,
     mut filter: CaptureFilter,
 ) -> Result<cpal::Stream, String> {
-    let err_fn = |e| eprintln!("erreur de capture : {e}");
+    let err_fn = |e| crate::journal::write(&format!("Audio : erreur de capture ({e})"));
     // Presque tous les micros arrivent en f32 ; quelques pilotes annoncent
     // des entiers (16 ou 32 bits, parfois 8) : on les ramène tous à −1…1.
     macro_rules! capture {
@@ -1906,6 +2024,61 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_stream_that_stops_is_reopened_once_then_with_growing_waits() {
+        let mut h = Health::default();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Casque et câble avancent, le micro reste bloqué à 7.
+        assert_eq!(h.check([Some(1), Some(1), Some(7)], at(0)), None);
+        assert_eq!(h.check([Some(50), Some(50), Some(7)], at(1000)), None);
+        assert_eq!(h.check([Some(100), Some(100), Some(7)], at(2100)), Some(2));
+        assert!(h.may_reopen(at(2100)));
+        // Toujours bloqué juste après : on attend 5 s avant de réessayer…
+        assert!(!h.may_reopen(at(3000)));
+        assert!(h.may_reopen(at(7200)));
+        // … puis 10 s.
+        assert!(!h.may_reopen(at(15000)));
+        assert!(h.may_reopen(at(17300)));
+    }
+
+    #[test]
+    fn streams_that_keep_moving_are_never_reopened() {
+        let mut h = Health::default();
+        let t0 = Instant::now();
+        for i in 0..100u64 {
+            // Même au repos, chaque sortie avance (blocs de silence).
+            assert_eq!(h.check([Some(i), Some(i * 2), None], t0 + Duration::from_millis(i * 100)), None);
+        }
+    }
+
+    #[test]
+    fn a_closed_stream_is_not_a_stalled_one() {
+        let mut h = Health::default();
+        let t0 = Instant::now();
+        assert_eq!(h.check([Some(1), None, None], t0), None);
+        assert_eq!(h.check([None, None, None], t0 + Duration::from_secs(10)), None);
+        // Rouvert : son temps repart de zéro.
+        assert_eq!(h.check([Some(1), None, None], t0 + Duration::from_secs(11)), None);
+        assert_eq!(h.check([Some(1), None, None], t0 + Duration::from_secs(12)), None);
+    }
+
+    #[test]
+    fn after_a_quiet_minute_the_next_cut_is_fixed_at_once() {
+        let mut h = Health::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        h.check([Some(1), None, None], at(0));
+        assert_eq!(h.check([Some(1), None, None], at(3)), Some(0));
+        assert!(h.may_reopen(at(3)));
+        h.reset_streams();
+        for s in 4..70 {
+            assert_eq!(h.check([Some(s), None, None], at(s)), None);
+        }
+        assert_eq!(h.check([Some(69), None, None], at(72)), Some(0));
+        assert!(h.may_reopen(at(72)));
+    }
 
     #[test]
     fn learned_voice_level_only_fits_the_microphone_it_was_measured_on() {

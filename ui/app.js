@@ -5333,6 +5333,8 @@ listen("room-sent", ({ payload }) => {
   toast(`« ${payload} » envoyé chez ${t?.name ?? "ton pote"}`);
 });
 listen("room-error", ({ payload }) => toast(String(payload), true));
+// Veille, pilote redémarré… : l'audio s'est rouvert tout seul.
+listen("audio-restarted", ({ payload }) => toast(`Son relancé : Windows avait coupé le ${payload}`));
 // « Ne pas déranger » : rien ne s'affiche ni ne joue de la part des potes.
 // Les extraits sont gardés dans l'historique ; coupé au prochain lancement.
 const dndBtn = $("#dnd-toggle");

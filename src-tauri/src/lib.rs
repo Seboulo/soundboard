@@ -6,6 +6,7 @@ mod calibration;
 mod config;
 mod cuts;
 mod decoder;
+mod devwatch;
 mod denoise;
 mod dynamics;
 mod effects;
@@ -774,8 +775,16 @@ fn watch_devices(app: AppHandle) {
         }
         let _ = app.emit("snapshot", state.snapshot());
     };
+    devwatch::start();
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        // Windows prévient tout de suite d'un branchement ; sinon, une
+        // vérification toutes les 3 s.
+        if devwatch::wait(std::time::Duration::from_secs(3)) {
+            // Plusieurs avis arrivent d'un coup, et le pilote a besoin d'un
+            // instant avant de pouvoir s'ouvrir.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            devwatch::wait(std::time::Duration::ZERO);
+        }
         // Un plantage une fois (pilote audio capricieux…) n'arrête pas la
         // surveillance pour de bon : le casque rebranché revenait plus.
         let _ = survive(&check);
@@ -3440,6 +3449,19 @@ pub fn run() {
                 }
                 AudioEvent::Mic(level) => {
                     let _ = handle.emit("mic-level", level);
+                }
+                AudioEvent::Reopened(stream, result) => {
+                    journal::write(&format!("Audio : le {stream} ne répondait plus (veille ou pilote), audio rouvert"));
+                    let handle = handle.clone();
+                    std::thread::spawn(move || {
+                        let Some(state) = handle.try_state::<AppState>() else { return };
+                        let ok = result.is_ok();
+                        state.set_warnings(WARN_AUDIO, result.err().map_or_else(Vec::new, |e| e.lines().map(String::from).collect()));
+                        if ok {
+                            let _ = handle.emit("audio-restarted", stream);
+                        }
+                        let _ = handle.emit("snapshot", state.snapshot());
+                    });
                 }
                 AudioEvent::Learned(device, speech_db) => {
                     // Hors du fil audio : il ne doit attendre ni les
