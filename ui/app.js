@@ -462,6 +462,12 @@ function renderStatus() {
 }
 
 /** Bouton adapté à chaque problème : on va droit à ce qui le corrige. */
+/** Relance la soundboard en administrateur (Windows demande la permission). */
+async function relaunchAsAdmin() {
+  toast("Accepte la demande de Windows : la soundboard va se relancer");
+  await call("relaunch_as_admin");
+}
+
 function warningAction(w) {
   const settings = (tab) => ({ label: "Régler", run: () => openSettings().then(() => showSettingsTab(tab)) });
   if (w.startsWith("Audio : ")) {
@@ -472,6 +478,7 @@ function warningAction(w) {
   if (w.startsWith("Téléphone : ")) return settings("remote");
   if (w.startsWith("Démarrage : ")) return settings("general");
   if (w.startsWith("Réglages : ")) return null;
+  if (w.startsWith("Jeu : ")) return { label: "Relancer en administrateur", run: relaunchAsAdmin };
   if (w.startsWith("Sons : ")) return { label: "Les retrouver", run: recoverSounds };
   return { label: "Diagnostic", run: openDiagnostics };
 }
@@ -3517,6 +3524,9 @@ function diagAction(action, leave) {
       leave();
       openWizard();
     });
+  } else if (action === "admin") {
+    b.textContent = "Relancer en administrateur";
+    b.addEventListener("click", relaunchAsAdmin);
   } else if (action.startsWith("settings:")) {
     b.textContent = "Régler";
     b.addEventListener("click", () => {

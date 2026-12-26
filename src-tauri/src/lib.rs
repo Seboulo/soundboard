@@ -7,6 +7,7 @@ mod config;
 mod cuts;
 mod decoder;
 mod devwatch;
+mod elevated;
 mod denoise;
 mod dynamics;
 mod effects;
@@ -108,6 +109,8 @@ struct AppState {
     rev: AtomicU64,
     /// Compteurs de lecture changés mais pas encore écrits sur le disque.
     plays_dirty: AtomicBool,
+    /// Jeux vus en administrateur depuis le lancement (raccourcis bloqués).
+    elevated_games: Mutex<Vec<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -186,6 +189,7 @@ const WARN_HOTKEY: &str = "Raccourci : ";
 const WARN_STARTUP: &str = "Démarrage : ";
 const WARN_PHONE: &str = "Téléphone : ";
 const WARN_CONFIG: &str = "Réglages : ";
+const WARN_GAME: &str = "Jeu : ";
 const WARN_SOUNDS: &str = "Sons : ";
 /// Démarre, redémarre ou arrête la page du téléphone selon les réglages.
 fn apply_phone(app: &AppHandle) {
@@ -759,6 +763,7 @@ fn audio_route(settings: &Settings, d: &DeviceList) -> [Option<String>; 3] {
 /// Surveille les casques et micros : quand l'un est débranché, rebranché ou
 /// que Windows change le périphérique par défaut, l'audio se reconnecte seul.
 fn watch_devices(app: AppHandle) {
+    let app2 = app.clone();
     let check = move || {
         let state = app.state::<AppState>();
         // Au passage : les compteurs de lecture en attente partent sur le disque.
@@ -789,7 +794,45 @@ fn watch_devices(app: AppHandle) {
         // Un plantage une fois (pilote audio capricieux…) n'arrête pas la
         // surveillance pour de bon : le casque rebranché revenait plus.
         let _ = survive(&check);
+        let _ = survive(|| watch_elevated_game(&app2));
     });
+}
+
+/// Un jeu en administrateur au premier plan : Windows y bloque les
+/// raccourcis de la soundboard (voir `elevated`). Signalé une fois par jeu.
+fn watch_elevated_game(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() {
+        return;
+    }
+    let Some(game) = elevated::foreground_elevated_game() else { return };
+    let names = {
+        let mut seen = state.elevated_games.lock_ok();
+        if seen.contains(&game) {
+            return;
+        }
+        seen.push(game);
+        seen.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+    };
+    let verb = if names.contains(", ") { "tournent" } else { "tourne" };
+    state.set_warnings(
+        WARN_GAME,
+        vec![format!("{names} {verb} en administrateur : Windows y bloque tes raccourcis. Relance la soundboard en administrateur pour qu'ils y marchent.")],
+    );
+    let _ = app.emit("snapshot", state.snapshot());
+}
+
+/// Relance la soundboard en administrateur, puis ferme celle-ci.
+#[tauri::command]
+fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.flush_plays();
+    elevated::relaunch_as_admin()?;
+    if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
+        winpos::save(&w);
+    }
+    app.exit(0);
+    Ok(())
 }
 
 /// Sons à garder prêts en mémoire : ceux qui ont un raccourci, puis les
@@ -1961,7 +2004,7 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard" ou "listen".
+    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard", "listen" ou "admin".
     action: Option<&'static str>,
 }
 
@@ -2093,6 +2136,28 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 "Processeur modeste",
                 "Si ta voix hache, passe la réduction de bruit sur « Légère ».",
                 Some("settings:mic"),
+            ));
+        }
+    }
+    // Raccourcis et jeux en administrateur.
+    if elevated::self_elevated() {
+        checks.push(check(
+            "info",
+            "La soundboard tourne en administrateur",
+            "Tes raccourcis marchent aussi dans les jeux lancés en administrateur. Glisser des fichiers depuis l'Explorateur ne marche pas dans ce mode : utilise « Ajouter ».",
+            None,
+        ));
+    } else {
+        let games = state.elevated_games.lock_ok().clone();
+        if !games.is_empty() {
+            checks.push(check(
+                "warn",
+                "Raccourcis bloqués dans un jeu",
+                format!(
+                    "{} tourne en administrateur : Windows n'y laisse pas passer les raccourcis d'une appli normale. Relance la soundboard en administrateur.",
+                    games.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+                ),
+                Some("admin"),
             ));
         }
     }
@@ -3422,6 +3487,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Relancée en administrateur : l'ancienne doit être fermée d'abord.
+    elevated::wait_for_previous();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // Une seule instance, sinon les raccourcis globaux se marchent dessus.
@@ -3521,6 +3588,7 @@ pub fn run() {
                 clips: Default::default(),
                 rev: AtomicU64::new(0),
                 plays_dirty: AtomicBool::new(false),
+                elevated_games: Mutex::new(Vec::new()),
             };
             empty_trash(&state);
             if let Some(note) = config_note {
@@ -3622,6 +3690,7 @@ pub fn run() {
             add_online,
             stop_all,
             open_vb_cable_page,
+            relaunch_as_admin,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,
