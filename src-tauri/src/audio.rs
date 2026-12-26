@@ -18,6 +18,7 @@ use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{self, SampleFormat};
 use crate::decoder::AudioFile;
 use crate::mixer::{Bus, Ducker, Voice};
+use crate::ready;
 use rodio::{OutputStream, Source};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -130,6 +131,8 @@ enum Command {
     MicRecord(bool, Sender<Result<Vec<f32>, String>>),
     /// Donne accès à l'enregistrement du micro (test de voix).
     RecordSlot(Sender<Result<Arc<Mutex<RecordSlot>>, String>>),
+    /// Sons à préparer en mémoire en tâche de fond (raccourcis, favoris).
+    Prepare(Vec<PlayRequest>),
 }
 
 /// Échange entre le moteur et le fil du micro pour le test de voix.
@@ -258,6 +261,12 @@ impl AudioHandle {
 
     pub fn stop_preview(&self) {
         let _ = self.send(Command::StopPreview);
+    }
+
+    /// Prépare ces sons en mémoire, en tâche de fond : le premier appui sur
+    /// leur raccourci part aussi vite que les suivants, effets compris.
+    pub fn prepare(&self, sounds: Vec<PlayRequest>) {
+        let _ = self.send(Command::Prepare(sounds));
     }
 
     /// Enregistrer un son au micro : `true` démarre, `false` arrête et
@@ -517,8 +526,14 @@ struct Engine {
     mic_record: Option<Arc<Mutex<RecordSlot>>>,
     /// Son enregistré au micro (Some pendant l'enregistrement).
     mic_take: Option<MicTake>,
-    /// Derniers sons avec effets déjà calculés.
-    fx_cache: VecDeque<(FxKey, Rendered)>,
+    /// Sons courts et sons avec effets prêts en mémoire (voir `ready`).
+    cache: ready::Cache,
+    /// Sons à garder prêts (raccourcis, favoris), et leur préparation en
+    /// cours : un nouveau numéro arrête la précédente.
+    prepared: Vec<PlayRequest>,
+    prepare_run: Arc<AtomicU64>,
+    /// Le cache a été vidé (appli au repos) : à refaire au prochain son.
+    prepare_again: bool,
     /// Dernier son joué ou arrêté (voir `FX_CACHE_IDLE`).
     last_activity: Option<Instant>,
     /// Trames captées par le micro : s'il n'avance plus, Windows l'a coupé.
@@ -603,19 +618,6 @@ type MicTake = Arc<Mutex<Option<Vec<f32>>>>;
 /// Une minute au plus.
 const MIC_TAKE_MAX: usize = 60 * denoise::RATE as usize;
 
-/// Ce qui change le résultat d'un son avec effets.
-#[derive(PartialEq)]
-struct FxKey {
-    path: PathBuf,
-    start_ms: u64,
-    end_ms: Option<u64>,
-    cuts: Vec<crate::cuts::Cut>,
-    looping: bool,
-    fx: SoundFx,
-}
-
-const FX_CACHE: usize = 12;
-const FX_CACHE_SAMPLES: usize = 16 << 20;
 /// Sans aucun son pendant 10 min (appli laissée près de l'horloge), les sons
 /// avec effets gardés en mémoire (jusqu'à 64 Mo) sont rendus à Windows. Le
 /// prochain se recalcule, comme la première fois.
@@ -645,8 +647,9 @@ fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, on_event: impl Fn(Audio
         }
         if !status.is_empty() {
             engine.last_activity = Some(Instant::now());
-        } else if !engine.fx_cache.is_empty() && engine.last_activity.is_none_or(|t| t.elapsed() > FX_CACHE_IDLE) {
-            engine.fx_cache = VecDeque::new();
+        } else if !engine.cache.is_empty() && engine.last_activity.is_none_or(|t| t.elapsed() > FX_CACHE_IDLE) {
+            engine.cache.clear();
+            engine.prepare_again = true;
         }
         last_status = status;
         if meter_on.load(Ordering::Relaxed) && engine.mic_stream.is_some() {
@@ -1058,6 +1061,12 @@ impl Engine {
             Command::StopPreview => {
                 self.stop(PREVIEW_ID);
             }
+            Command::Prepare(sounds) => {
+                self.prepared = sounds;
+                // Le cache ne se vide pas avant 10 min sans son.
+                self.last_activity = Some(Instant::now());
+                self.start_preparing();
+            }
             Command::MicRecord(start, reply) => {
                 let res = match &self.mic_take {
                     None => Err("ta voix n'est pas envoyée : active « Envoyer ma voix dans Discord » et choisis ton micro dans les réglages".to_string()),
@@ -1120,8 +1129,21 @@ impl Engine {
 
     fn start(&mut self, req: PlayRequest, monitor_only: bool) -> Result<(), String> {
         let request = (req.looping && !monitor_only && req.id != PREVIEW_ID).then(|| req.clone());
+        if std::mem::take(&mut self.prepare_again) {
+            self.start_preparing();
+        }
         // Effets : calculés une fois, partagés par le casque et le câble.
         let rendered = if req.fx.is_neutral() { None } else { Some(self.rendered(&req)?) };
+        // Son court : lu en mémoire, décodé une seule fois hors du fil audio.
+        let mut in_memory = None;
+        let mut progressive = None;
+        if ready::fits(&req) {
+            let key = ready::Key::of(&req);
+            match self.cache.get(&key) {
+                Some(r) => in_memory = Some(r),
+                None => progressive = Some(ready::Progressive::start(passage(&req)?, key, self.cache.clone())),
+            }
+        }
         let mut targets = Vec::new();
         // Pendant l'écoute du câble, le son arrive déjà au casque par là.
         if self.cable_voice.is_none() || monitor_only {
@@ -1140,12 +1162,13 @@ impl Engine {
         let mut monitor_voice = None;
         for (output, out_volume, to_discord) in targets {
             let Some(output) = output else { continue };
-            let source = match &rendered {
-                Some(r) => Box::new(Resample::new(
+            let source: Box<dyn Source<Item = f32> + Send> = match (&rendered, &in_memory, &progressive) {
+                (Some(r), _, _) | (None, Some(r), _) => Box::new(Resample::new(
                     Leveler::new(RenderedSource::new(r.clone(), req.looping), Levels::of(&req)),
                     output.rate(),
                 )),
-                None => match open_source(&req, output.rate()) {
+                (None, None, Some(p)) => Box::new(Resample::new(Leveler::new(p.reader(), Levels::of(&req)), output.rate())),
+                (None, None, None) => match open_source(&req, output.rate()) {
                     Ok(s) => s,
                     Err(e) => {
                         // Le casque joue peut-être déjà : sans ça, il
@@ -1196,33 +1219,48 @@ impl Engine {
 
     /// Le son découpé avec ses effets, calculé une fois puis gardé en cache.
     fn rendered(&mut self, req: &PlayRequest) -> Result<Rendered, String> {
-        let key = FxKey {
-            path: req.path.clone(),
-            start_ms: req.start_ms,
-            end_ms: req.end_ms,
-            cuts: req.cuts.clone(),
-            looping: req.looping,
-            fx: req.fx,
-        };
-        if let Some(i) = self.fx_cache.iter().position(|(k, _)| *k == key) {
-            let entry = self.fx_cache.remove(i).unwrap();
-            let r = entry.1.clone();
-            self.fx_cache.push_back(entry);
+        let key = ready::Key::of(req);
+        if let Some(r) = self.cache.get(&key) {
             return Ok(r);
         }
-        let mut decoder = AudioFile::open(&req.path)?;
-        decoder.seek_ms(req.start_ms);
-        let end = req.end_ms.map(|e| e.saturating_sub(crate::cuts::removed_ms(&req.cuts, req.start_ms, Some(e))));
-        let decoder = crate::cuts::SkipCuts::new(decoder, req.start_ms, &req.cuts);
-        let r = sound_fx::render(decoder, req.start_ms, end, &req.fx, req.looping);
-        // Au plus ~64 Mo d'échantillons gardés.
-        let mut total: usize = self.fx_cache.iter().map(|(_, r)| r.data.len()).sum::<usize>() + r.data.len();
-        while total > FX_CACHE_SAMPLES || self.fx_cache.len() >= FX_CACHE {
-            let Some((_, old)) = self.fx_cache.pop_front() else { break };
-            total -= old.data.len();
-        }
-        self.fx_cache.push_back((key, r.clone()));
+        let r = render_fx(req)?;
+        self.cache.put(key, r.clone());
         Ok(r)
+    }
+
+    /// Lance la préparation des sons de `prepared`, en arrêtant celle d'avant.
+    fn start_preparing(&mut self) {
+        let run = self.prepare_run.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.prepared.is_empty() {
+            return;
+        }
+        let (sounds, cache, current) = (self.prepared.clone(), self.cache.clone(), self.prepare_run.clone());
+        let _ = thread::Builder::new().name("preparer".into()).spawn(move || {
+            lower_thread_priority();
+            let mut budget = ready::PREPARE_SAMPLES;
+            for req in sounds {
+                if current.load(Ordering::Relaxed) != run {
+                    return;
+                }
+                let key = ready::Key::of(&req);
+                if cache.contains(&key) {
+                    continue;
+                }
+                let sound = if !req.fx.is_neutral() {
+                    render_fx(&req)
+                } else if ready::fits(&req) {
+                    passage(&req).map(ready::decode_all)
+                } else {
+                    continue;
+                };
+                let Ok(sound) = sound else { continue };
+                if sound.data.len() > budget {
+                    continue;
+                }
+                budget -= sound.data.len();
+                cache.put(key, sound);
+            }
+        });
     }
 
     /// Arrête un son ; renvoie vrai s'il était en cours.
@@ -1256,26 +1294,40 @@ impl Engine {
     }
 }
 
-fn open_source(req: &PlayRequest, rate: u32) -> Result<Box<dyn Source<Item = f32> + Send>, String> {
-    let decoder = AudioFile::open(&req.path)?;
+/// Le passage choisi du fichier : découpé, passages enlevés, petit fondu à
+/// la fin. Le même pour la lecture au fil de l'eau et pour la mémoire.
+fn passage(req: &PlayRequest) -> Result<impl Source<Item = f32> + Send + 'static, String> {
+    let mut decoder = AudioFile::open(&req.path)?;
     let length = match req.end_ms {
         Some(end) => Duration::from_millis(
             end.saturating_sub(req.start_ms).saturating_sub(crate::cuts::removed_ms(&req.cuts, req.start_ms, Some(end))),
         ),
         None => Duration::from_secs(24 * 3600),
     };
-    let mut decoder = decoder;
     decoder.seek_ms(req.start_ms);
     let decoder = crate::cuts::SkipCuts::new(decoder, req.start_ms, &req.cuts);
     // Fondu de 5 ms à la fin du passage : une découpe ne claque plus.
     let frames = req.duration_ms.map(|ms| ms * decoder.sample_rate() as u64 / 1000);
-    let source = Leveler::new(EndFade::new(decoder.take_duration(length), frames, req.end_fade_ms), Levels::of(req));
+    Ok(EndFade::new(decoder.take_duration(length), frames, req.end_fade_ms))
+}
+
+fn open_source(req: &PlayRequest, rate: u32) -> Result<Box<dyn Source<Item = f32> + Send>, String> {
+    let source = Leveler::new(passage(req)?, Levels::of(req));
     if req.looping {
         // Gardé en mémoire pour pouvoir le rejouer sans relire le fichier.
         Ok(Box::new(Resample::new(source.buffered().repeat_infinite(), rate)))
     } else {
         Ok(Box::new(Resample::new(source, rate)))
     }
+}
+
+/// Le son découpé avec ses effets, calculé en entier.
+fn render_fx(req: &PlayRequest) -> Result<Rendered, String> {
+    let mut decoder = AudioFile::open(&req.path)?;
+    decoder.seek_ms(req.start_ms);
+    let end = req.end_ms.map(|e| e.saturating_sub(crate::cuts::removed_ms(&req.cuts, req.start_ms, Some(e))));
+    let decoder = crate::cuts::SkipCuts::new(decoder, req.start_ms, &req.cuts);
+    Ok(sound_fx::render(decoder, req.start_ms, end, &req.fx, req.looping))
 }
 
 /// Applique le gain du son puis aplatit ce qui dépasse encore.
@@ -1826,6 +1878,24 @@ fn raise_thread_priority() {
 #[cfg(not(windows))]
 fn raise_thread_priority() {}
 
+/// La préparation des sons passe après le jeu et le son.
+#[cfg(windows)]
+fn lower_thread_priority() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut std::ffi::c_void;
+        fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+    }
+    const THREAD_PRIORITY_LOWEST: i32 = -2;
+    // SAFETY: comme `raise_thread_priority`.
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    }
+}
+
+#[cfg(not(windows))]
+fn lower_thread_priority() {}
+
 /// Coupures du son capté depuis le lancement (micro ou écoute du câble) :
 /// tampon vide (le son manque) ou trop plein (on a jeté du son). Chacune
 /// s'entend comme un petit clic : le diagnostic les affiche.
@@ -2024,6 +2094,68 @@ mod tests {
     }
 
     use super::*;
+
+    fn test_request(path: &std::path::Path) -> PlayRequest {
+        PlayRequest {
+            id: "son".into(),
+            path: path.to_path_buf(),
+            gain: 1.6,
+            volume: 0.9,
+            target_lufs: -28.0,
+            start_ms: 120,
+            end_ms: Some(1700),
+            cuts: vec![crate::cuts::Cut { from_ms: 500, to_ms: 800 }],
+            duration_ms: Some(1280),
+            looping: false,
+            keep_playing: false,
+            fx: SoundFx::default(),
+            end_fade_ms: 0,
+            background: false,
+        }
+    }
+
+    #[test]
+    fn a_sound_read_from_memory_is_exactly_the_one_read_from_disk() {
+        let dir = std::env::temp_dir().join(format!("sb-memoire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("son.wav");
+        let rate = 44_100;
+        let tone: Vec<f32> = (0..rate * 2).flat_map(|i| {
+            let v = (i as f32 * 0.03).sin() * 0.8;
+            [v, v * 0.5]
+        }).collect();
+        std::fs::write(&path, crate::calibration::wav_bytes_of(&tone, 2, rate as u32)).unwrap();
+        let req = test_request(&path);
+        assert!(ready::fits(&req));
+
+        // Avant : lu au fil de l'eau ; après : en mémoire, ou en cours de décodage.
+        let disk: Vec<f32> = open_source(&req, 48_000).unwrap().collect();
+        let memory = ready::decode_all(passage(&req).unwrap());
+        let from_memory: Vec<f32> =
+            Resample::new(Leveler::new(RenderedSource::new(memory, false), Levels::of(&req)), 48_000).collect();
+        let cache = ready::Cache::default();
+        let p = ready::Progressive::start(passage(&req).unwrap(), ready::Key::of(&req), cache.clone());
+        for _ in 0..400 {
+            if cache.contains(&ready::Key::of(&req)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let progressive: Vec<f32> = Resample::new(Leveler::new(p.reader(), Levels::of(&req)), 48_000).collect();
+        assert!(disk.len() > 48_000);
+        assert!(disk == from_memory, "mémoire : {} contre {} échantillons", from_memory.len(), disk.len());
+        assert!(disk == progressive, "décodage en cours : {} contre {}", progressive.len(), disk.len());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn loops_long_sounds_and_effects_keep_their_own_path() {
+        let req = test_request(std::path::Path::new("x.wav"));
+        assert!(!ready::fits(&PlayRequest { looping: true, ..req.clone() }));
+        assert!(!ready::fits(&PlayRequest { duration_ms: Some(ready::SHORT_MS + 1), ..req.clone() }));
+        assert!(!ready::fits(&PlayRequest { duration_ms: None, ..req.clone() }));
+        assert!(!ready::fits(&PlayRequest { fx: SoundFx { echo: 0.5, ..SoundFx::default() }, ..req }));
+    }
 
     #[test]
     fn a_stream_that_stops_is_reopened_once_then_with_growing_waits() {

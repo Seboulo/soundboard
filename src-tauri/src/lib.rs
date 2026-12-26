@@ -13,6 +13,7 @@ mod effects;
 mod giphy;
 mod journal;
 mod mixer;
+mod ready;
 mod resample;
 mod sound_fx;
 mod online;
@@ -791,9 +792,21 @@ fn watch_devices(app: AppHandle) {
     });
 }
 
+/// Sons à garder prêts en mémoire : ceux qui ont un raccourci, puis les
+/// favoris les plus joués. Leur premier lancement part aussi vite que les
+/// suivants, effets compris (voir `ready`).
+fn prepare_sounds(state: &AppState, config: &Config) {
+    const MAX: usize = 48;
+    let mut picked: Vec<&Sound> = config.sounds.iter().filter(|s| s.hotkey.is_some() || s.favorite).collect();
+    picked.sort_by_key(|s| (s.hotkey.is_none(), std::cmp::Reverse(s.plays)));
+    let requests = picked.into_iter().take(MAX).map(|s| play_request(state, s)).collect();
+    state.audio.prepare(requests);
+}
+
 fn register_hotkeys(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
+    prepare_sounds(&state, &config);
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
@@ -2082,6 +2095,15 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 Some("settings:mic"),
             ));
         }
+    }
+    let late = ready::LATE.load(Ordering::Relaxed);
+    if late > 0 {
+        checks.push(check(
+            "warn",
+            "Un son a eu un petit blanc",
+            format!("{late} fois depuis le lancement, un son n'était pas encore prêt en mémoire : le PC était très occupé (jeu qui charge, antivirus…)."),
+            None,
+        ));
     }
 
     // Discord.
