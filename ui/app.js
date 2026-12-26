@@ -539,6 +539,18 @@ function setPill(pill, icon, ...text) {
 }
 
 const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Noms déjà ramenés sans accents : la recherche refait ce calcul pour chaque
+// son à chaque frappe. Vidé s'il grossit trop (noms changés).
+const foldedNames = new Map();
+const foldName = (text) => {
+  let f = foldedNames.get(text);
+  if (f === undefined) {
+    if (foldedNames.size > 5000) foldedNames.clear();
+    f = fold(text);
+    foldedNames.set(text, f);
+  }
+  return f;
+};
 
 /** Comme replaceChildren, mais sans sortir puis remettre les tuiles qui
  *  restent à leur place (c'était le plus long de chaque lettre cherchée). */
@@ -558,7 +570,7 @@ function renderGrid() {
   // Sans accents ni majuscules, dans le nom ou l'onglet ; chaque mot tapé
   // doit s'y trouver, dans n'importe quel ordre (« chevre cri »).
   const words = q ? q.split(" ") : [];
-  const matches = (s) => !q || words.every((w) => fold(`${s.name} ${s.category || ""}`).includes(w));
+  const matches = (s) => !q || words.every((w) => foldName(s.name).includes(w) || foldName(s.category || "").includes(w));
   let sounds;
   if (currentTab === TOP_TAB) {
     sounds = state.config.sounds
@@ -654,7 +666,7 @@ try {
  */
 function rankSearch(sounds, q, words) {
   const rank = (s) => {
-    const name = fold(s.name);
+    const name = foldName(s.name);
     if (name.startsWith(q)) return 0;
     const parts = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 1;
