@@ -140,9 +140,18 @@ final class Pc {
      * @param body fichier à joindre, ou {@code null}
      */
     HttpURLConnection send(String method, String pathAndQuery, InputStream body) throws IOException {
+        return send(method, pathAndQuery, body, -1, 120_000); // récupérer une vidéo prend jusqu'à une minute
+    }
+
+    /**
+     * Comme {@link #send(String, String, InputStream)}, avec la taille du
+     * fichier quand on la connaît : le PC voit alors un envoi coupé en route
+     * et le refuse, au lieu de garder un son tronqué.
+     */
+    HttpURLConnection send(String method, String pathAndQuery, InputStream body, long length, int timeout) throws IOException {
         HttpURLConnection c = (HttpURLConnection) url(pathAndQuery).openConnection();
         c.setConnectTimeout(2_000);
-        c.setReadTimeout(120_000); // récupérer une vidéo prend jusqu'à une minute
+        c.setReadTimeout(timeout);
         c.setInstanceFollowRedirects(false);
         // Une connexion gardée puis coupée ferait renvoyer la demande : un son
         // lancé deux fois s'arrête aussitôt.
@@ -151,6 +160,7 @@ final class Pc {
         if (method.equals("POST")) {
             c.setDoOutput(true);
             if (body == null) c.setFixedLengthStreamingMode(0);
+            else if (length >= 0) c.setFixedLengthStreamingMode(length);
             else c.setChunkedStreamingMode(64 * 1024);
             try (OutputStream out = c.getOutputStream()) {
                 byte[] part = new byte[64 * 1024];

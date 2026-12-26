@@ -26,6 +26,7 @@ import org.junit.runner.RunWith;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -102,6 +103,96 @@ public class AppTest {
         moved.close();
     }
 
+
+    /**
+     * Un son ajouté sur le téléphone, PC éteint : il se joue tout de suite, puis
+     * part au PC quand il revient, entier et une seule fois. Même chose depuis
+     * le menu « Partager » d'une autre appli.
+     */
+    @Test
+    public void soundsAddedOnThePhoneReachThePcLater() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        FakePc pc = new FakePc();
+        int port = pc.server.getLocalPort();
+        Uri link = Uri.parse("soundboard://pair").buildUpon().appendQueryParameter("url", pc.link()).build();
+        Intent pair = new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class);
+        byte[] sound = FakePc.wav();
+        byte[] other = FakePc.wav();
+        other[200] ^= 1;
+        Uri file = audioFile(context, "coin_coin.wav", sound);
+        File kept = new File(context.getFilesDir(), "added");
+        forget(kept);
+        try (ActivityScenario<MainActivity> app = ActivityScenario.launch(pair)) {
+            waitFor(app, STATUS, "\"À jour\"");
+            pc.close();
+            waitFor(app, "/absent/.test(" + STATUS + ")", "true");
+
+            // « + », Fichier, le son choisi : il est là, marqué « en attente du PC ».
+            Instrumentation android = InstrumentationRegistry.getInstrumentation();
+            Instrumentation.ActivityMonitor choice = new Instrumentation.ActivityMonitor() {
+                @Override
+                public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                    if (!Intent.ACTION_GET_CONTENT.equals(intent.getAction())) return null;
+                    String[] types = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
+                    assertEquals("audio/*", types[0]);
+                    return new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(file));
+                }
+            };
+            android.addMonitor(choice);
+            try {
+                js(app, "document.getElementById('add-open').click(); document.querySelector('[data-add=file]').click()");
+                touch(app, "[data-pane-add=file] label");
+                waitFor(app, "document.querySelectorAll('.pad .later').length", "1");
+            } finally {
+                android.removeMonitor(choice);
+            }
+            assertEquals("\"⏳ PC\"", js(app, "document.querySelector('.pad .later').textContent"));
+            js(app, "document.getElementById('add-close').click()");
+            play(app, "coin coin");
+
+            // Le PC revient : le son part, entier, une seule fois.
+            FakePc back = new FakePc("127.0.0.1", port);
+            waitFor(app, "document.querySelectorAll('.pad .later').length", "0");
+            assertEquals(1, back.sounds.size());
+            assertArrayEquals(sound, back.sounds.get(0));
+            assertEquals(1, back.requests.stream().filter(r -> r.startsWith("POST /api/sound/add?t=" + CODE + "&uid=") && r.contains("&name=coin%20coin&") && r.contains("&ext=wav ")).count());
+            SystemClock.sleep(3_000);
+            assertEquals(1, back.sounds.size());
+
+            // Menu « Partager » d'une autre appli : petite fiche, puis ajout.
+            Intent share = new Intent(Intent.ACTION_SEND).setClass(context, MainActivity.class).setType("audio/wav")
+                    .putExtra(Intent.EXTRA_STREAM, audioFile(context, "rire.wav", other))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            app.onActivity(a -> a.startActivity(share));
+            waitFor(app, "document.getElementById('share-sheet').hidden", "false");
+            assertEquals("\"rire\"", js(app, "document.getElementById('share-name').value"));
+            js(app, "document.getElementById('share-ok').click()");
+            for (long end = SystemClock.uptimeMillis() + 20_000; back.sounds.size() < 2 && SystemClock.uptimeMillis() < end; ) SystemClock.sleep(100);
+            assertEquals(2, back.sounds.size());
+            assertArrayEquals(other, back.sounds.get(1));
+            back.close();
+        } finally {
+            forget(kept); // l'autre essai part d'un téléphone sans son ajouté
+        }
+    }
+
+    private static void forget(File dir) {
+        File[] files = dir.listFiles();
+        for (File f : files == null ? new File[0] : files) f.delete();
+    }
+
+    /** Un son rangé dans la musique du téléphone. */
+    private static Uri audioFile(Context context, String name, byte[] data) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
+        Uri file = context.getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values);
+        try (OutputStream out = context.getContentResolver().openOutputStream(file)) {
+            out.write(data);
+        }
+        return file;
+    }
+
     /** « Galerie » : une vidéo ou une photo du téléphone arrive entière au PC, puis part chez un pote. */
     private static void sendFromGallery(ActivityScenario<MainActivity> app, FakePc pc, String ext, byte[] data) throws Exception {
         boolean photo = ext.equals("png");
@@ -143,6 +234,10 @@ public class AppTest {
 
     /** Un vrai doigt : la page n'a le droit d'ouvrir la galerie que comme ça. */
     private static void touch(ActivityScenario<MainActivity> app, String selector) throws Exception {
+        // Une fiche monte en 0,2 s : touchée pendant qu'elle bouge, le doigt peut
+        // tomber à côté du bouton. On attend qu'elle soit posée.
+        waitFor(app, "(() => { for (let e = document.querySelector('" + selector + "'); e; e = e.parentElement)"
+                + " if (e.getAnimations().some((a) => a.playState === 'running')) return false; return true; })()", "true");
         String at = js(app, "(() => { const r = document.querySelector('" + selector + "').getBoundingClientRect();"
                 + "return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio; })()");
         String[] xy = at.replace("\"", "").split(" ");
@@ -227,6 +322,8 @@ public class AppTest {
     private static class FakePc {
         final List<String> requests = new CopyOnWriteArrayList<>();
         volatile byte[] uploaded;
+        /** Sons ajoutés sur le téléphone et reçus ici. */
+        final List<byte[]> sounds = new CopyOnWriteArrayList<>();
         private final ServerSocket server;
 
         FakePc() throws IOException {
@@ -260,11 +357,20 @@ public class AppTest {
                 InputStream in = new BufferedInputStream(s.getInputStream());
                 String request = line(in);
                 if (request.isEmpty()) return;
-                while (!line(in).isEmpty()) ;
+                int length = 0;
+                for (String h = line(in); !h.isEmpty(); h = line(in)) {
+                    if (h.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) length = Integer.parseInt(h.substring(15).trim());
+                }
                 if (request.contains("/api/clip/upload")) uploaded = chunks(in);
+                if (request.contains("/api/sound/add")) {
+                    byte[] got = new byte[length];
+                    for (int n = 0; n < length; n++) got[n] = (byte) in.read();
+                    sounds.add(got);
+                }
                 requests.add(request);
                 String type = "application/json";
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                if (request.contains("/api/sound/add")) body = ("{\"id\":\"n" + sounds.size() + "\"}").getBytes(StandardCharsets.UTF_8);
                 if (request.contains("/api/clip/upload")) {
                     String file = request.contains("ext=png") ? "telephone.png\",\"kind\":\"image" : "telephone.mp4\",\"kind\":\"video";
                     body = ("{\"path\":\"" + file + "\"}").getBytes(StandardCharsets.UTF_8);
@@ -279,7 +385,7 @@ public class AppTest {
                     type = "application/octet-stream";
                     body = Base64.decode(PNG, Base64.DEFAULT);
                 }
-                if (request.contains("/api/sound")) {
+                if (request.contains("/api/sound?")) {
                     type = "application/octet-stream";
                     body = wav();
                 }

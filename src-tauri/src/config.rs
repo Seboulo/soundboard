@@ -81,6 +81,10 @@ pub struct Sound {
     /// Mot (ou courte phrase) qui lance le son quand tu le dis au micro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub magic_word: Option<String>,
+    /// Son ajouté depuis l'appli du téléphone : son numéro là-bas. Un envoi
+    /// répété (coupure, réponse perdue) retrouve ce son au lieu d'en refaire un.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_uid: Option<String>,
 }
 
 impl Sound {
@@ -116,6 +120,7 @@ impl Sound {
             pack_key: None,
             clip_origin: None,
             magic_word: None,
+            phone_uid: None,
         }
     }
 }
@@ -292,6 +297,16 @@ pub enum FarVoices {
     Strict,
 }
 
+/// Réglages de Windows changés par « Régler Discord pour moi ».
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DiscordUndo {
+    /// Identifiant Windows de l'ancien micro par défaut.
+    pub default_capture: Option<String>,
+    /// Ancienne valeur de « Quand Windows détecte une communication » (absente = None).
+    pub ducking: Option<u32>,
+}
+
 /// Un son qui partira tout seul à une heure donnée (une seule fois).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Scheduled {
@@ -365,6 +380,8 @@ pub struct Settings {
     pub surprise_max_minutes: u32,
     /// Sons programmés : chacun part tout seul une fois, à l'heure choisie.
     pub scheduled: Vec<Scheduled>,
+    /// « Régler Discord pour moi » : ce qu'il y avait avant, pour tout remettre.
+    pub discord_undo: Option<DiscordUndo>,
     /// Garder les 30 dernières secondes pour « Rejouer ».
     pub replay_enabled: bool,
     /// Raccourci qui fait un son des 30 dernières secondes.
@@ -487,6 +504,7 @@ impl Default for Settings {
             surprise_min_minutes: 10,
             surprise_max_minutes: 60,
             scheduled: Vec::new(),
+            discord_undo: None,
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,

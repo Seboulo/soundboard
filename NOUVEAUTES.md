@@ -1,6 +1,17 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.10.0 :
+- Premier lancement : « Installer VB-Cable » télécharge le pack officiel de VB-Audio et lance son installeur. « Régler pour moi » choisit le bon micro de Windows pour Discord et ouvre ses réglages de voix (« Remettre comme avant » annule). « Envoyer un bip » vérifie que tes potes t'entendent.
+- Appli Android : cherche un son sur MyInstants ou Freesound, écoute-le et ajoute-le, même PC éteint. Il arrive sur le PC dès que celui-ci répond. Un fichier, un lien collé ou le menu « Partager » d'une autre appli marchent aussi. Installe la nouvelle « Soundboard.apk » (ci-dessous).
+- Le son revient tout seul : après une veille, un casque débranché ou un pilote qui coupe, les sons et ta voix repartent sans relancer l'app.
+- Recherche : plusieurs mots à la fois, sans se soucier des accents, le meilleur résultat en premier. Entrée joue le premier son.
+- Plus rapide : les sons courts, ceux qui ont un raccourci et tes favoris sont gardés prêts en mémoire.
+- Jeu lancé en administrateur : l'app le repère quand tes raccourcis ne passent plus et propose de se relancer en administrateur.
+- Diagnostic : « Mesurer » donne le délai jusqu'à Discord, et « Régler » passe le câble en 48000 Hz en un clic.
+- Mise à jour : le pourcentage du téléchargement s'affiche.
+- Télécommande du téléphone : mise en garde sur un Wi-Fi public, et l'app tient bon si on l'inonde de demandes.
+
 Nouveautés de la 3.9.0 :
 - Son programmé : clic droit sur un son → « Programmer à une heure… ». Il part tout seul dans Discord à l'heure choisie, même fenêtre fermée (« Minuit au Nouvel An » est proposé d'office). La pastille en haut montre les sons programmés et permet de les annuler.
 - Mot magique : dis un mot au micro et le son part. Allume-le dans Réglages > Micro (téléchargement d'environ 55 Mo la première fois), puis choisis le mot dans la fiche du son (crayon).

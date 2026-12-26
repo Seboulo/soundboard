@@ -6,6 +6,7 @@
 use serde_json::Value;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -51,11 +52,79 @@ pub enum Request {
     ClipImage(String),
     /// Le renvoyer à un pote (None : à tout le salon).
     ClipResend { id: String, title: String, to: Option<String> },
+    /// Son ajouté dans l'appli du téléphone : son fichier, son numéro là-bas
+    /// (`uid`, un envoi répété ne le double pas) et ses réglages.
+    SoundAdd { uid: String, ext: String, name: String, emoji: Option<String>, category: Option<String>, file: PathBuf },
+    /// Lien collé ou partagé sur le téléphone dont seul le PC sait tirer le
+    /// son (YouTube, TikTok, Instagram, X).
+    SoundLink { uid: String, url: String, name: Option<String>, category: Option<String> },
+    /// Nom, emoji et onglet changés sur le téléphone (absent : inchangé, vide : enlevé).
+    SoundEdit { id: String, name: Option<String>, emoji: Option<String>, category: Option<String> },
+    /// Son retiré sur le téléphone juste après l'avoir ajouté.
+    SoundRemove(String),
+    /// La clé Freesound, pour que l'appli cherche aussi sans le PC.
+    FreesoundKey,
 }
+
+/// Son ajouté depuis le téléphone : l'appli en refuse déjà au-delà de 50 Mo.
+const MAX_SOUND_UPLOAD: u64 = 60 * 1024 * 1024;
 
 /// Photo ou vidéo envoyée depuis le téléphone (allégée ensuite, voir
 /// `clip::from_upload`) : une minute filmée en pèse souvent une centaine de Mo.
 const MAX_UPLOAD: u64 = 250 * 1024 * 1024;
+
+/// Demandes traitées en même temps, au plus (un navigateur en ouvre 6).
+const MAX_ACTIVE: usize = 32;
+
+/// Le PC est sur un réseau que Windows dit « public » (Wi-Fi de gare,
+/// d'hôtel…) : n'importe qui dessus pourrait lire le code (pas de HTTPS sur
+/// un réseau local), et le pare-feu de Windows y bloque souvent le téléphone.
+pub fn on_public_network() -> bool {
+    #[cfg(windows)]
+    {
+        public_network()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn public_network() -> bool {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PUBLIC,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    // Dans son propre fil : COM y est initialisé comme il faut, puis libéré.
+    thread::spawn(|| {
+        // SAFETY: COM initialisé et libéré sur ce fil ; les objets sont
+        // relâchés avant `CoUninitialize` (fin de la fermeture).
+        unsafe {
+            let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let public = (|| -> windows::core::Result<bool> {
+                let nlm: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
+                let networks = nlm.GetNetworks(NLM_ENUM_NETWORK_CONNECTED)?;
+                loop {
+                    let mut item = [None];
+                    let mut fetched = 0u32;
+                    networks.Next(&mut item, Some(&mut fetched))?;
+                    let Some(network) = item[0].take().filter(|_| fetched == 1) else { return Ok(false) };
+                    if network.GetCategory()? == NLM_NETWORK_CATEGORY_PUBLIC {
+                        return Ok(true);
+                    }
+                }
+            })()
+            .unwrap_or(false);
+            if init {
+                CoUninitialize();
+            }
+            public
+        }
+    })
+    .join()
+    .unwrap_or(false)
+}
 
 /// Ce que l'app répond.
 pub enum Reply {
@@ -96,11 +165,23 @@ impl PhoneServer {
             .spawn(move || {
                 // Une requête par fil : récupérer une vidéo (jusqu'à une minute)
                 // ne doit pas bloquer « Tout arrêter » ni les sons.
+                // Au plus `MAX_ACTIVE` à la fois : quelqu'un d'autre sur le
+                // réseau ne peut pas ouvrir des fils sans fin, même sans le code.
+                let active = Arc::new(AtomicUsize::new(0));
                 for request in srv.incoming_requests() {
-                    let (token, handler) = (token.clone(), handler.clone());
-                    let _ = thread::Builder::new()
-                        .name("phone-req".into())
-                        .spawn(move || respond(request, &token, &handler));
+                    if active.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE {
+                        active.fetch_sub(1, Ordering::AcqRel);
+                        let _ = request.respond(Response::from_string("occupé").with_status_code(503));
+                        continue;
+                    }
+                    let (token, handler, mine) = (token.clone(), handler.clone(), active.clone());
+                    let spawned = thread::Builder::new().name("phone-req".into()).spawn(move || {
+                        respond(request, &token, &handler);
+                        mine.fetch_sub(1, Ordering::AcqRel);
+                    });
+                    if spawned.is_err() {
+                        active.fetch_sub(1, Ordering::AcqRel);
+                    }
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -168,6 +249,14 @@ fn item_id(params: &[(&str, &str)]) -> Option<String> {
 }
 
 /// Compare sans s'arrêter au premier caractère différent.
+/// Formats que le PC sait lire (comme `AUDIO_EXTENSIONS` dans lib.rs).
+const SOUND_EXTENSIONS: &[&str] = &["mp3", "wav", "ogg", "flac", "m4a", "aac"];
+
+/// Numéro donné par l'appli à un son : lettres, chiffres et tirets seulement.
+fn phone_uid(uid: Option<String>) -> Option<String> {
+    uid.filter(|u| (8..=64).contains(&u.len()) && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
 fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -214,6 +303,34 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
                 sound: get("sound"),
             })
         }),
+        (Method::Post, "/api/sound/add") => {
+            let get = |k| param(&params, k).map(percent_decode);
+            let ext = get("ext").map(|e| e.to_lowercase()).filter(|e| SOUND_EXTENSIONS.contains(&e.as_str()));
+            match (phone_uid(get("uid")), ext) {
+                (Some(uid), Some(ext)) => Some(Some(Request::SoundAdd {
+                    uid,
+                    ext,
+                    name: get("name").unwrap_or_default(),
+                    emoji: get("emoji"),
+                    category: get("cat"),
+                    file: PathBuf::new(),
+                })),
+                _ => None,
+            }
+        }
+        (Method::Post, "/api/sound/link") => {
+            let get = |k| param(&params, k).map(percent_decode);
+            match (phone_uid(get("uid")), get("url").filter(|u| u.starts_with("https://") || u.starts_with("http://"))) {
+                (Some(uid), Some(url)) => Some(Some(Request::SoundLink { uid, url, name: get("name"), category: get("cat") })),
+                _ => None,
+            }
+        }
+        (Method::Post, "/api/sound/edit") => item_id(&params).map(|id| {
+            let get = |k| param(&params, k).map(percent_decode);
+            Some(Request::SoundEdit { id, name: get("name"), emoji: get("emoji"), category: get("cat") })
+        }),
+        (Method::Post, "/api/sound/remove") => item_id(&params).map(|id| Some(Request::SoundRemove(id))),
+        (Method::Get, "/api/freesound") => Some(Some(Request::FreesoundKey)),
         (Method::Get, "/api/clip") => item_id(&params).map(|id| Some(Request::Clip(id))),
         (Method::Get, "/api/clip/image") => item_id(&params).map(|id| Some(Request::ClipImage(id))),
         (Method::Post, "/api/clip/resend") => item_id(&params).map(|id| {
@@ -254,14 +371,19 @@ fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
     }
     let mut route = route(request.method(), request.url(), token);
     // Fichier envoyé par le téléphone : reçu ici, avec une limite de taille.
-    if let Ok(Some(Some(Request::ClipUpload { ext, file }))) = &mut route {
+    let upload = match &mut route {
+        Ok(Some(Some(Request::ClipUpload { ext, file }))) => Some((ext.clone(), file, MAX_UPLOAD)),
+        Ok(Some(Some(Request::SoundAdd { ext, file, .. }))) => Some((ext.clone(), file, MAX_SOUND_UPLOAD)),
+        _ => None,
+    };
+    if let Some((ext, file, max)) = upload {
         *file = uploads().join(format!("{}.{ext}", new_token()));
-        let mut body = request.as_reader().take(MAX_UPLOAD + 1);
+        let mut body = request.as_reader().take(max + 1);
         let got = std::fs::create_dir_all(uploads())
             .and_then(|()| std::fs::File::create(&*file))
             .and_then(|mut f| std::io::copy(&mut body, &mut f));
         let error = match got {
-            Ok(size) if size > MAX_UPLOAD => Some("fichier trop lourd (250 Mo au plus)".to_string()),
+            Ok(size) if size > max => Some(format!("fichier trop lourd ({} Mo au plus)", max / 1024 / 1024)),
             Ok(size) if size < announced => Some("fichier mal reçu (coupé en route)".to_string()),
             Ok(_) => None,
             Err(e) => Some(format!("fichier mal reçu ({e})")),
@@ -422,6 +544,44 @@ mod tests {
 
     /// La même valeur est vérifiée dans l'appli (PcTest.java).
     #[test]
+    fn sound_routes_from_the_app() {
+        let t = "abc123";
+        assert_eq!(
+            route(&Method::Post, "/api/sound/add?t=abc123&uid=0a1b2c3d-4e5f&ext=MP3&name=Coin%20coin&emoji=%F0%9F%A6%86&cat=Memes", t),
+            Ok(Some(Some(Request::SoundAdd {
+                uid: "0a1b2c3d-4e5f".into(),
+                ext: "mp3".into(),
+                name: "Coin coin".into(),
+                emoji: Some("🦆".into()),
+                category: Some("Memes".into()),
+                file: PathBuf::new(),
+            })))
+        );
+        // Sans le code, numéro bizarre, format inconnu : refusé.
+        assert_eq!(route(&Method::Post, "/api/sound/add?uid=0a1b2c3d-4e5f&ext=mp3", t), Err(()));
+        assert_eq!(route(&Method::Post, "/api/sound/add?t=abc123&uid=..%2F..%2Fx1234567&ext=mp3", t), Ok(None));
+        assert_eq!(route(&Method::Post, "/api/sound/add?t=abc123&uid=short&ext=mp3", t), Ok(None));
+        assert_eq!(route(&Method::Post, "/api/sound/add?t=abc123&uid=0a1b2c3d-4e5f&ext=exe", t), Ok(None));
+        assert_eq!(
+            route(&Method::Post, "/api/sound/link?t=abc123&uid=0a1b2c3d-4e5f&url=https%3A%2F%2Fvm.tiktok.com%2FZM1", t),
+            Ok(Some(Some(Request::SoundLink {
+                uid: "0a1b2c3d-4e5f".into(),
+                url: "https://vm.tiktok.com/ZM1".into(),
+                name: None,
+                category: None
+            })))
+        );
+        assert_eq!(route(&Method::Post, "/api/sound/link?t=abc123&uid=0a1b2c3d-4e5f&url=file%3A%2F%2Fc%3A", t), Ok(None));
+        assert_eq!(
+            route(&Method::Post, "/api/sound/edit?t=abc123&id=a1&name=Bruh&cat=", t),
+            Ok(Some(Some(Request::SoundEdit { id: "a1".into(), name: Some("Bruh".into()), emoji: None, category: Some(String::new()) })))
+        );
+        assert_eq!(route(&Method::Post, "/api/sound/remove?t=abc123&id=a1", t), Ok(Some(Some(Request::SoundRemove("a1".into())))));
+        assert_eq!(route(&Method::Get, "/api/freesound?t=abc123", t), Ok(Some(Some(Request::FreesoundKey))));
+        assert_eq!(route(&Method::Get, "/api/freesound", t), Err(()));
+    }
+
+    #[test]
     fn proves_the_token_without_giving_it() {
         let (t, n) = ("0123456789abcdef0123456789abcdef", "00112233445566778899aabbccddeeff");
         let url = format!("/api/hello?n={n}");
@@ -437,7 +597,7 @@ mod tests {
         let got = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = got.clone();
         let handler: Handler = Arc::new(move |r| {
-            if let Request::ClipUpload { file, .. } = r {
+            if let Request::ClipUpload { file, .. } | Request::SoundAdd { file, .. } = r {
                 seen.lock().unwrap().push(std::fs::read(&file).unwrap());
                 std::fs::remove_file(file).unwrap();
             }
@@ -466,8 +626,52 @@ mod tests {
         assert_eq!(ask(&format!("{upload}\r\nContent-Length: 5000"), &"x".repeat(5000)), "200");
         assert_eq!(ask(&format!("{upload}\r\nContent-Length: 5000"), &"x".repeat(4000)), "400");
         assert_eq!(ask(&format!("{upload}\r\nTransfer-Encoding: chunked"), "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), "200");
-        assert_eq!(*got.lock().unwrap(), [vec![b'x'; 5000], b"abcde".to_vec()]);
+        // Un son du téléphone : coupé en route, refusé ; plus de 60 Mo, pas lu.
+        let sound = "/api/sound/add?t=abc123&uid=0a1b2c3d-4e5f&ext=mp3 HTTP/1.1";
+        assert_eq!(ask(&format!("{sound}\r\nContent-Length: 5000"), &"x".repeat(4000)), "400");
+        assert_eq!(ask(&format!("{sound}\r\nContent-Length: 3"), "mp3"), "200");
+        assert_eq!(*got.lock().unwrap(), [vec![b'x'; 5000], b"abcde".to_vec(), b"mp3".to_vec()]);
         assert_eq!(std::fs::read_dir(uploads()).unwrap().count(), 0);
+    }
+
+    /// Trop de demandes à la fois : les suivantes sont refusées tout de
+    /// suite (503) au lieu d'ouvrir des fils sans fin ; les autres passent.
+    #[test]
+    fn too_many_requests_at_once_are_turned_away() {
+        use std::io::{Read, Write};
+        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wait = release.clone();
+        let handler: Handler = Arc::new(move |_| {
+            while !wait.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(Reply::Json(Value::Null))
+        });
+        let phone = PhoneServer::start(0, "abc123".into(), handler).unwrap();
+        let port = phone.port;
+        let send = || {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "GET /api/state?t=abc123 HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+            s
+        };
+        let busy: Vec<TcpStream> = (0..MAX_ACTIVE).map(|_| send()).collect();
+        // Le temps que le serveur les prenne toutes.
+        thread::sleep(Duration::from_millis(300));
+        let mut extra = send();
+        let mut answer = String::new();
+        extra.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        release.store(true, Ordering::Relaxed);
+        for mut s in busy {
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        }
+        // Place libérée : ça répond de nouveau.
+        let mut again = send();
+        let mut answer = String::new();
+        again.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     }
 
     /// Un réglage changé ne doit pas déplacer la page sur un autre port.

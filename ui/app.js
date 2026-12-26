@@ -462,6 +462,12 @@ function renderStatus() {
 }
 
 /** Bouton adapté à chaque problème : on va droit à ce qui le corrige. */
+/** Relance la soundboard en administrateur (Windows demande la permission). */
+async function relaunchAsAdmin() {
+  toast("Accepte la demande de Windows : la soundboard va se relancer");
+  await call("relaunch_as_admin");
+}
+
 function warningAction(w) {
   const settings = (tab) => ({ label: "Régler", run: () => openSettings().then(() => showSettingsTab(tab)) });
   if (w.startsWith("Audio : ")) {
@@ -472,6 +478,7 @@ function warningAction(w) {
   if (w.startsWith("Téléphone : ")) return settings("remote");
   if (w.startsWith("Démarrage : ")) return settings("general");
   if (w.startsWith("Réglages : ")) return null;
+  if (w.startsWith("Jeu : ")) return { label: "Relancer en administrateur", run: relaunchAsAdmin };
   if (w.startsWith("Sons : ")) return { label: "Les retrouver", run: recoverSounds };
   return { label: "Diagnostic", run: openDiagnostics };
 }
@@ -532,6 +539,18 @@ function setPill(pill, icon, ...text) {
 }
 
 const fold = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Noms déjà ramenés sans accents : la recherche refait ce calcul pour chaque
+// son à chaque frappe. Vidé s'il grossit trop (noms changés).
+const foldedNames = new Map();
+const foldName = (text) => {
+  let f = foldedNames.get(text);
+  if (f === undefined) {
+    if (foldedNames.size > 5000) foldedNames.clear();
+    f = fold(text);
+    foldedNames.set(text, f);
+  }
+  return f;
+};
 
 /** Comme replaceChildren, mais sans sortir puis remettre les tuiles qui
  *  restent à leur place (c'était le plus long de chaque lettre cherchée). */
@@ -547,9 +566,11 @@ function setChildren(parent, nodes) {
 
 function renderGrid() {
   const grid = $("#grid");
-  const q = fold($("#search").value.trim());
-  // Sans accents ni majuscules, dans le nom ou l'onglet.
-  const matches = (s) => !q || fold(s.name).includes(q) || fold(s.category || "").includes(q);
+  const q = fold($("#search").value.trim()).replace(/\s+/g, " ");
+  // Sans accents ni majuscules, dans le nom ou l'onglet ; chaque mot tapé
+  // doit s'y trouver, dans n'importe quel ordre (« chevre cri »).
+  const words = q ? q.split(" ") : [];
+  const matches = (s) => !q || words.every((w) => foldName(s.name).includes(w) || foldName(s.category || "").includes(w));
   let sounds;
   if (currentTab === TOP_TAB) {
     sounds = state.config.sounds
@@ -567,6 +588,8 @@ function renderGrid() {
   } else {
     sounds = sortSounds(state.config.sounds.filter((s) => (!currentTab || s.category === currentTab) && matches(s)));
   }
+  // Pendant une recherche, le meilleur résultat d'abord : Entrée le joue.
+  if (q) sounds = rankSearch(sounds, q, words);
   // Oubli des sons sélectionnés qui n'existent plus.
   for (const id of selection) if (!soundById(id)) selection.delete(id);
   const pads = [];
@@ -575,7 +598,8 @@ function renderGrid() {
   // Calculé une fois ici, pas pour chaque tuile (600 sons : 600 × 600 passages).
   const tabCount = categories().length;
   padTabShown = !!((currentTab && !isSpecialTab(currentTab)) || (!currentTab && tabCount));
-  const groups = !currentTab && tabCount ? soundGroups(sounds, !q) : null;
+  // Une recherche montre une seule liste, classée (pas par onglet).
+  const groups = !currentTab && tabCount && !q ? soundGroups(sounds, true) : null;
   if (groups) {
     let n = 0;
     for (const g of groups) {
@@ -633,6 +657,27 @@ let closedGroups = new Set();
 try {
   closedGroups = new Set(JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]"));
 } catch {}
+
+/**
+ * Classe les résultats d'une recherche : le nom commence par la recherche,
+ * puis chaque mot tapé commence un mot du nom, puis le nom contient les
+ * mots, puis seulement l'onglet. À égalité, les plus joués d'abord, puis
+ * l'ordre habituel.
+ */
+function rankSearch(sounds, q, words) {
+  const rank = (s) => {
+    const name = foldName(s.name);
+    if (name.startsWith(q)) return 0;
+    const parts = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (words.every((w) => parts.some((p) => p.startsWith(w)))) return 1;
+    if (words.every((w) => name.includes(w))) return 2;
+    return 3;
+  };
+  return sounds
+    .map((s, i) => ({ s, i, r: rank(s) }))
+    .sort((a, b) => a.r - b.r || (b.s.plays || 0) - (a.s.plays || 0) || a.i - b.i)
+    .map((x) => x.s);
+}
 
 function soundGroups(sounds, showEmpty) {
   const groups = [];
@@ -2909,6 +2954,7 @@ async function renderPhoneInfo() {
   // SVG produit par l'app elle-même (bibliothèque qrcode).
   $("#phone-qr").innerHTML = info.qr_svg;
   $("#phone-url").textContent = info.url;
+  $("#phone-public").hidden = !info.public_network;
   box.hidden = false;
 }
 
@@ -3046,15 +3092,18 @@ function showStep(i) {
   watchCable(step === 0);
   wizardMeter(step === 1);
   if (step === 0) renderWizardCable();
+  if (step === 2) renderDiscordAuto();
   if (step === 3) verifySetup();
-  if (step === 1) {
-    const s = state.config.settings;
-    const d = state.devices;
-    // On ne propose pas le câble virtuel comme casque.
-    const outputs = d.outputs.filter((n) => n !== d.vb_cable);
-    fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
-    fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
-  }
+  if (step === 1) fillWizardDevices();
+}
+
+function fillWizardDevices() {
+  const s = state.config.settings;
+  const d = state.devices;
+  // On ne propose pas le câble virtuel comme casque.
+  const outputs = d.outputs.filter((n) => n !== d.vb_cable);
+  fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
+  fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
 }
 
 function renderWizardCable() {
@@ -3067,13 +3116,58 @@ function renderWizardCable() {
   // Déjà installé : on cache la marche à suivre pour l'installer.
   $("[data-install]", dlgWizard).hidden = !!found;
   $('[data-action="open-vb"]', dlgWizard).hidden = !!found;
-  $('[data-action="recheck"]', dlgWizard).hidden = !!found;
+  $('[data-action="install-vb"]', dlgWizard).hidden = !!found;
+  // Un seul bouton bleu : « Installer » tant que le câble manque.
+  $("[data-next]", steps[0]).classList.toggle("primary", !!found);
+  if (!found && vbInstalling) el.textContent = vbInstalling;
+}
+
+// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
+// son installeur ; le câble est repéré tout seul une fois installé.
+let vbInstalling = "";
+async function installVbCable() {
+  const btn = $('[data-action="install-vb"]', dlgWizard);
+  btn.disabled = true;
+  vbInstalling = "Téléchargement de VB-Cable…";
+  renderWizardCable();
+  let ok = true;
+  await call("install_vb_cable", undefined, {
+    onError: (e) => {
+      ok = false;
+      toast(e, true);
+    },
+  });
+  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
+  btn.disabled = false;
+  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
+  renderWizardCable();
+  watchCable(step === 0);
 }
 
 async function openWizard() {
   await refreshDevices();
   dlgWizard.showModal();
   showStep(0);
+}
+
+// Étape 3 : « Régler pour moi » met CABLE Output en micro par défaut de
+// Windows (Discord le suit tant qu'il est sur « Par défaut ») et coupe la
+// baisse du son de Windows. Le reste se règle dans Discord.
+function renderDiscordAuto() {
+  // D'après Windows (le micro par défaut a pu être changé à la main depuis).
+  const done = /CABLE Output/.test(state.devices.default_input ?? "");
+  const el = $("[data-discord]", dlgWizard);
+  el.className = done ? "status ok" : "hint";
+  el.textContent = done
+    ? "✓ CABLE Output est le micro par défaut de Windows : Discord le prend tout seul s'il est sur « Par défaut ». Windows ne baisse plus le son pendant les appels. Il reste Krisp et le gain automatique, ci-dessous."
+    : "« Régler pour moi » met CABLE Output comme micro par défaut de Windows (l'app garde ton vrai micro) : Discord le prend tout seul. Les autres applis qui utilisent le micro par défaut recevront aussi ta voix avec les sons.";
+  $('[data-action="discord-setup"]', dlgWizard).hidden = done;
+  $('[data-action="discord-setup"]', dlgWizard).classList.toggle("primary", !done);
+  $('[data-action="discord-undo"]', dlgWizard).hidden = !state.config.settings.discord_undo;
+  $('[data-action="verify"]', dlgWizard).classList.toggle("primary", done);
+  $("[data-discord-input]", dlgWizard).textContent = done
+    ? "« Par défaut » marche aussi maintenant. Si tu avais choisi ton vrai micro, remets « Par défaut »."
+    : "C'est par là que passent ta voix et les sons.";
 }
 
 // Étape 1 : VB-Cable est repéré tout seul dès qu'il est installé (sans
@@ -3139,10 +3233,28 @@ dlgWizard.addEventListener("cancel", (e) => {
 dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("click", () => showStep(step + 1)));
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
-$('[data-action="recheck"]', dlgWizard).addEventListener("click", async () => {
-  await refreshDevices();
-  renderWizardCable();
+$('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
+$('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  if (await call("setup_discord")) {
+    await refreshDevices();
+    // « Vérifier » enregistre l'étape 2 : elle doit garder le vrai micro noté.
+    fillWizardDevices();
+    renderDiscordAuto();
+    call("open_discord_voice");
+  }
+  btn.disabled = false;
 });
+$('[data-action="discord-undo"]', dlgWizard).addEventListener("click", async () => {
+  if (await call("undo_discord")) {
+    await refreshDevices();
+    fillWizardDevices();
+    renderDiscordAuto();
+    toast("Micro par défaut de Windows remis comme avant.");
+  }
+});
+$('[data-action="discord-open"]', dlgWizard).addEventListener("click", () => call("open_discord_voice"));
 // L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
 $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;
@@ -3159,6 +3271,13 @@ $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   showStep(3);
 });
 $('[data-action="verify-again"]', dlgWizard).addEventListener("click", verifySetup);
+// Bip test : deux notes dans le câble (et le casque), par-dessus ta voix.
+$('[data-action="test-chime"]', dlgWizard).addEventListener("click", async () => {
+  const msg = $("[data-chime-msg]", dlgWizard);
+  let ok = true;
+  await call("test_chime", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+  if (ok) msg.textContent = "Bip envoyé. Tes potes l'ont entendu ? Sinon, vérifie que Discord est bien sur « CABLE Output » (ou « Par défaut »).";
+});
 $('[data-action="finish"]', dlgWizard).addEventListener("click", () => dlgWizard.close());
 
 async function verifySetup() {
@@ -3449,7 +3568,7 @@ async function fillChecks(list, { compact = false, leave }) {
   checks.sort((a, b) => order[a.status] - order[b.status]);
   list.textContent = "";
   const fine = checks.filter((c) => c.status === "ok");
-  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && c.action?.startsWith("settings:")));
+  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && (c.action?.startsWith("settings:") || c.action === "cable48")));
   if (compact && fine.length) {
     checks.push({ status: "ok", title: `${plural(fine.length, "point")} vérifié${fine.length > 1 ? "s" : ""}`, detail: fine.map((c) => c.title).join(", ") });
   }
@@ -3482,15 +3601,47 @@ function diagAction(action, leave) {
   if (!action) return null;
   const b = document.createElement("button");
   b.type = "button";
-  if (action === "vbcable") {
+  if (action === "cable48") {
+    b.textContent = "Régler";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      let ok = true;
+      await call("set_cable_48k", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+      if (ok) {
+        toast("Le câble est réglé en 48000 Hz.");
+        b.closest(".check")?.remove();
+      }
+      b.disabled = false;
+    });
+  } else if (action === "vbcable") {
     b.textContent = "Installer";
-    b.addEventListener("click", () => call("open_vb_cable_page"));
+    b.addEventListener("click", () => {
+      leave();
+      openWizard();
+    });
   } else if (action === "wizard") {
     b.textContent = "Assistant";
     b.addEventListener("click", () => {
       leave();
       openWizard();
     });
+  } else if (action === "measure") {
+    b.textContent = "Mesurer";
+    b.addEventListener("click", async () => {
+      const small = b.closest(".check")?.querySelector("small");
+      b.disabled = true;
+      b.textContent = "Mesure…";
+      const res = await call("measure_delay", undefined, { onError: (e) => small && (small.textContent = `Mesure impossible : ${e}`) });
+      b.disabled = false;
+      b.textContent = "Refaire";
+      if (res && small) {
+        const spread = res.max_ms - res.min_ms > 5 ? ` (de ${res.min_ms} à ${res.max_ms} ms)` : "";
+        small.textContent = `${res.median_ms} ms${spread}. ${res.verdict}`;
+      }
+    });
+  } else if (action === "admin") {
+    b.textContent = "Relancer en administrateur";
+    b.addEventListener("click", relaunchAsAdmin);
   } else if (action.startsWith("settings:")) {
     b.textContent = "Régler";
     b.addEventListener("click", () => {
@@ -4468,9 +4619,16 @@ async function addFiles(cmd, args) {
 // ---------- Nouvelle version ----------
 
 const banner = $("#update-banner");
+// Avancement du téléchargement en cours (null s'il n'y en a pas).
+let updateProgress = null;
+listen("update-progress", ({ payload }) => updateProgress?.(payload));
 // Télécharge et installe la nouvelle version ; `onStatus` affiche l'avancement.
 async function installUpdate(info, onStatus) {
   onStatus(`Téléchargement de la version ${info.version}, l'app va redémarrer toute seule.`);
+  updateProgress = ({ percent, done }) => {
+    const how = percent == null ? `${(done / 1e6).toFixed(1)} Mo` : `${percent} %`;
+    onStatus(percent === 100 ? `Installation de la version ${info.version}… l'app va redémarrer toute seule.` : `Téléchargement de la version ${info.version} : ${how}`);
+  };
   try {
     await invoke("install_update");
     return true;
@@ -4478,6 +4636,8 @@ async function installUpdate(info, onStatus) {
     // Version publiée sans mise à jour intégrée, ou pas de connexion.
     onStatus(`Mise à jour impossible : ${e}`);
     return false;
+  } finally {
+    updateProgress = null;
   }
 }
 async function checkUpdate() {
@@ -5333,6 +5493,8 @@ listen("room-sent", ({ payload }) => {
   toast(`« ${payload} » envoyé chez ${t?.name ?? "ton pote"}`);
 });
 listen("room-error", ({ payload }) => toast(String(payload), true));
+// Veille, pilote redémarré… : l'audio s'est rouvert tout seul.
+listen("audio-restarted", ({ payload }) => toast(`Son relancé : Windows avait coupé le ${payload}`));
 // « Ne pas déranger » : rien ne s'affiche ni ne joue de la part des potes.
 // Les extraits sont gardés dans l'historique ; coupé au prochain lancement.
 const dndBtn = $("#dnd-toggle");

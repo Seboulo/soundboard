@@ -230,6 +230,41 @@
     /* Un extrait déjà choisi : rien d'autre à chercher. */
     .sheet.chosen #src, .sheet.chosen [data-pane] { display: none; }
     .lbl { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
+
+    /* Ajouter un son (appli Android) */
+    .round.add { background: var(--accent); color: #fff; }
+    .round.add .ico { width: 20px; height: 20px; stroke-width: 2.4; }
+    .pad .later { position: absolute; top: 7px; right: 7px; font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 999px; background: var(--panel); color: #b45309; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chips .tab.off { opacity: .55; }
+    .btn.busy { opacity: .5; pointer-events: none; }
+    .sheet.tall { height: 88vh; height: 88dvh; }
+    .hits { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -16px; padding: 0 16px; }
+    .hit { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+    .hit .n { flex: 1; min-width: 0; }
+    .hit b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hit small { color: var(--muted); font-size: 12.5px; }
+    .hit button { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 0; background: var(--fill); color: var(--text); }
+    .hit button .ico { width: 18px; height: 18px; }
+    .hit .pv .ico { fill: currentColor; stroke: none; }
+    .hit .pv.on { background: var(--accent); color: #fff; }
+    .hit .plus { background: none; border: 2px solid var(--accent); color: var(--accent); font-size: 22px; font-weight: 600; }
+    .hit .plus.done { background: var(--ok); border-color: var(--ok); color: #fff; font-size: 16px; }
+    .hit .state { font-size: 12.5px; font-weight: 650; padding: 3px 9px; border-radius: 999px; background: var(--fill); white-space: nowrap; }
+    .hit .state.w { color: #b45309; }
+    .hit .state.k { color: var(--ok); }
+    .hit .state.e { color: var(--danger); }
+    .hit .act { width: auto; height: 34px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 600; }
+    .hint { font-size: 13.5px; }
+    .hint.bad { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #d97706 14%, var(--bg)); color: var(--text); }
+    .sheet .search label { background: var(--panel); border: 1px solid var(--border); }
+    .emojis { display: flex; gap: 6px; flex-wrap: wrap; }
+    .emojis button { width: 42px; height: 42px; border-radius: 11px; border: 0; background: var(--fill); font-size: 21px; }
+    .emojis button.on { outline: 2px solid var(--accent); }
+    .emojis input { width: 96px; flex: none; }
+    .toast.top { top: calc(12px + env(safe-area-inset-top)); bottom: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+    .toast button { border: 0; background: none; color: #7cb8ff; font-weight: 650; padding: 4px 2px; }
+    #queue { display: grid; }
     @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
   </style>
 </head>
@@ -243,13 +278,15 @@
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z" stroke="none"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" stroke="none"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
   </svg>
 
   <div id="home">
     <header>
-      <div class="title"><h1>Soundboard</h1><button type="button" class="round" id="search-open" aria-label="Chercher un son" hidden><svg class="ico"><use href="#i-search"/></svg></button><button type="button" class="status" id="status"></button></div>
+      <div class="title"><h1>Soundboard</h1><button type="button" class="round" id="search-open" aria-label="Chercher un son" hidden><svg class="ico"><use href="#i-search"/></svg></button><button type="button" class="round add" id="add-open" aria-label="Ajouter un son" hidden><svg class="ico"><use href="#i-plus"/></svg></button><button type="button" class="status" id="status"></button></div>
       <form class="search" id="search-row" hidden><label><svg class="ico"><use href="#i-search"/></svg><input type="search" id="search" placeholder="Chercher un son…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label><button type="button" id="search-close">Annuler</button></form>
       <div class="seg" id="where">
         <button type="button" data-where="pc">Sur le PC</button>
@@ -308,6 +345,7 @@
   <div class="sheet" id="pc-sheet" hidden>
     <h2>Liaison avec le PC</h2>
     <p id="pc-text"></p>
+    <div id="queue-box" hidden><div class="lbl" style="margin:4px 0 2px">En route vers le PC</div><p class="hint" id="queue-hint"></p><div id="queue"></div></div>
     <div class="row" id="pc-browser" hidden><a class="btn" style="flex:1" data-apk>Installer l'appli</a><a class="btn primary" style="flex:1" data-pair>Relier à ce PC</a></div>
     <div id="pc-app" hidden style="display:grid;gap:12px">
       <button type="button" class="btn primary big" data-scan>Scanner le QR code du PC</button>
@@ -342,6 +380,55 @@
     <div class="row"><button class="btn" id="cclose">Fermer</button><button class="btn primary" id="csend" style="flex:1" disabled>Envoyer</button></div>
   </div>
 
+  <!-- Appli Android : ajouter un son depuis le téléphone -->
+  <div class="sheet tall" id="add-sheet" hidden>
+    <h2>Ajouter un son</h2>
+    <div class="seg" id="add-src">
+      <button type="button" data-add="search" class="on">Chercher</button>
+      <button type="button" data-add="file">Fichier</button>
+      <button type="button" data-add="link">Lien</button>
+    </div>
+    <div data-pane-add="search" style="display:contents">
+      <div class="chips" id="add-sites">
+        <button type="button" class="tab active" data-site="myinstants">MyInstants</button>
+        <button type="button" class="tab" data-site="freesound">Freesound</button>
+      </div>
+      <p class="hint" id="add-hint">▶ s'écoute sur ce téléphone seulement, jamais dans Discord. + l'ajoute.</p>
+      <div class="hits" id="add-hits"></div>
+      <form class="search" id="add-form"><label><svg class="ico"><use href="#i-search"/></svg><input type="search" id="add-q" placeholder="Chercher un son…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label></form>
+    </div>
+    <div data-pane-add="file" style="display:none">
+      <label class="btn big">Choisir un son ou une vidéo<input id="add-file" type="file" accept="audio/*,video/*" hidden></label>
+      <p class="foot" style="margin-top:10px">MP3, M4A, WAV, OGG, FLAC, ou une vidéo du téléphone (son son est gardé). 10 minutes et 50 Mo au plus.</p>
+    </div>
+    <div data-pane-add="link" style="display:none">
+      <form class="row" id="add-link-form"><input id="add-link" type="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn primary">Ajouter</button></form>
+      <p class="foot" style="margin-top:10px">Un lien direct vers un son marche tout de suite. Les liens YouTube, TikTok, Instagram et X passent par le PC : le son arrive quand il répond.</p>
+    </div>
+    <p class="foot" id="add-tab"></p>
+    <button type="button" class="btn big" id="add-close">Fermer</button>
+  </div>
+
+  <div class="sheet" id="edit-sheet" hidden>
+    <h2>Modifier le son</h2>
+    <input id="edit-name" maxlength="80" placeholder="Nom du son" autocomplete="off">
+    <div class="lbl">Emoji</div>
+    <div class="emojis" id="edit-emojis"></div>
+    <div class="lbl">Onglet</div>
+    <div class="chips" id="edit-tabs"></div>
+    <p class="foot" id="edit-foot"></p>
+    <div class="row"><button class="btn" id="edit-remove">Supprimer</button><button class="btn primary" id="edit-ok" style="flex:1">OK</button></div>
+  </div>
+
+  <div class="sheet" id="share-sheet" hidden>
+    <h2>Ajouter à la soundboard</h2>
+    <div class="hit" style="border:0"><button type="button" class="pv" id="share-play" aria-label="Écouter"><svg class="ico"><use href="#i-play"/></svg></button><span class="n"><input id="share-name" maxlength="80" placeholder="Nom du son"><small id="share-what"></small></span></div>
+    <div class="chips" id="share-tabs"></div>
+    <div class="row"><button class="btn" id="share-cancel">Annuler</button><button class="btn primary" id="share-ok" style="flex:1">Ajouter</button></div>
+  </div>
+
+  <div class="toast top" id="done" hidden><span id="done-text"></span><button type="button" id="done-edit">Modifier</button></div>
+
   <script src="emoji.js"></script>
   <script>
     "use strict";
@@ -354,7 +441,8 @@
     const APK = "https://github.com/Seboulo/soundboard/releases/latest/download/Soundboard.apk";
     const FAV = "\u0000fav";
     const CLIPS = "\u0000clips";
-    let sounds = [];
+    let sounds = []; // ceux du PC, puis ceux ajoutés ici et pas encore reçus
+    let pcSounds = [];
     let clips = []; // « Mes extraits », puis les derniers envoyés et reçus
     let tabOrder = [];
     let room = { members: [], target: null };
@@ -467,8 +555,8 @@
         try {
           have = await store("readonly").then((st) => request(st.getAllKeys()));
         } catch { noStore = true; return; }
-        const pictures = APP ? [...sounds.filter((s) => s.img).map(imageItem), ...clips.map(frameItem)] : [];
-        const items = [...sounds.map(soundItem), ...pictures, ...(APP ? clips.map(clipItem) : [])];
+        const pictures = APP ? [...pcSounds.filter((s) => s.img).map(imageItem), ...clips.map(frameItem)] : [];
+        const items = [...pcSounds.map(soundItem), ...pictures, ...(APP ? clips.map(clipItem) : [])];
         const ids = new Set(items.map((i) => i.id));
         for (const key of have) if (!ids.has(idOf(key))) await forget(key);
         const saved = new Set(have);
@@ -503,6 +591,7 @@
           }
         }
         synced = true;
+        forgetCopied();
       } catch (e) {
         showError(e.message);
       } finally {
@@ -518,9 +607,9 @@
     let fails = 0;
     const gone = () => fails >= 2; // un raté passe inaperçu
     function showStatus() {
-      const n = sounds.length;
+      const n = pcSounds.length;
       const copied = (items) => items.filter((i) => !refused.has(i.key)).length;
-      const [soundsHere, clipsHere] = [copied(sounds.map(soundItem)), APP ? copied(clips.map(clipItem)) : 0];
+      const [soundsHere, clipsHere] = [copied(pcSounds.map(soundItem)), APP ? copied(clips.map(clipItem)) : 0];
       const also = clipsHere ? " et tes extraits" : "";
       const lost = n - soundsHere + (APP ? clips.length - clipsHere : 0);
       let [label, kind, text] = ["Connecté", "ok", here ? "Les sons se jouent sur ce téléphone." : "Les sons se jouent sur le PC."];
@@ -537,6 +626,11 @@
         [label, text] = ["À jour", `${plural(soundsHere, "son")}${clipsHere && !noRoom ? ` et ${plural(clipsHere, "extrait")}` : ""} dans le téléphone.`];
         if (lost) text += ` ${plural(lost, "fichier n'a pas pu être copié", "fichiers n'ont pas pu être copiés")}.`;
         if (noRoom) text += " Plus assez de place pour tous les extraits : les autres sont lus depuis le PC.";
+      }
+      const waiting = waitingCount();
+      if (waiting && !copying) {
+        label = gone() ? `${waiting} en attente` : `${waiting} à envoyer`;
+        if (kind === "ok") kind = "busy";
       }
       $("status").textContent = label;
       $("status").className = `status ${kind}`;
@@ -598,7 +692,7 @@
           out.connect(ctx.destination);
         }
         ctx.resume();
-        const data = await fileData(soundItem(s), "Ce son");
+        const data = s.local ? await localData(s) : await fileData(soundItem(s), "Ce son");
         if (p.cancelled) return;
         const audio = new Audio(URL.createObjectURL(new Blob([data])));
         audio.loop = s.loop;
@@ -761,12 +855,21 @@
       bar.className = "bar";
       b.append(pic, name, bar);
       if (s.favorite) b.append(icon("star", "fav"));
+      if (s.waiting) {
+        const later = document.createElement("span");
+        later.className = "later";
+        later.textContent = "⏳ PC";
+        b.append(later);
+      }
       b.onclick = () => press(s);
+      // Appui long : nom, emoji et onglet.
+      if (APP) b.oncontextmenu = (e) => { e.preventDefault(); openEdit(s); };
       return b;
     }
     function press(s) {
       if (navigator.vibrate) navigator.vibrate(15);
       if (here) return playHere(s);
+      if (!pcSounds.some((x) => x.id === s.id)) return showError("Pas encore sur le PC : il y part dès qu'il répond. En attendant, il se joue « Sur ce téléphone ».");
       for (const pad of all(".pad")) if (pad.dataset.id === s.id) pad.classList.add("playing");
       api("/api/play", { id: s.id }, "POST").then(refresh, (e) => {
         markPlaying();
@@ -856,7 +959,7 @@
       } else if (!sounds.length) {
         const p = document.createElement("p");
         p.className = "empty";
-        p.textContent = linked ? "Ajoute des sons sur le PC : ils apparaîtront ici." : "";
+        p.textContent = APP ? "Touche + pour ajouter un son." : linked ? "Ajoute des sons sur le PC : ils apparaîtront ici." : "";
         parts.push(p);
       } else if ((tab && search === null) || !cats.length) {
         parts.push(grid(visible()));
@@ -884,14 +987,15 @@
     }
     function markMissing() {
       const lost = (list, item) => new Set(list.filter((x) => refused.has(item(x).key)).map((x) => x.id));
-      const [pads, tiles] = [lost(sounds, soundItem), lost(clips, clipItem)];
+      const [pads, tiles] = [lost(pcSounds, soundItem), lost(clips, clipItem)];
       all(".pad").forEach((pad) => pad.classList.toggle("missing", here && pads.has(pad.dataset.id)));
       all(".tile").forEach((tile) => tile.classList.toggle("missing", tiles.has(tile.dataset.id)));
     }
 
     // ---------- Suivre le PC ----------
     function apply(state) {
-      sounds = state.sounds;
+      pcSounds = state.sounds;
+      mergeAdded();
       clips = state.clips || [];
       tabOrder = state.tabs || [];
       stopPrevious = state.stop_previous;
@@ -934,6 +1038,7 @@
         }
         showStatus();
         sync();
+        window.Appli?.pcHere();
       } catch {
         fails++;
         // Éteint, ou la box lui a donné une autre adresse : l'appli le cherche.
@@ -980,14 +1085,18 @@
 
     // ---------- Panneaux ----------
     function openPanel(id) {
+      if (id !== "add-sheet") stopPreview();
       for (const sheet of all(".sheet")) sheet.hidden = sheet.id !== id;
       $("sheet-bg").hidden = !id;
     }
-    $("sheet-bg").onclick = $("pc-close").onclick = () => openPanel(null);
-    $("status").onclick = () => openPanel("pc-sheet");
+    $("sheet-bg").onclick = () => (shareOpen() ? cancelShare() : openPanel(null));
+    $("pc-close").onclick = () => openPanel(null);
+    $("status").onclick = () => { renderQueue(); openPanel("pc-sheet"); };
     /** Touche retour d'Android : vrai si elle a fermé quelque chose. */
     function goBack() {
       if (watching) closeClip();
+      else if (shareOpen()) cancelShare();
+      else if (!$("edit-sheet").hidden && editFrom) openPanel(editFrom);
       else if (!$("sheet-bg").hidden) openPanel(null);
       else if (search !== null) setSearch(null);
       else return false;
@@ -1178,6 +1287,435 @@
       $("ctitle").value = "";
     });
 
+    // ---------- Sons ajoutés sur ce téléphone (appli Android) ----------
+    // L'appli les garde à part (MainActivity, /app/…) jusqu'à ce que le PC les
+    // ait reçus et que leur version du PC soit copiée ici : ils se jouent tout
+    // de suite, avec ou sans le PC, et ne sont ni perdus ni doublés.
+    let added = []; // { uid, name, emoji, cat, ext, pc, duplicate, dirty, error, … }
+    let addedInfo = { sending: null, oldPc: false, freesound: false };
+    const PALETTE = ["#5865f2", "#57f287", "#fee75c", "#eb459e", "#ed4245", "#3ba55c", "#faa61a", "#9b59b6"];
+    const colorOf = (uid) => PALETTE[[...uid].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length];
+
+    /** Demande à l'appli elle-même (rien ne part au PC ni sur Internet tel quel). */
+    function app(path, params = {}, method = "GET") {
+      return fetch(`${path}?${new URLSearchParams(params)}`, { method, cache: "no-store" }).then(async (r) => {
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(body.error || `erreur ${r.status}`), { code: body.code });
+        return body;
+      });
+    }
+
+    function mergeAdded() {
+      const byPc = new Map(added.filter((e) => e.pc).map((e) => [e.pc, e]));
+      const onPc = new Set(pcSounds.map((s) => s.id));
+      const mine = added
+        .filter((e) => e.ext && !(e.pc && onPc.has(e.pc)))
+        .map((e) => ({ id: `added-${e.uid}`, local: e.uid, name: e.name, emoji: e.emoji, category: e.cat, color: colorOf(e.uid), gain: 1, v: "0", waiting: !e.pc }));
+      sounds = [...pcSounds.map((s) => (byPc.has(s.id) ? { ...s, local: byPc.get(s.id).uid } : s)), ...mine];
+    }
+    const waitingCount = () => added.filter((e) => (!e.pc && !e.error) || e.dirty).length;
+
+    /** La copie du PC si elle est là, sinon le fichier gardé par l'appli. */
+    async function localData(s) {
+      if (!s.id.startsWith("added-")) {
+        const saved = await find(soundItem(s).key);
+        if (saved) return saved;
+      }
+      const r = await fetch(`/app/file?uid=${encodeURIComponent(s.local)}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("Ce son n'est plus dans le téléphone");
+      return r.arrayBuffer();
+    }
+
+    /** La version du PC est copiée : l'appli peut oublier la sienne. */
+    async function forgetCopied() {
+      let gone = false;
+      for (const e of added) {
+        if (!e.pc || e.dirty) continue;
+        const s = pcSounds.find((x) => x.id === e.pc);
+        if (s && (await find(soundItem(s).key))) {
+          await app("/app/forget", { uid: e.uid }, "POST").catch(() => {});
+          gone = true;
+        }
+      }
+      if (gone) addedChanged();
+    }
+
+    let reading = null;
+    window.addedChanged = function addedChanged() {
+      if (!APP) return;
+      reading ??= app("/app/added").then((r) => {
+        added = r.sounds || [];
+        addedInfo = r;
+        mergeAdded();
+        render();
+        showStatus();
+        renderQueue();
+        renderSites();
+      }).catch(() => {}).finally(() => (reading = null));
+    };
+    const addedChanged = window.addedChanged;
+
+    function renderQueue() {
+      const list = added.filter((e) => !e.pc || e.dirty || e.duplicate);
+      $("queue-box").hidden = !list.length;
+      $("queue-hint").textContent = addedInfo.oldPc
+        ? "Mets à jour la soundboard du PC : sa version ne sait pas encore recevoir les sons du téléphone."
+        : gone() ? "Ils partiront dès que le PC répond. Ils se jouent déjà ici." : "";
+      $("queue").replaceChildren(...list.map((e) => {
+        const row = document.createElement("div");
+        row.className = "hit";
+        const n = document.createElement("span");
+        n.className = "n";
+        const b = document.createElement("b");
+        b.textContent = e.name;
+        const small = document.createElement("small");
+        const state = document.createElement("span");
+        let [text, kind, detail] = ["En attente", "w", e.ext ? "Part dès que le PC répond" : "Le son sera fait par le PC"];
+        if (e.error) [text, kind, detail] = ["Refusé", "e", e.error];
+        else if (e.duplicate) [text, kind, detail] = ["Déjà sur le PC", "k", "Un seul gardé"];
+        else if (e.pc && e.dirty) [text, kind, detail] = ["En attente", "w", "Changements à envoyer"];
+        else if (addedInfo.sending === e.uid) [text, kind] = ["Envoi…", ""];
+        small.textContent = detail;
+        n.append(b, small);
+        state.className = `state ${kind}`;
+        state.textContent = text;
+        row.append(n, state);
+        if (e.error) {
+          const again = document.createElement("button");
+          again.className = "act";
+          again.textContent = "Réessayer";
+          again.onclick = () => app("/app/retry", { uid: e.uid }, "POST").then(addedChanged, (x) => showError(x.message));
+          const drop = document.createElement("button");
+          drop.className = "act";
+          drop.textContent = "Retirer";
+          drop.onclick = () => app("/app/remove", { uid: e.uid }, "POST").then(addedChanged, (x) => showError(x.message));
+          row.append(again, drop);
+        }
+        return row;
+      }));
+    }
+
+    /** L'onglet ouvert, s'il en est un vrai : le son y est rangé. */
+    const openTab = () => (tab && tab !== FAV && tab !== CLIPS ? tab : null);
+
+    let doneTimer = 0;
+    function showDone(text, entry) {
+      $("done-text").textContent = text;
+      $("done-edit").hidden = !entry;
+      $("done-edit").onclick = () => { $("done").hidden = true; openEdit(entry, "add-sheet"); };
+      $("done").hidden = false;
+      clearTimeout(doneTimer);
+      doneTimer = setTimeout(() => ($("done").hidden = true), 5000);
+    }
+    /** Pad d'un son ajouté ici (pour la fiche « Modifier »). */
+    const padOf = (e) => sounds.find((s) => s.local === e.uid) || { id: `added-${e.uid}`, local: e.uid, name: e.name, emoji: e.emoji, category: e.cat };
+
+    function afterAdd(r) {
+      const e = r.sound;
+      addedChanged();
+      const where = e.cat ? ` dans « ${e.cat} »` : "";
+      if (r.needsPc) showDone(r.existed ? "Ce lien est déjà en attente du PC" : "Lien gardé : le PC en fera le son dès qu'il répond", null);
+      else showDone(r.existed ? `« ${e.name} » est déjà là` : `« ${e.name} » ajouté${where}`, padOf(e));
+      return e;
+    }
+
+    // Recherche, à une main : le champ est en bas, sous le pouce.
+    let site = "myinstants";
+    let hits = { q: "", page: 1, list: [], more: false };
+    const preview = new Audio();
+    let previewing = null;
+    function stopPreview() {
+      preview.pause();
+      previewing = null;
+      all("#add-hits .pv").forEach((b) => setPv(b, false));
+    }
+    function setPv(b, on) {
+      b.classList.toggle("on", on);
+      b.replaceChildren(icon(on ? "pause" : "play"));
+      b.setAttribute("aria-label", on ? "Arrêter" : "Écouter");
+    }
+    preview.onended = preview.onerror = () => stopPreview();
+
+    function renderSites() {
+      all("#add-sites .tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.site === site);
+        b.classList.toggle("off", b.dataset.site === "freesound" && !addedInfo.freesound);
+      });
+    }
+    function hint(text, bad = false) {
+      $("add-hint").textContent = text;
+      $("add-hint").className = bad ? "hint bad" : "hint";
+    }
+    const siteName = () => (site === "freesound" ? "Freesound" : "MyInstants");
+
+    function renderHits() {
+      const rows = hits.list.map((h) => {
+        const row = document.createElement("div");
+        row.className = "hit";
+        const pv = document.createElement("button");
+        pv.type = "button";
+        pv.className = "pv";
+        setPv(pv, previewing === h.url);
+        pv.onclick = () => {
+          if (previewing === h.url) return stopPreview();
+          stopPreview();
+          stopAllLocal();
+          previewing = h.url;
+          setPv(pv, true);
+          preview.src = h.url; // joué ici, jamais envoyé au PC ni dans Discord
+          preview.play().catch(() => { stopPreview(); showError("Ce son ne se lit pas : essaie un autre résultat"); });
+        };
+        const n = document.createElement("span");
+        n.className = "n";
+        const b = document.createElement("b");
+        b.textContent = h.name;
+        const small = document.createElement("small");
+        small.textContent = siteName();
+        n.append(b, small);
+        const plus = document.createElement("button");
+        plus.type = "button";
+        plus.className = "plus" + (h.uid ? " done" : "");
+        plus.setAttribute("aria-label", h.uid ? "Ajouté" : "Ajouter");
+        plus.textContent = h.uid ? "✓" : "+";
+        plus.onclick = async () => {
+          const known = h.uid && added.find((e) => e.uid === h.uid);
+          if (known) return openEdit(padOf(known), "add-sheet");
+          plus.disabled = true;
+          plus.textContent = "…";
+          try {
+            const e = afterAdd(await app("/app/add", { url: h.url, name: h.name, cat: openTab() || "" }, "POST"));
+            h.uid = e.uid;
+            if (navigator.vibrate) navigator.vibrate(15);
+          } catch (x) {
+            showError(x.message);
+          }
+          plus.disabled = false;
+          plus.className = "plus" + (h.uid ? " done" : "");
+          plus.textContent = h.uid ? "✓" : "+";
+        };
+        row.append(pv, n, plus);
+        return row;
+      });
+      if (hits.more) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "btn big";
+        more.style.margin = "10px 0";
+        more.textContent = "Plus de résultats";
+        more.onclick = () => runSearch(true);
+        rows.push(more);
+      }
+      $("add-hits").replaceChildren(...rows);
+    }
+
+    let searchId = 0;
+    async function runSearch(more = false) {
+      const q = $("add-q").value.trim();
+      if (!q) return;
+      const mine = ++searchId;
+      if (!more) hits = { q, page: 1, list: [], more: false };
+      else hits.page++;
+      hint(`Recherche sur ${siteName()}…`);
+      try {
+        const { results } = await app("/app/search", { src: site, q: hits.q, page: hits.page });
+        if (mine !== searchId) return;
+        const seen = new Set(hits.list.map((h) => h.url));
+        hits.list.push(...results.filter((h) => !seen.has(h.url)));
+        hits.more = results.length >= 10;
+        hint(hits.list.length ? "▶ s'écoute sur ce téléphone seulement, jamais dans Discord. + l'ajoute." : `Rien trouvé sur ${siteName()} pour « ${q} ».`);
+        renderHits();
+      } catch (x) {
+        if (mine !== searchId) return;
+        hits.more = false;
+        hint(x.message, true);
+        renderHits();
+      }
+    }
+    let typing = 0;
+    $("add-q").oninput = () => {
+      clearTimeout(typing);
+      if ($("add-q").value.trim().length >= 2) typing = setTimeout(() => runSearch(), 500);
+    };
+    $("add-form").onsubmit = (e) => {
+      e.preventDefault();
+      clearTimeout(typing);
+      $("add-q").blur();
+      runSearch();
+    };
+    all("#add-sites .tab").forEach((b) => (b.onclick = () => {
+      site = b.dataset.site;
+      renderSites();
+      if (site === "freesound" && !addedInfo.freesound) {
+        hits = { q: "", page: 1, list: [], more: false };
+        renderHits();
+        return hint("Freesound a besoin de ta clé. Mets-la dans les réglages du PC : l'appli la récupère au prochain contact.", true);
+      }
+      runSearch();
+    }));
+
+    function setAddPane(name) {
+      all("#add-src button").forEach((b) => b.classList.toggle("on", b.dataset.add === name));
+      all("[data-pane-add]").forEach((p) => (p.style.display = p.dataset.paneAdd !== name ? "none" : name === "search" ? "contents" : "block"));
+      if (name !== "search") stopPreview();
+    }
+    all("#add-src button").forEach((b) => (b.onclick = () => setAddPane(b.dataset.add)));
+    function openAdd() {
+      openPanel("add-sheet");
+      const t = openTab();
+      $("add-tab").textContent = t ? `Les sons ajoutés vont dans « ${t} ».` : "";
+      renderSites();
+      addedChanged();
+      const pane = document.querySelector("#add-src .on").dataset.add;
+      setAddPane(pane);
+      if (pane === "search") $("add-q").focus();
+    }
+    $("add-open").onclick = openAdd;
+    $("add-close").onclick = () => openPanel(null);
+
+    $("add-file").onchange = async () => {
+      const f = $("add-file").files[0];
+      $("add-file").value = "";
+      if (!f) return;
+      const label = $("add-file").parentElement;
+      const name = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Son";
+      label.classList.add("busy");
+      hint("");
+      try {
+        afterAdd(await app("/app/add/file", { name, cat: openTab() || "" }, "POST"));
+      } catch (x) {
+        showError(x.message);
+      }
+      label.classList.remove("busy");
+    };
+    $("add-link-form").onsubmit = (e) => {
+      e.preventDefault();
+      const url = $("add-link").value.trim();
+      if (!url) return;
+      busy(e.submitter || $("add-link-form").querySelector("button"), async () => {
+        afterAdd(await app("/app/add/link", { url, cat: openTab() || "" }, "POST"));
+        $("add-link").value = "";
+      });
+    };
+
+    // Fiche « Modifier » : nom, emoji, onglet. Un son du PC change sur le PC.
+    const EMOJIS = ["😂", "💥", "🔊", "👏", "😱", "🎵", "🤡", "💀"];
+    let editing = null;
+    let editFrom = null;
+    let editEmoji = null;
+    let editCat = null;
+    function chips(box, current, onPick) {
+      const tabsHere = [...new Set([...tabOrder, ...categories()])];
+      const choices = [["Sans onglet", null], ...tabsHere.map((c) => [c, c])];
+      box.replaceChildren(...choices.map(([label, value]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tab" + (value === current ? " active" : "");
+        b.textContent = label;
+        b.onclick = () => {
+          onPick(value);
+          box.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
+        };
+        return b;
+      }));
+    }
+    function openEdit(s, from = null) {
+      editing = { ...s, pcId: s.id.startsWith("added-") ? added.find((e) => e.uid === s.local)?.pc : s.id };
+      editFrom = from;
+      editEmoji = s.emoji || null;
+      editCat = s.category || null;
+      $("edit-name").value = s.name;
+      const auto = autoEmoji(s.name);
+      const list = [...new Set([s.emoji, auto, ...EMOJIS].filter(Boolean))].slice(0, 8);
+      const box = $("edit-emojis");
+      const other = document.createElement("input");
+      other.maxLength = 8;
+      other.placeholder = "Autre";
+      other.value = s.emoji && !list.includes(s.emoji) ? s.emoji : "";
+      const mark = () => box.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.textContent === (editEmoji || auto)));
+      box.replaceChildren(...list.map((em) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = em;
+        b.onclick = () => { editEmoji = em; other.value = ""; mark(); };
+        return b;
+      }), other);
+      other.oninput = () => { editEmoji = other.value.trim() || null; mark(); };
+      mark();
+      chips($("edit-tabs"), editCat, (v) => (editCat = v));
+      const mineHere = !!s.local && !added.find((e) => e.uid === s.local)?.duplicate;
+      $("edit-remove").hidden = !mineHere;
+      $("edit-foot").textContent = mineHere ? "" : "Le changement est fait sur le PC.";
+      openPanel("edit-sheet");
+    }
+    $("edit-ok").onclick = () => busy($("edit-ok"), async () => {
+      const s = editing;
+      const params = { name: $("edit-name").value.trim() || s.name, emoji: editEmoji || "", cat: editCat || "" };
+      const onPc = () => api("/api/sound/edit", { id: s.pcId, ...params }, "POST");
+      if (!s.local) await onPc();
+      else {
+        try {
+          await app("/app/edit", { uid: s.local, ...params }, "POST");
+        } catch (x) {
+          // Reçu par le PC entre-temps, et oublié ici : le changement va au PC.
+          if (x.code !== "gone" || !s.pcId) throw x;
+          await onPc();
+        }
+      }
+      addedChanged();
+      refresh();
+      openPanel(editFrom);
+    });
+    $("edit-remove").onclick = () => busy($("edit-remove"), async () => {
+      await app("/app/remove", { uid: editing.local }, "POST");
+      stopLocal(editing.id);
+      addedChanged();
+      refresh();
+      showDone(`« ${editing.name} » supprimé`, null);
+      openPanel(editFrom);
+    });
+
+    // Menu « Partager » d'une autre appli.
+    let sharing = null;
+    let shareCat = null;
+    const shareOpen = () => !$("share-sheet").hidden;
+    window.shared = async function shared() {
+      if (!APP) return;
+      let s;
+      try { s = await app("/app/shared"); } catch { return; }
+      if (s.kind === "none") return;
+      sharing = s;
+      shareCat = openTab();
+      $("share-name").value = s.name || "";
+      $("share-what").textContent = s.kind === "file" ? (s.audio ? "Son du téléphone" : "Vidéo : son gardé") : s.needsPc ? "Lien : le son sera fait par le PC" : "Lien vers un son";
+      $("share-play").hidden = !s.audio;
+      setPv($("share-play"), false);
+      chips($("share-tabs"), shareCat, (v) => (shareCat = v));
+      openPanel("share-sheet");
+    };
+    $("share-play").onclick = () => {
+      if (!preview.paused) return stopPreview(), setPv($("share-play"), false);
+      stopAllLocal();
+      preview.src = `/app/shared/file?n=${Date.now()}`;
+      setPv($("share-play"), true);
+      preview.play().catch(() => setPv($("share-play"), false));
+    };
+    function cancelShare() {
+      stopPreview();
+      openPanel(null);
+      sharing = null;
+      app("/app/shared/clear", {}, "POST").catch(() => {});
+      window.Appli?.done(); // retour à l'appli d'où vient le partage
+    }
+    $("share-cancel").onclick = cancelShare;
+    $("share-ok").onclick = () => busy($("share-ok"), async () => {
+      const name = $("share-name").value.trim();
+      afterAdd(await app("/app/add/shared", { name, cat: shareCat || "" }, "POST"));
+      sharing = null;
+      stopPreview();
+      openPanel(null);
+      setTimeout(() => window.Appli?.done(), 1200);
+    });
+
     // ---------- Appli Android et astuces ----------
     const android = /Android/i.test(navigator.userAgent);
     const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
@@ -1214,6 +1752,9 @@
         if (Array.isArray(saved?.sounds)) apply(saved);
       } catch {}
       if (!token) $("home").hidden = !($("pair").hidden = false);
+      $("add-open").hidden = false;
+      addedChanged();
+      window.shared();
     }
 
     showWhere();

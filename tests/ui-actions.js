@@ -3,7 +3,9 @@
 // repris, recherche dans les réglages, onglets, liens en nombre, sons des potes,
 // « Quoi de neuf » après une mise à jour, tri des sons jamais joués, vérification
 // à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
-// (VB-Cable repéré seul, test du micro), invitation au salon.
+// (VB-Cable repéré seul, test du micro), invitation au salon, recherche à
+// plusieurs mots, délai mesuré, jeu en administrateur, son relancé après une veille,
+// avancement d'une mise à jour, téléphone sur un Wi-Fi public.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -43,7 +45,7 @@ function fakeApp() {
   if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
-  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], default_input: app.cableDefault ? 'CABLE Output (VB-Audio Virtual Cable)' : 'Micro USB', vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
   app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
@@ -56,10 +58,19 @@ function fakeApp() {
       { status: app.micBroken ? 'error' : 'ok', title: app.micBroken ? 'Micro introuvable' : 'Micro', detail: '', action: app.micBroken ? 'settings:mic' : null },
       { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
       { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
+      ...(app.cable44 ? [{ status: 'info', title: 'Le câble tourne à 44100 Hz', detail: '', action: 'cable48' }] : []),
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
+      { status: 'info', title: "Délai jusqu'à Discord", detail: 'Mesure le temps…', action: 'measure' },
+      ...(app.elevatedGame ? [{ status: 'warn', title: 'Raccourcis bloqués dans un jeu', detail: '« Jeu.exe » tourne en administrateur.', action: 'admin' }] : []),
     ],
+    get_phone_info: () => ({ url: 'http://192.168.1.20:8787/?t=abc', qr_svg: '<svg></svg>', public_network: !!app.publicWifi }),
+    measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
-    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => null, zip_kind: () => null,
+    setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    set_cable_48k: () => { app.cable44 = false; return null; },
+    test_chime: () => null,
+    undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
+    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -487,6 +498,96 @@ function fakeApp() {
       await p.fill('#set-search', 'onglet suivant');
       assert.match(await p.textContent('#set-results'), /Onglet suivant/);
     }),
+    test('18. recherche : plusieurs mots, meilleur résultat en premier, Entrée le joue', async ({ p, calls, shot }) => {
+      await p.evaluate(() => {
+        const base = window.app.find('f');
+        const more = [['g', 'Cri de chèvre', 'Memes'], ['h', 'La chèvre qui crie', null], ['i', 'Écrire au tableau', null], ['j', 'Ouragan', 'Cris']];
+        for (const [id, name, category] of more) window.app.config.sounds.push({ ...JSON.parse(JSON.stringify(base)), id, name, category, path: `${id}.mp3` });
+        window.app.config.categories.push('Cris');
+        window.app.emit('snapshot', window.app.snapshot());
+      });
+      const shown = () => p.$$eval('#grid .pad[data-id]', (els) => els.map((e) => e.dataset.id).join(''));
+      for (const q of ['chevre cri', 'cri chevre', 'CHÈV']) {
+        await p.fill('#search', q);
+        assert.strictEqual(await shown(), 'gh', `« ${q} »`);
+      }
+      // Le nom qui commence par la recherche d'abord, puis un mot du nom, puis
+      // le milieu d'un mot, puis l'onglet seulement.
+      await p.fill('#search', 'cri');
+      assert.strictEqual(await shown(), 'ghij');
+      assert.strictEqual(await p.getAttribute('#grid .pad.first-hit', 'data-id'), 'g');
+      assert.strictEqual(await p.isVisible('#grid .group-head'), false, 'une seule liste pendant la recherche');
+      await shot('recherche-plusieurs-mots');
+      await p.press('#search', 'Enter');
+      assert.deepStrictEqual((await calls('play_sound')).map((c) => c.id), ['g']);
+      // À égalité, le plus joué d'abord.
+      await p.evaluate(() => { window.app.find('h').plays = 9; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.fill('#search', 'chevre');
+      assert.strictEqual(await shown(), 'hg');
+      // Sans recherche, l'ordre et les groupes reviennent.
+      await p.fill('#search', '');
+      assert.strictEqual(await p.isVisible('#grid .group-head'), true);
+      // 600 sons : chaque frappe s'affiche vite.
+      const ms = await p.evaluate(() => {
+        const base = window.app.find('f');
+        for (let i = 0; i < 600; i++) window.app.config.sounds.push({ ...JSON.parse(JSON.stringify(base)), id: `n${i}`, name: `Son numéro ${i} cri`, path: `n${i}.mp3` });
+        window.app.emit('snapshot', window.app.snapshot());
+        const search = document.querySelector('#search');
+        const times = [];
+        for (const q of ['s', 'so', 'son', 'son 1', 'son 12', 'son 12 cri']) {
+          const t = performance.now();
+          search.value = q;
+          search.dispatchEvent(new Event('input'));
+          times.push(performance.now() - t);
+        }
+        // Médiane : une pause du ramasse-miettes ou une machine de test
+        // chargée (les essais tournent en parallèle) ne fausse pas la mesure.
+        const sorted = times.slice(1).sort((a, b) => a - b);
+        return sorted[Math.floor(sorted.length / 2)];
+      });
+      console.log(`  (600 sons : ${ms.toFixed(1)} ms par frappe, médiane)`);
+      assert.ok(ms < 50, `${ms} ms`);
+    }),
+    test('19. diagnostic : mesurer le délai, jeu en administrateur', async ({ p, calls, shot }) => {
+      await p.evaluate(() => { window.app.elevatedGame = true; });
+      await p.click('#cable-status');
+      const row = '#diag-list .check:has(b:text("Délai jusqu\'à Discord"))';
+      await p.click(`${row} button`);
+      await eventually(async () => /38 ms \(de 31 à 47 ms\)\. Très rapide/.test(await p.textContent(`${row} small`)), 'résultat affiché');
+      assert.strictEqual(await p.textContent(`${row} button`), 'Refaire');
+      await shot('diagnostic-delai');
+      await p.click('#diag-list .check:has(b:text("Raccourcis bloqués")) button');
+      await eventually(async () => (await calls('relaunch_as_admin')).length === 1, 'relance demandée');
+      // Le bandeau propose la même chose.
+      await p.evaluate(() => { const s = window.app.snapshot(); s.warnings = ['Jeu : « Jeu.exe » tourne en administrateur : Windows y bloque tes raccourcis.']; window.app.emit('snapshot', s); });
+      assert.strictEqual(await p.textContent('#warnings .warning button:not(.ghost)'), 'Relancer en administrateur');
+      // Son relancé tout seul après une veille.
+      await p.evaluate(() => window.app.emit('audio-restarted', 'câble'));
+      assert.match(await p.textContent('#toast'), /Son relancé : Windows avait coupé le câble/);
+    }),
+    test('20. mise à jour : avancement du téléchargement', async ({ p }) => {
+      await p.evaluate(() => { window.app.updateReady = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('[data-action="check-update"]');
+      await eventually(async () => /4\.0\.0 disponible/.test(await p.textContent('#update-status')), 'version trouvée');
+      await p.click('[data-action="check-update"]');
+      await p.evaluate(() => window.app.emit('update-progress', { percent: 42, done: 4e6 }));
+      assert.match(await p.textContent('#update-status'), /Téléchargement de la version 4\.0\.0 : 42 %/);
+      await p.evaluate(() => window.app.emit('update-progress', { percent: null, done: 5.5e6 }));
+      assert.match(await p.textContent('#update-status'), /5\.5 Mo/);
+      await p.evaluate(() => window.app.emit('update-progress', { percent: 100, done: 1e7 }));
+      assert.match(await p.textContent('#update-status'), /Installation de la version 4\.0\.0/);
+      await p.evaluate(() => window.app.finishUpdate());
+    }),
+    test('21. téléphone sur un Wi-Fi public : mise en garde', async ({ p, shot }) => {
+      await p.evaluate(() => { window.app.publicWifi = true; window.app.config.settings.phone_enabled = true; window.app.config.settings.phone_token = 'abc'; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=remote]');
+      await eventually(async () => p.isVisible('#phone-qr'), 'QR code affiché');
+      assert.strictEqual(await p.isVisible('#phone-public'), true);
+      await shot('telephone-wifi-public');
+    }),
     test('16. assistant : VB-Cable repéré tout seul, test du micro', async ({ p, calls }) => {
       await p.evaluate(() => { window.app.noCable = true; });
       await p.click('#btn-settings');
@@ -504,6 +605,59 @@ function fakeApp() {
       // L'évènement « close » arrive juste après la fermeture : on l'attend.
       await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
       assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
+    }),
+    test('16 bis. assistant : « Installer VB-Cable » lance l\'installeur officiel', async ({ p, calls, shot }) => {
+      await p.evaluate(() => { window.app.noCable = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), true);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
+      await shot('vbcable-installer');
+      await p.click('#dlg-wizard [data-action="install-vb"]');
+      await p.waitForFunction(() => /Installeur lancé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
+      assert.strictEqual((await calls('install_vb_cable')).length, 1);
+      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Relancer l'installeur");
+      await shot('vbcable-installeur-lance');
+      await p.evaluate(() => { window.app.noCable = false; });
+      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+    }),
+    test('16 ter. assistant : « Régler pour moi » règle le micro de Windows pour Discord', async ({ p, calls, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      assert.match(await p.textContent('#dlg-wizard [data-discord]'), /micro par défaut de Windows/);
+      await shot('discord-regler-pour-moi');
+      await p.click('#dlg-wizard [data-action="discord-setup"]');
+      await p.waitForFunction(() => /^✓/.test(document.querySelector('#dlg-wizard [data-discord]').textContent));
+      assert.strictEqual((await calls('open_discord_voice')).length, 1, 'Discord ouvert sur Voix et vidéo');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-setup"]'), false);
+      await shot('discord-regle');
+      await p.click('#dlg-wizard [data-action="discord-undo"]');
+      await p.waitForFunction(() => !document.querySelector('#dlg-wizard [data-action="discord-setup"]').hidden);
+      assert.strictEqual((await calls('undo_discord')).length, 1);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-undo"]'), false);
+    }),
+    test('16 quater. assistant : câble en 48000 Hz en un clic, bip test', async ({ p, calls, shot, toast }) => {
+      await p.evaluate(() => { window.app.cable44 = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      await p.click('#dlg-wizard [data-action="verify"]');
+      await p.waitForSelector('#dlg-wizard [data-checks] .check >> text=44100 Hz');
+      await shot('cable-48k-et-bip');
+      await p.click('#dlg-wizard [data-checks] .check:has-text("44100 Hz") button');
+      await p.waitForFunction(() => ![...document.querySelectorAll('#dlg-wizard [data-checks] .check')].some((r) => /44100/.test(r.textContent)));
+      assert.strictEqual((await calls('set_cable_48k')).length, 1);
+      assert.match(await toast(), /48000 Hz/);
+      await p.click('#dlg-wizard [data-action="test-chime"]');
+      await p.waitForFunction(() => /Bip envoyé/.test(document.querySelector('#dlg-wizard [data-chime-msg]').textContent));
+      assert.strictEqual((await calls('test_chime')).length, 1);
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));

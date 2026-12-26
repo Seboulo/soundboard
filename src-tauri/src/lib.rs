@@ -6,12 +6,15 @@ mod calibration;
 mod config;
 mod cuts;
 mod decoder;
+mod devwatch;
+mod elevated;
 mod denoise;
 mod dynamics;
 mod effects;
 mod giphy;
 mod journal;
 mod mixer;
+mod ready;
 mod resample;
 mod sound_fx;
 mod online;
@@ -28,6 +31,8 @@ mod keyhook;
 mod magic;
 mod magic_watch;
 mod winpos;
+mod vbcable;
+mod discord;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
 use config::{Config, Scheduled, Settings, Sound};
@@ -106,6 +111,8 @@ struct AppState {
     rev: AtomicU64,
     /// Compteurs de lecture changés mais pas encore écrits sur le disque.
     plays_dirty: AtomicBool,
+    /// Jeux vus en administrateur depuis le lancement (raccourcis bloqués).
+    elevated_games: Mutex<Vec<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -184,6 +191,7 @@ const WARN_HOTKEY: &str = "Raccourci : ";
 const WARN_STARTUP: &str = "Démarrage : ";
 const WARN_PHONE: &str = "Téléphone : ";
 const WARN_CONFIG: &str = "Réglages : ";
+const WARN_GAME: &str = "Jeu : ";
 const WARN_SOUNDS: &str = "Sons : ";
 /// Démarre, redémarre ou arrête la page du téléphone selon les réglages.
 fn apply_phone(app: &AppHandle) {
@@ -348,6 +356,43 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             tauri::async_runtime::block_on(send)?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        phone::Request::SoundAdd { uid, ext, name, emoji, category, file } => {
+            let res = phone_add_sound(app, &uid, &ext, name, emoji, category, &file);
+            let _ = fs::remove_file(&file);
+            res
+        }
+        phone::Request::SoundLink { uid, url, name, category } => phone_add_link(app, &uid, &url, name, category),
+        phone::Request::SoundEdit { id, name, emoji, category } => {
+            {
+                let mut config = state.config.lock_ok();
+                let sound = config.sounds.iter_mut().find(|s| s.id == id).ok_or("son introuvable")?;
+                if let Some(name) = name.map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()) {
+                    sound.name = name;
+                }
+                if emoji.is_some() {
+                    sound.emoji = clean_emoji(emoji);
+                }
+                if category.is_some() {
+                    sound.category = clean_category(category);
+                }
+                state.save(&config)?;
+            }
+            let _ = app.emit("snapshot", state.snapshot());
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        phone::Request::SoundRemove(id) => {
+            // Seulement un son venu du téléphone : l'appli ne peut pas vider la soundboard.
+            let from_phone = state.config.lock_ok().sounds.iter().any(|s| s.id == id && s.phone_uid.is_some());
+            if from_phone {
+                let snapshot = remove_sounds_now(app, &[id])?;
+                let _ = app.emit("snapshot", snapshot);
+            }
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        phone::Request::FreesoundKey => {
+            let key = state.config.lock_ok().settings.freesound_key.clone().map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+            Ok(serde_json::json!({ "key": key }))
+        }
         // Traités avant d'arriver ici (phone.rs, `apply_phone`).
         phone::Request::Icon
         | phone::Request::Manifest
@@ -370,6 +415,95 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
         }
     }
 }
+/// Son déjà sur le PC pour cet ajout du téléphone : le même envoi (numéro
+/// `uid`), ou le même fichier (empreinte `key`). Vrai en second : un doublon.
+fn phone_match(sounds: &[Sound], uid: &str, key: Option<&str>) -> Option<(String, bool)> {
+    if let Some(s) = sounds.iter().find(|s| s.phone_uid.as_deref() == Some(uid)) {
+        return Some((s.id.clone(), false));
+    }
+    let key = key?;
+    sounds.iter().find(|s| s.pack_key.as_deref() == Some(key)).map(|s| (s.id.clone(), true))
+}
+
+fn phone_added(id: String, duplicate: bool) -> serde_json::Value {
+    serde_json::json!({ "id": id, "duplicate": duplicate })
+}
+
+/// Son ajouté dans l'appli du téléphone, envoyé dès que le PC répond.
+fn phone_add_sound(
+    app: &AppHandle,
+    uid: &str,
+    ext: &str,
+    name: String,
+    emoji: Option<String>,
+    category: Option<String>,
+    file: &Path,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<AppState>();
+    if let Some((id, dup)) = phone_match(&state.config.lock_ok().sounds, uid, None) {
+        return Ok(phone_added(id, dup));
+    }
+    let data = fs::read(file).map_err(|e| format!("fichier mal reçu ({e})"))?;
+    if data.is_empty() {
+        return Err("fichier vide".into());
+    }
+    let key = share::key_of(&data);
+    if let Some((id, dup)) = phone_match(&state.config.lock_ok().sounds, uid, Some(&key)) {
+        return Ok(phone_added(id, dup));
+    }
+    let name = Some(name.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Son".into());
+    let index = state.config.lock_ok().sounds.len();
+    let mut sound = store_sound(&data, ext, name, &state.sounds_dir, index)
+        .map_err(|_| "le PC n'arrive pas à lire ce son (format non pris en charge)".to_string())?;
+    sound.emoji = clean_emoji(emoji);
+    sound.category = clean_category(category);
+    sound.phone_uid = Some(uid.to_string());
+    let id = {
+        let mut config = state.config.lock_ok();
+        // Le même envoi, reçu deux fois en même temps : un seul son.
+        if let Some((id, dup)) = phone_match(&config.sounds, uid, Some(&key)) {
+            drop(config);
+            let _ = fs::remove_file(&sound.path);
+            return Ok(phone_added(id, dup));
+        }
+        let id = sound.id.clone();
+        config.sounds.push(sound);
+        state.save(&config)?;
+        id
+    };
+    measure_segments(app.clone());
+    let _ = app.emit("snapshot", state.snapshot());
+    Ok(phone_added(id, false))
+}
+
+/// Lien collé ou partagé sur le téléphone : le PC en tire le son (yt-dlp).
+fn phone_add_link(
+    app: &AppHandle,
+    uid: &str,
+    url: &str,
+    name: Option<String>,
+    category: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<AppState>();
+    if let Some((id, dup)) = phone_match(&state.config.lock_ok().sounds, uid, None) {
+        return Ok(phone_added(id, dup));
+    }
+    let added = tauri::async_runtime::block_on(add_from_youtube(app.clone(), url.to_string()))?;
+    {
+        let mut config = state.config.lock_ok();
+        if let Some(sound) = config.sounds.iter_mut().find(|s| s.id == added.id) {
+            sound.phone_uid = Some(uid.to_string());
+            sound.category = clean_category(category);
+            if let Some(name) = name.map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()) {
+                sound.name = name;
+            }
+        }
+        state.save(&config)?;
+    }
+    let _ = app.emit("snapshot", state.snapshot());
+    Ok(phone_added(added.id, false))
+}
+
 const MINIMIZED_ARG: &str = "--minimized";
 
 /// Verrou qui survit à un plantage. Si un fil plante en tenant un verrou,
@@ -757,6 +891,7 @@ fn audio_route(settings: &Settings, d: &DeviceList) -> [Option<String>; 3] {
 /// Surveille les casques et micros : quand l'un est débranché, rebranché ou
 /// que Windows change le périphérique par défaut, l'audio se reconnecte seul.
 fn watch_devices(app: AppHandle) {
+    let app2 = app.clone();
     let check = move || {
         let state = app.state::<AppState>();
         // Au passage : les compteurs de lecture en attente partent sur le disque.
@@ -774,17 +909,75 @@ fn watch_devices(app: AppHandle) {
         }
         let _ = app.emit("snapshot", state.snapshot());
     };
+    devwatch::start();
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        // Windows prévient tout de suite d'un branchement ; sinon, une
+        // vérification toutes les 3 s.
+        if devwatch::wait(std::time::Duration::from_secs(3)) {
+            // Plusieurs avis arrivent d'un coup, et le pilote a besoin d'un
+            // instant avant de pouvoir s'ouvrir.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            devwatch::wait(std::time::Duration::ZERO);
+        }
         // Un plantage une fois (pilote audio capricieux…) n'arrête pas la
         // surveillance pour de bon : le casque rebranché revenait plus.
         let _ = survive(&check);
+        let _ = survive(|| watch_elevated_game(&app2));
     });
+}
+
+/// Un jeu en administrateur au premier plan : Windows y bloque les
+/// raccourcis de la soundboard (voir `elevated`). Signalé une fois par jeu.
+fn watch_elevated_game(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() {
+        return;
+    }
+    let Some(game) = elevated::foreground_elevated_game() else { return };
+    let names = {
+        let mut seen = state.elevated_games.lock_ok();
+        if seen.contains(&game) {
+            return;
+        }
+        seen.push(game);
+        seen.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+    };
+    let verb = if names.contains(", ") { "tournent" } else { "tourne" };
+    state.set_warnings(
+        WARN_GAME,
+        vec![format!("{names} {verb} en administrateur : Windows y bloque tes raccourcis. Relance la soundboard en administrateur pour qu'ils y marchent.")],
+    );
+    let _ = app.emit("snapshot", state.snapshot());
+}
+
+/// Relance la soundboard en administrateur, puis ferme celle-ci.
+#[tauri::command]
+fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.flush_plays();
+    elevated::relaunch_as_admin()?;
+    if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
+        winpos::save(&w);
+    }
+    app.exit(0);
+    Ok(())
+}
+
+/// Sons à garder prêts en mémoire : ceux qui ont un raccourci, puis les
+/// favoris les plus joués. Leur premier lancement part aussi vite que les
+/// suivants, effets compris (voir `ready`).
+fn prepare_sounds(state: &AppState, config: &Config) {
+    const MAX: usize = 48;
+    let mut picked: Vec<&Sound> = config.sounds.iter().filter(|s| s.hotkey.is_some() || s.favorite).collect();
+    picked.sort_by_key(|s| (s.hotkey.is_none(), std::cmp::Reverse(s.plays)));
+    let requests = picked.into_iter().take(MAX).map(|s| play_request(state, s)).collect();
+    state.audio.prepare(requests);
 }
 
 fn register_hotkeys(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
+    prepare_sounds(&state, &config);
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
@@ -1881,6 +2074,12 @@ fn reset_stats(state: State<AppState>) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
+/// Bip test de l'assistant (dans Discord et le casque).
+#[tauri::command]
+fn test_chime(state: State<AppState>) -> Result<(), String> {
+    state.audio.test_chime()
+}
+
 #[tauri::command]
 fn listen_cable(state: State<AppState>, on: bool) -> Result<(), String> {
     state.audio.listen_cable(on)
@@ -1895,6 +2094,45 @@ fn recordings_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("enregistrements");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
+}
+
+/// Délai mesuré entre un son lancé et son arrivée dans le câble.
+#[derive(Serialize)]
+struct DelayReport {
+    median_ms: u32,
+    min_ms: u32,
+    max_ms: u32,
+    verdict: &'static str,
+}
+
+/// « Mesurer le délai » du diagnostic : quelques bips dans le câble,
+/// chronométrés à leur retour par CABLE Output.
+#[tauri::command]
+async fn measure_delay(app: AppHandle) -> Result<DelayReport, String> {
+    let audio = app.state::<AppState>().audio.clone();
+    let mut delays = tauri::async_runtime::spawn_blocking(move || audio.measure_delay())
+        .await
+        .map_err(|e| e.to_string())??;
+    delays.sort_by(f32::total_cmp);
+    let median = delays[delays.len() / 2];
+    let report = DelayReport {
+        median_ms: median.round() as u32,
+        min_ms: delays[0].round() as u32,
+        max_ms: delays[delays.len() - 1].round() as u32,
+        verdict: delay_verdict(median),
+    };
+    journal::write(&format!("Délai mesuré jusqu'au câble : {} ms ({} à {} ms)", report.median_ms, report.min_ms, report.max_ms));
+    Ok(report)
+}
+
+fn delay_verdict(median_ms: f32) -> &'static str {
+    if median_ms <= 60.0 {
+        "Très rapide : le son arrive dans Discord presque aussitôt."
+    } else if median_ms <= 120.0 {
+        "Correct : à peine perceptible."
+    } else {
+        "Plus lent que d'habitude : le PC est peut-être très occupé, ou le câble n'est pas en 48000 Hz (voir plus haut)."
+    }
 }
 
 /// Test de voix : 5 s de silence puis 5 s de parole. Enregistre ta voix
@@ -1939,7 +2177,8 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard" ou "listen".
+    /// Bouton proposé : "vbcable", "cable48", "settings:<onglet>", "wizard",
+    /// "listen", "admin" ou "measure".
     action: Option<&'static str>,
 }
 
@@ -2016,17 +2255,17 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 "warn",
                 "Les deux côtés du câble n'ont pas la même fréquence",
                 format!(
-                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. Dans Windows (Paramètres du son → Plus de paramètres de son), règle les deux sur 48000 Hz dans l'onglet Avancé.",
+                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. « Régler » met les deux en 48000 Hz.",
                     a.rate, b.rate
                 ),
-                None,
+                Some("cable48"),
             ));
         } else if a.rate != 48_000 {
             checks.push(check(
                 "info",
                 format!("Le câble tourne à {} Hz", a.rate),
-                "Discord travaille en 48000 Hz : régler CABLE Input et CABLE Output sur 48000 Hz (Paramètres du son → Plus de paramètres de son → Avancé) évite une conversion de plus.",
-                None,
+                "Discord travaille en 48000 Hz : « Régler » met CABLE Input et CABLE Output en 48000 Hz, une conversion de moins.",
+                Some("cable48"),
             ));
         } else {
             checks.push(check("ok", "Format du câble", "48000 Hz des deux côtés, comme Discord.", None));
@@ -2073,6 +2312,47 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 Some("settings:mic"),
             ));
         }
+    }
+    // Délai jusqu'à Discord, mesuré à la demande.
+    if devices.vb_cable.is_some() && settings.virtual_device.is_some() {
+        checks.push(check(
+            "info",
+            "Délai jusqu'à Discord",
+            "Mesure le temps entre un son lancé et son arrivée dans le câble, là où Discord le prend. Discord ajoute ensuite son propre délai (réseau).",
+            Some("measure"),
+        ));
+    }
+
+    // Raccourcis et jeux en administrateur.
+    if elevated::self_elevated() {
+        checks.push(check(
+            "info",
+            "La soundboard tourne en administrateur",
+            "Tes raccourcis marchent aussi dans les jeux lancés en administrateur. Glisser des fichiers depuis l'Explorateur ne marche pas dans ce mode : utilise « Ajouter ».",
+            None,
+        ));
+    } else {
+        let games = state.elevated_games.lock_ok().clone();
+        if !games.is_empty() {
+            checks.push(check(
+                "warn",
+                "Raccourcis bloqués dans un jeu",
+                format!(
+                    "{} tourne en administrateur : Windows n'y laisse pas passer les raccourcis d'une appli normale. Relance la soundboard en administrateur.",
+                    games.iter().map(|g| format!("« {g} »")).collect::<Vec<_>>().join(", ")
+                ),
+                Some("admin"),
+            ));
+        }
+    }
+    let late = ready::LATE.load(Ordering::Relaxed);
+    if late > 0 {
+        checks.push(check(
+            "warn",
+            "Un son a eu un petit blanc",
+            format!("{late} fois depuis le lancement, un son n'était pas encore prêt en mémoire : le PC était très occupé (jeu qui charge, antivirus…)."),
+            None,
+        ));
     }
 
     // Discord.
@@ -2197,6 +2477,13 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // disparaissent quand ils sont partis) : la copie de l'interface
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
+        settings.discord_undo = config.settings.discord_undo.clone();
+        // Le câble est le micro par défaut de Windows (« Régler Discord pour
+        // moi ») : « Par défaut » ferait écouter le câble à l'app, on garde
+        // le vrai micro.
+        if settings.mic_device.is_none() && settings.discord_undo.is_some() {
+            settings.mic_device = config.settings.mic_device.clone();
+        }
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);
@@ -2755,6 +3042,8 @@ async fn clip_to_sound(
 struct PhoneInfo {
     url: String,
     qr_svg: String,
+    /// Réseau « public » pour Windows : à déconseiller (voir `phone`).
+    public_network: bool,
 }
 
 #[tauri::command]
@@ -2766,7 +3055,7 @@ fn get_phone_info(state: State<AppState>) -> Result<Option<PhoneInfo>, String> {
     let url = phone::page_url(settings.phone_port, &settings.phone_token)
         .ok_or("adresse du PC sur le réseau introuvable (es-tu connecté en Wi-Fi ou en câble ?)")?;
     let qr_svg = phone::qr_svg(&url)?;
-    Ok(Some(PhoneInfo { url, qr_svg }))
+    Ok(Some(PhoneInfo { url, qr_svg, public_network: phone::on_public_network() }))
 }
 
 /// Change le code secret : les anciens liens du téléphone ne marchent plus.
@@ -2889,8 +3178,22 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     state.audio.stop_all();
     // L'installeur ferme l'appli sans passer par la sortie normale.
     state.flush_plays();
+    // Avancement affiché dans l'appli (un message par pour cent).
+    let progress = app.clone();
+    let mut done = 0u64;
+    let mut shown = None;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            move |chunk, total| {
+                done += chunk as u64;
+                let percent = total.filter(|t| *t > 0).map(|t| (done * 100 / t).min(100));
+                if percent != shown {
+                    shown = percent;
+                    let _ = progress.emit("update-progress", serde_json::json!({ "percent": percent, "done": done }));
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| format!("mise à jour impossible : {e}"))?;
     // Windows peut refuser de lancer l'installeur tout juste téléchargé
@@ -3391,6 +3694,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Relancée en administrateur : l'ancienne doit être fermée d'abord.
+    elevated::wait_for_previous();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // Une seule instance, sinon les raccourcis globaux se marchent dessus.
@@ -3441,6 +3746,19 @@ pub fn run() {
                 AudioEvent::Mic(level) => {
                     let _ = handle.emit("mic-level", level);
                 }
+                AudioEvent::Reopened(stream, result) => {
+                    journal::write(&format!("Audio : le {stream} ne répondait plus (veille ou pilote), audio rouvert"));
+                    let handle = handle.clone();
+                    std::thread::spawn(move || {
+                        let Some(state) = handle.try_state::<AppState>() else { return };
+                        let ok = result.is_ok();
+                        state.set_warnings(WARN_AUDIO, result.err().map_or_else(Vec::new, |e| e.lines().map(String::from).collect()));
+                        if ok {
+                            let _ = handle.emit("audio-restarted", stream);
+                        }
+                        let _ = handle.emit("snapshot", state.snapshot());
+                    });
+                }
                 AudioEvent::Learned(device, speech_db) => {
                     // Hors du fil audio : il ne doit attendre ni les
                     // réglages ni le disque.
@@ -3477,6 +3795,7 @@ pub fn run() {
                 clips: Default::default(),
                 rev: AtomicU64::new(0),
                 plays_dirty: AtomicBool::new(false),
+                elevated_games: Mutex::new(Vec::new()),
             };
             empty_trash(&state);
             if let Some(note) = config_note {
@@ -3578,6 +3897,14 @@ pub fn run() {
             add_online,
             stop_all,
             open_vb_cable_page,
+            relaunch_as_admin,
+            measure_delay,
+            vbcable::install_vb_cable,
+            discord::setup_discord,
+            discord::undo_discord,
+            discord::open_discord_voice,
+            discord::set_cable_48k,
+            test_chime,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,
@@ -3677,7 +4004,27 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{old_sound_entries, orphan_files, surprise_delay, take_due, take_sounds, Scheduled, Sound, SoundPatch};
+    /// Un son envoyé deux fois par le téléphone (réponse perdue), ou déjà sur
+    /// le PC, n'est pas ajouté une deuxième fois. Les anciens réglages se lisent.
+    #[test]
+    fn phone_sounds_are_not_doubled() {
+        let mut a: Sound = serde_json::from_value(serde_json::json!({"id": "a", "name": "a", "path": "a.mp3", "hotkey": null, "volume": 1.0, "color": "#fff", "pack_key": "k1"})).unwrap();
+        assert_eq!(a.phone_uid, None);
+        assert!(!serde_json::to_string(&a).unwrap().contains("phone_uid"));
+        let mut b = a.clone();
+        b.id = "b".into();
+        b.pack_key = Some("k2".into());
+        b.phone_uid = Some("u-123456789".into());
+        a.pack_key = Some("k1".into());
+        let sounds = [a, b];
+        assert_eq!(phone_match(&sounds, "u-123456789", None), Some(("b".into(), false)));
+        assert_eq!(phone_match(&sounds, "u-123456789", Some("k1")), Some(("b".into(), false)));
+        assert_eq!(phone_match(&sounds, "u-new000000", Some("k1")), Some(("a".into(), true)));
+        assert_eq!(phone_match(&sounds, "u-new000000", Some("k9")), None);
+        assert_eq!(phone_match(&sounds, "u-new000000", None), None);
+    }
+
+    use super::{old_sound_entries, orphan_files, surprise_delay, phone_match, take_due, take_sounds, Scheduled, Sound, SoundPatch};
     use crate::config::Config;
     use std::fs;
 
