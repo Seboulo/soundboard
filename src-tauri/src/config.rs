@@ -81,6 +81,10 @@ pub struct Sound {
     /// Mot (ou courte phrase) qui lance le son quand tu le dis au micro.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub magic_word: Option<String>,
+    /// Son ajouté depuis l'appli du téléphone : son numéro là-bas. Un envoi
+    /// répété (coupure, réponse perdue) retrouve ce son au lieu d'en refaire un.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_uid: Option<String>,
 }
 
 impl Sound {
@@ -116,6 +120,7 @@ impl Sound {
             pack_key: None,
             clip_origin: None,
             magic_word: None,
+            phone_uid: None,
         }
     }
 }

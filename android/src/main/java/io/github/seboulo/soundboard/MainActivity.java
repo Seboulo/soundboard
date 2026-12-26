@@ -8,7 +8,9 @@ import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.database.Cursor;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -27,7 +29,15 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -58,6 +68,20 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> chooser;
     /** Le dernier fichier choisi : la page demande son envoi, l'appli le joint. */
     private volatile Uri chosen;
+    /** Ce qu'une autre appli a partagé vers la soundboard (menu « Partager »). */
+    private volatile Shared shared;
+    /** Les sons ajoutés sur ce téléphone, et leur envoi au PC. */
+    private Added added;
+    private Sender sender;
+    private volatile long keyAsked;
+
+    /** Un fichier ou un lien reçu par le menu « Partager ». */
+    private static final class Shared {
+        Uri file;
+        String link;
+        String type;
+        String name;
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -77,10 +101,27 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Appli");
         setContentView(web);
         pc = Pc.parse(prefs().getString("pc", null));
+        added = new Added(new File(getFilesDir(), "added"));
+        sender = new Sender(added, new Sender.Target() {
+            @Override
+            public Pc pc() {
+                return pc;
+            }
+
+            @Override
+            public void changed() {
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) web.evaluateJavascript("window.addedChanged?.()", null);
+                });
+            }
+        });
         // Activité recréée (thème changé) ou rouverte depuis les applis récentes :
         // le lien a déjà été suivi, et relierait à une ancienne adresse.
         boolean again = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (saved == null && !again) follow(getIntent().getData());
+        if (saved == null && !again) {
+            follow(getIntent().getData());
+            receive(getIntent());
+        }
         open();
     }
 
@@ -88,6 +129,42 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         follow(intent.getData());
+        if (receive(intent)) web.evaluateJavascript("window.shared?.()", null);
+    }
+
+    /** Menu « Partager » d'une autre appli : un lien, un son ou une vidéo. */
+    private boolean receive(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
+        Shared s = new Shared();
+        s.type = intent.getType() == null ? "" : intent.getType();
+        Uri file = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (file != null && (s.type.startsWith("audio/") || s.type.startsWith("video/"))) {
+            s.file = file;
+            s.name = displayName(file);
+        } else {
+            s.link = Web.firstLink(intent.getStringExtra(Intent.EXTRA_TEXT));
+            if (s.link == null) {
+                say("Rien à ajouter : partage un lien, un son ou une vidéo.");
+                return false;
+            }
+            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            s.name = subject == null || subject.trim().isEmpty() ? null : subject.trim();
+        }
+        shared = s;
+        return true;
+    }
+
+    /** Le nom d'un fichier choisi ou partagé, sans son extension. */
+    private String displayName(Uri file) {
+        String name = null;
+        try (Cursor c = getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (RuntimeException e) {
+            // fournisseur qui ne dit pas le nom
+        }
+        if (name == null) return null;
+        int dot = name.lastIndexOf('.');
+        return (dot > 0 ? name.substring(0, dot) : name).replace('_', ' ').trim();
     }
 
     /** Retour : ferme le panneau ouvert dans la page, sinon range l'appli sans couper les sons. */
@@ -214,8 +291,255 @@ public class MainActivity extends Activity {
     }
 
     private static WebResourceResponse error(int status, String reason, String message) {
-        String json = "{\"error\":\"" + message + "\"}";
+        return error(status, reason, message, "");
+    }
+
+    private static WebResourceResponse error(int status, String reason, String message, String code) {
+        String json = "{\"error\":" + JSONObject.quote(message) + ",\"code\":" + JSONObject.quote(code) + "}";
         return answer(status, reason, "application/json", new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static WebResourceResponse json(Object value) {
+        byte[] body = value.toString().getBytes(StandardCharsets.UTF_8);
+        return answer(200, "OK", "application/json", new ByteArrayInputStream(body));
+    }
+
+    // ---------- Sons ajoutés sur ce téléphone ({@code /app/…}, jamais envoyés à Internet ni au PC tels quels) ----------
+
+    private static final String NO_ROOM = "Plus de place sur le téléphone : libère un peu d'espace. Rien n'a été effacé.";
+
+    /** Ce que la page demande à l'appli elle-même. */
+    private WebResourceResponse local(Uri url) {
+        String path = url.getPath() == null ? "" : url.getPath();
+        try {
+            switch (path) {
+                case "/app/added":
+                    return json(addedState());
+                case "/app/search":
+                    return json(search(url));
+                case "/app/add":
+                    return json(addFound(url));
+                case "/app/add/file":
+                    return json(addFile(chosen, url, null));
+                case "/app/add/link":
+                    return json(addLink(param(url, "url"), url));
+                case "/app/add/shared": {
+                    Shared s = shared;
+                    if (s == null) throw new Web.Refused("Plus rien à ajouter : partage-le à nouveau.");
+                    JSONObject r = s.file != null ? addFile(s.file, url, s.type) : addLink(s.link, url);
+                    shared = null;
+                    return json(r);
+                }
+                case "/app/shared":
+                    return json(sharedState());
+                case "/app/shared/clear":
+                    shared = null;
+                    return json(new JSONObject());
+                case "/app/shared/file": {
+                    Shared s = shared;
+                    if (s == null || s.file == null || !s.type.startsWith("audio/")) return error(404, "Introuvable", "introuvable");
+                    return answer(200, "OK", s.type, getContentResolver().openInputStream(s.file));
+                }
+                case "/app/file": {
+                    Added.Entry e = added.find(param(url, "uid"));
+                    if (e == null || e.isLink()) return error(404, "Introuvable", "Ce son n'est plus dans le téléphone");
+                    return answer(200, "OK", "application/octet-stream", new FileInputStream(added.file(e)));
+                }
+                case "/app/edit": {
+                    Added.Entry e = added.edit(param(url, "uid"), url.getQueryParameter("name"), url.getQueryParameter("emoji"), url.getQueryParameter("cat"));
+                    // Déjà reçu par le PC et oublié ici : la page le change sur le PC.
+                    if (e == null) throw new Web.Refused("Ce son n'est plus dans le téléphone", "gone");
+                    sender.kick();
+                    return json(e.json());
+                }
+                case "/app/remove": {
+                    Added.Entry e = added.find(param(url, "uid"));
+                    if (e != null && e.pc != null && !e.duplicate) {
+                        try {
+                            sender.remove(e);
+                        } catch (IOException x) {
+                            throw new Web.Refused("Il est déjà sur le PC, qui ne répond pas : supprime-le quand il sera allumé.");
+                        }
+                    }
+                    if (e != null) added.forget(e.uid, false);
+                    return json(addedState());
+                }
+                case "/app/forget":
+                    added.forget(param(url, "uid"), true);
+                    return json(new JSONObject());
+                case "/app/retry":
+                    added.retry(param(url, "uid"));
+                    sender.kick();
+                    return json(addedState());
+                default:
+                    return error(404, "Introuvable", "introuvable");
+            }
+        } catch (Web.Refused r) {
+            return error(400, "Refus", r.getMessage(), r.code);
+        } catch (Web.TooBig e) {
+            return error(400, "Refus", "Ce fichier pèse plus de 50 Mo : trop lourd pour un son.", "big");
+        } catch (IOException e) {
+            if (getFilesDir().getUsableSpace() < 20L * 1024 * 1024) return error(400, "Refus", NO_ROOM, "room");
+            return error(400, "Refus", "Le téléphone n'arrive pas à ranger ce son. Réessaie.");
+        } catch (JSONException | RuntimeException e) {
+            return error(400, "Refus", "Le téléphone n'arrive pas à faire ça. Réessaie.");
+        }
+    }
+
+    private static String param(Uri url, String name) throws Web.Refused {
+        String v = url.getQueryParameter(name);
+        if (v == null || v.trim().isEmpty()) throw new Web.Refused("demande incomplète");
+        return v.trim();
+    }
+
+    private JSONObject addedState() throws JSONException {
+        return new JSONObject()
+                .put("sounds", added.toJson())
+                .put("sending", sender.sending == null ? JSONObject.NULL : sender.sending)
+                .put("oldPc", sender.oldPc)
+                .put("freesound", prefs().getString("freesound", null) != null);
+    }
+
+    private JSONObject sharedState() throws JSONException {
+        Shared s = shared;
+        if (s == null) return new JSONObject().put("kind", "none");
+        return new JSONObject()
+                .put("kind", s.file != null ? "file" : "link")
+                .put("name", s.name == null ? JSONObject.NULL : s.name)
+                .put("link", s.link == null ? JSONObject.NULL : s.link)
+                .put("audio", s.file != null && s.type.startsWith("audio/"))
+                .put("needsPc", s.link != null && Web.needsPc(s.link));
+    }
+
+    private JSONObject search(Uri url) throws Web.Refused, JSONException {
+        String q = param(url, "q");
+        int page = 1;
+        try {
+            page = Integer.parseInt(url.getQueryParameter("page"));
+        } catch (NumberFormatException e) {
+            // première page
+        }
+        List<Web.Found> found = "freesound".equals(url.getQueryParameter("src"))
+                ? Web.searchFreesound(q, page, prefs().getString("freesound", null))
+                : Web.searchMyInstants(q, page);
+        JSONArray list = new JSONArray();
+        for (Web.Found f : found) {
+            JSONObject o = f.json();
+            Added.Entry known = added.same(null, f.url);
+            if (known != null) o.put("uid", known.uid);
+            list.put(o);
+        }
+        return new JSONObject().put("results", list);
+    }
+
+    /** Place libre avant d'écrire : un son ne doit jamais remplir le téléphone. */
+    private void room(long need) throws Web.Refused {
+        if (getFilesDir().getUsableSpace() < need + 30L * 1024 * 1024) throw new Web.Refused(NO_ROOM, "room");
+    }
+
+    /** Un résultat de recherche : téléchargé ici, depuis le site du son. */
+    private JSONObject addFound(Uri url) throws Web.Refused, IOException, JSONException {
+        String from = param(url, "url");
+        if (!Web.searchResult(from)) throw new Web.Refused("adresse de son non autorisée");
+        Added.Entry known = added.same(null, from);
+        if (known != null) return result(known, true);
+        room(Web.MAX_BYTES);
+        File part = added.part();
+        try (OutputStream out = new FileOutputStream(part)) {
+            Web.download(from, out);
+        } catch (Web.Refused | IOException e) {
+            part.delete();
+            throw e;
+        }
+        return keep(part, from, url);
+    }
+
+    /** Un fichier du téléphone (son ou vidéo), choisi ou partagé. */
+    private JSONObject addFile(Uri file, Uri url, String type) throws Web.Refused, IOException, JSONException {
+        if (file == null) throw new Web.Refused("Choisis d'abord un fichier.");
+        if (type == null) type = getContentResolver().getType(file);
+        room(Web.MAX_BYTES);
+        File part = added.part();
+        try {
+            if (type != null && type.startsWith("video/")) {
+                Extract.audio(this, file, part);
+            } else {
+                try (InputStream in = getContentResolver().openInputStream(file); OutputStream out = new FileOutputStream(part)) {
+                    if (in == null) throw new Web.Refused("Le téléphone n'arrive pas à lire ce fichier.");
+                    Web.copy(in, out, Web.MAX_BYTES);
+                } catch (SecurityException e) {
+                    throw new Web.Refused("Le téléphone n'arrive pas à lire ce fichier.");
+                }
+            }
+        } catch (Web.Refused | IOException e) {
+            part.delete();
+            throw e;
+        }
+        return keep(part, null, url);
+    }
+
+    /** Lien collé ou partagé : un fichier direct est pris ici, une vidéo attend le PC. */
+    private JSONObject addLink(String link, Uri url) throws Web.Refused, IOException, JSONException {
+        String l = link == null ? null : Web.firstLink(link);
+        if (l == null) throw new Web.Refused("Colle un lien complet, qui commence par https://");
+        if (Web.spotify(l)) throw new Web.Refused("Les liens Spotify s'ajoutent depuis le PC (Ajouter → Lien).");
+        if (Web.needsPc(l)) {
+            Added.Entry known = added.same(null, l);
+            if (known != null) return result(known, true);
+            Added.Entry e = added.add(null, null, l, name(url, "Son en attente du PC"), url.getQueryParameter("emoji"), url.getQueryParameter("cat"));
+            sender.kick();
+            return result(e, false).put("needsPc", true);
+        }
+        Added.Entry known = added.same(null, l);
+        if (known != null) return result(known, true);
+        room(Web.MAX_BYTES);
+        File part = added.part();
+        try (OutputStream out = new FileOutputStream(part)) {
+            Web.download(l, out);
+        } catch (Web.Refused | IOException e) {
+            part.delete();
+            throw e;
+        }
+        return keep(part, l, url);
+    }
+
+    private static String name(Uri url, String otherwise) {
+        String n = url.getQueryParameter("name");
+        return n == null || n.trim().isEmpty() ? otherwise : n.trim();
+    }
+
+    /** Vérifie le fichier reçu (format, durée) puis le range. */
+    private JSONObject keep(File part, String from, Uri url) throws Web.Refused, IOException, JSONException {
+        String ext;
+        try (InputStream in = new FileInputStream(part)) {
+            byte[] head = new byte[96];
+            int n = 0;
+            for (int r; n < head.length && (r = in.read(head, n, head.length - n)) > 0; ) n += r;
+            ext = Web.sniff(head, n);
+        }
+        if (ext == null) {
+            part.delete();
+            throw new Web.Refused(from != null && from.startsWith("http")
+                    ? "Ce lien ne mène pas à un son. Il faut un lien direct vers un .mp3, .wav… ou une vidéo YouTube, TikTok, Instagram, X."
+                    : "Format non pris en charge : MP3, M4A, WAV, OGG ou FLAC, ou une vidéo.", "format");
+        }
+        long ms = Extract.duration(part);
+        if (ms < 0) {
+            part.delete();
+            throw new Web.Refused("Ce téléphone n'arrive pas à lire ce son.", "format");
+        }
+        if (ms > Extract.MAX_MS) {
+            part.delete();
+            throw new Web.Refused("Ce son dure plus de 10 minutes : trop long.", "long");
+        }
+        long before = System.currentTimeMillis();
+        Added.Entry e = added.add(part, ext, from, name(url, "Son"), url.getQueryParameter("emoji"), url.getQueryParameter("cat"));
+        sender.kick();
+        return result(e, e.added < before);
+    }
+
+    private static JSONObject result(Added.Entry e, boolean existed) throws JSONException {
+        return new JSONObject().put("sound", e.json()).put("existed", existed);
     }
 
     /** Transmet une demande de la page au PC. */
@@ -259,6 +583,31 @@ public class MainActivity extends Activity {
         public void findPc() {
             MainActivity.this.findPc();
         }
+
+        /** Le PC vient de répondre : la file d'attente part, la clé Freesound est relue. */
+        @JavascriptInterface
+        public void pcHere() {
+            sender.kick();
+            Pc target = pc;
+            long now = System.currentTimeMillis();
+            if (target == null || now - keyAsked < 10 * 60_000) return;
+            keyAsked = now;
+            new Thread(() -> {
+                try {
+                    String key = Sender.freesoundKey(target);
+                    if (key == null) prefs().edit().remove("freesound").apply();
+                    else prefs().edit().putString("freesound", key).apply();
+                } catch (IOException e) {
+                    keyAsked = 0; // PC trop vieux ou reparti : on redemandera
+                }
+            }).start();
+        }
+
+        /** Son partagé depuis une autre appli et ajouté : retour à cette appli. */
+        @JavascriptInterface
+        public void done() {
+            runOnUiThread(() -> moveTaskToBack(true));
+        }
     }
 
     private class Files extends WebChromeClient {
@@ -267,10 +616,13 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (chooser != null) chooser.onReceiveValue(null);
             chooser = callback;
+            // « Ajouter un son » demande un son ou une vidéo, « Galerie » une photo ou une vidéo.
+            boolean sound = false;
+            for (String type : params.getAcceptTypes()) sound |= type != null && type.startsWith("audio/");
             Intent pick = new Intent(Intent.ACTION_GET_CONTENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*")
-                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
+                    .putExtra(Intent.EXTRA_MIME_TYPES, sound ? new String[] {"audio/*", "video/*"} : new String[] {"image/*", "video/*"});
             try {
                 startActivityForResult(pick, CHOOSE_FILE);
             } catch (ActivityNotFoundException e) {
@@ -289,6 +641,7 @@ public class MainActivity extends Activity {
             if (!HOST.equals(url.getHost())) return null; // miniatures de vidéos et GIF
             String path = url.getPath() == null ? "/" : url.getPath();
             if (path.startsWith("/api/")) return forward(request);
+            if (path.startsWith("/app/")) return local(url);
             try {
                 if (path.equals("/")) return answer(200, "OK", "text/html", getAssets().open("phone.html"));
                 if (path.equals("/emoji.js")) return answer(200, "OK", "text/javascript", getAssets().open("emoji.js"));
