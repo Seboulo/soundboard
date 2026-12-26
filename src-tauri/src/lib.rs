@@ -31,6 +31,8 @@ mod keyhook;
 mod magic;
 mod magic_watch;
 mod winpos;
+mod vbcable;
+mod discord;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
 use config::{Config, Scheduled, Settings, Sound};
@@ -2072,6 +2074,12 @@ fn reset_stats(state: State<AppState>) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
+/// Bip test de l'assistant (dans Discord et le casque).
+#[tauri::command]
+fn test_chime(state: State<AppState>) -> Result<(), String> {
+    state.audio.test_chime()
+}
+
 #[tauri::command]
 fn listen_cable(state: State<AppState>, on: bool) -> Result<(), String> {
     state.audio.listen_cable(on)
@@ -2169,8 +2177,8 @@ struct Check {
     status: &'static str,
     title: String,
     detail: String,
-    /// Bouton proposé : "vbcable", "settings:<onglet>", "wizard", "listen",
-    /// "admin" ou "measure".
+    /// Bouton proposé : "vbcable", "cable48", "settings:<onglet>", "wizard",
+    /// "listen", "admin" ou "measure".
     action: Option<&'static str>,
 }
 
@@ -2247,17 +2255,17 @@ async fn run_diagnostics(app: AppHandle) -> Result<Vec<Check>, String> {
                 "warn",
                 "Les deux côtés du câble n'ont pas la même fréquence",
                 format!(
-                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. Dans Windows (Paramètres du son → Plus de paramètres de son), règle les deux sur 48000 Hz dans l'onglet Avancé.",
+                    "CABLE Input est à {} Hz et CABLE Output à {} Hz : ça peut grésiller. « Régler » met les deux en 48000 Hz.",
                     a.rate, b.rate
                 ),
-                None,
+                Some("cable48"),
             ));
         } else if a.rate != 48_000 {
             checks.push(check(
                 "info",
                 format!("Le câble tourne à {} Hz", a.rate),
-                "Discord travaille en 48000 Hz : régler CABLE Input et CABLE Output sur 48000 Hz (Paramètres du son → Plus de paramètres de son → Avancé) évite une conversion de plus.",
-                None,
+                "Discord travaille en 48000 Hz : « Régler » met CABLE Input et CABLE Output en 48000 Hz, une conversion de moins.",
+                Some("cable48"),
             ));
         } else {
             checks.push(check("ok", "Format du câble", "48000 Hz des deux côtés, comme Discord.", None));
@@ -2469,6 +2477,13 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // disparaissent quand ils sont partis) : la copie de l'interface
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
+        settings.discord_undo = config.settings.discord_undo.clone();
+        // Le câble est le micro par défaut de Windows (« Régler Discord pour
+        // moi ») : « Par défaut » ferait écouter le câble à l'app, on garde
+        // le vrai micro.
+        if settings.mic_device.is_none() && settings.discord_undo.is_some() {
+            settings.mic_device = config.settings.mic_device.clone();
+        }
         settings.duck_level = settings.duck_level.clamp(0.1, 0.8);
         room_changed = (&config.settings.room_code, &config.settings.room_name)
             != (&settings.room_code, &settings.room_name);
@@ -3884,6 +3899,12 @@ pub fn run() {
             open_vb_cable_page,
             relaunch_as_admin,
             measure_delay,
+            vbcable::install_vb_cable,
+            discord::setup_discord,
+            discord::undo_discord,
+            discord::open_discord_voice,
+            discord::set_cable_48k,
+            test_chime,
             open_freesound_key_page,
             open_giphy_key_page,
             search_images,

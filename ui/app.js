@@ -3092,15 +3092,18 @@ function showStep(i) {
   watchCable(step === 0);
   wizardMeter(step === 1);
   if (step === 0) renderWizardCable();
+  if (step === 2) renderDiscordAuto();
   if (step === 3) verifySetup();
-  if (step === 1) {
-    const s = state.config.settings;
-    const d = state.devices;
-    // On ne propose pas le câble virtuel comme casque.
-    const outputs = d.outputs.filter((n) => n !== d.vb_cable);
-    fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
-    fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
-  }
+  if (step === 1) fillWizardDevices();
+}
+
+function fillWizardDevices() {
+  const s = state.config.settings;
+  const d = state.devices;
+  // On ne propose pas le câble virtuel comme casque.
+  const outputs = d.outputs.filter((n) => n !== d.vb_cable);
+  fillSelect($("[name=monitor_device]", steps[1]), outputs, s.monitor_device, `Par défaut (${d.default_output ?? "aucun"})`);
+  fillSelect($("[name=mic_device]", steps[1]), d.inputs.filter((n) => !n.includes("CABLE Output")), s.mic_device, `Par défaut (${d.default_input ?? "aucun"})`);
 }
 
 function renderWizardCable() {
@@ -3113,13 +3116,58 @@ function renderWizardCable() {
   // Déjà installé : on cache la marche à suivre pour l'installer.
   $("[data-install]", dlgWizard).hidden = !!found;
   $('[data-action="open-vb"]', dlgWizard).hidden = !!found;
-  $('[data-action="recheck"]', dlgWizard).hidden = !!found;
+  $('[data-action="install-vb"]', dlgWizard).hidden = !!found;
+  // Un seul bouton bleu : « Installer » tant que le câble manque.
+  $("[data-next]", steps[0]).classList.toggle("primary", !!found);
+  if (!found && vbInstalling) el.textContent = vbInstalling;
+}
+
+// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
+// son installeur ; le câble est repéré tout seul une fois installé.
+let vbInstalling = "";
+async function installVbCable() {
+  const btn = $('[data-action="install-vb"]', dlgWizard);
+  btn.disabled = true;
+  vbInstalling = "Téléchargement de VB-Cable…";
+  renderWizardCable();
+  let ok = true;
+  await call("install_vb_cable", undefined, {
+    onError: (e) => {
+      ok = false;
+      toast(e, true);
+    },
+  });
+  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
+  btn.disabled = false;
+  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
+  renderWizardCable();
+  watchCable(step === 0);
 }
 
 async function openWizard() {
   await refreshDevices();
   dlgWizard.showModal();
   showStep(0);
+}
+
+// Étape 3 : « Régler pour moi » met CABLE Output en micro par défaut de
+// Windows (Discord le suit tant qu'il est sur « Par défaut ») et coupe la
+// baisse du son de Windows. Le reste se règle dans Discord.
+function renderDiscordAuto() {
+  // D'après Windows (le micro par défaut a pu être changé à la main depuis).
+  const done = /CABLE Output/.test(state.devices.default_input ?? "");
+  const el = $("[data-discord]", dlgWizard);
+  el.className = done ? "status ok" : "hint";
+  el.textContent = done
+    ? "✓ CABLE Output est le micro par défaut de Windows : Discord le prend tout seul s'il est sur « Par défaut ». Windows ne baisse plus le son pendant les appels. Il reste Krisp et le gain automatique, ci-dessous."
+    : "« Régler pour moi » met CABLE Output comme micro par défaut de Windows (l'app garde ton vrai micro) : Discord le prend tout seul. Les autres applis qui utilisent le micro par défaut recevront aussi ta voix avec les sons.";
+  $('[data-action="discord-setup"]', dlgWizard).hidden = done;
+  $('[data-action="discord-setup"]', dlgWizard).classList.toggle("primary", !done);
+  $('[data-action="discord-undo"]', dlgWizard).hidden = !state.config.settings.discord_undo;
+  $('[data-action="verify"]', dlgWizard).classList.toggle("primary", done);
+  $("[data-discord-input]", dlgWizard).textContent = done
+    ? "« Par défaut » marche aussi maintenant. Si tu avais choisi ton vrai micro, remets « Par défaut »."
+    : "C'est par là que passent ta voix et les sons.";
 }
 
 // Étape 1 : VB-Cable est repéré tout seul dès qu'il est installé (sans
@@ -3185,10 +3233,28 @@ dlgWizard.addEventListener("cancel", (e) => {
 dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("click", () => showStep(step + 1)));
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
-$('[data-action="recheck"]', dlgWizard).addEventListener("click", async () => {
-  await refreshDevices();
-  renderWizardCable();
+$('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
+$('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  if (await call("setup_discord")) {
+    await refreshDevices();
+    // « Vérifier » enregistre l'étape 2 : elle doit garder le vrai micro noté.
+    fillWizardDevices();
+    renderDiscordAuto();
+    call("open_discord_voice");
+  }
+  btn.disabled = false;
 });
+$('[data-action="discord-undo"]', dlgWizard).addEventListener("click", async () => {
+  if (await call("undo_discord")) {
+    await refreshDevices();
+    fillWizardDevices();
+    renderDiscordAuto();
+    toast("Micro par défaut de Windows remis comme avant.");
+  }
+});
+$('[data-action="discord-open"]', dlgWizard).addEventListener("click", () => call("open_discord_voice"));
 // L'étape 3 enregistre les choix, puis l'étape 4 lance le Diagnostic dessus.
 $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   const d = state.devices;
@@ -3205,6 +3271,13 @@ $('[data-action="verify"]', dlgWizard).addEventListener("click", async () => {
   showStep(3);
 });
 $('[data-action="verify-again"]', dlgWizard).addEventListener("click", verifySetup);
+// Bip test : deux notes dans le câble (et le casque), par-dessus ta voix.
+$('[data-action="test-chime"]', dlgWizard).addEventListener("click", async () => {
+  const msg = $("[data-chime-msg]", dlgWizard);
+  let ok = true;
+  await call("test_chime", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+  if (ok) msg.textContent = "Bip envoyé. Tes potes l'ont entendu ? Sinon, vérifie que Discord est bien sur « CABLE Output » (ou « Par défaut »).";
+});
 $('[data-action="finish"]', dlgWizard).addEventListener("click", () => dlgWizard.close());
 
 async function verifySetup() {
@@ -3495,7 +3568,7 @@ async function fillChecks(list, { compact = false, leave }) {
   checks.sort((a, b) => order[a.status] - order[b.status]);
   list.textContent = "";
   const fine = checks.filter((c) => c.status === "ok");
-  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && c.action?.startsWith("settings:")));
+  if (compact) checks = checks.filter((c) => c.status === "error" || c.status === "warn" || (c.status === "info" && (c.action?.startsWith("settings:") || c.action === "cable48")));
   if (compact && fine.length) {
     checks.push({ status: "ok", title: `${plural(fine.length, "point")} vérifié${fine.length > 1 ? "s" : ""}`, detail: fine.map((c) => c.title).join(", ") });
   }
@@ -3528,9 +3601,24 @@ function diagAction(action, leave) {
   if (!action) return null;
   const b = document.createElement("button");
   b.type = "button";
-  if (action === "vbcable") {
+  if (action === "cable48") {
+    b.textContent = "Régler";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      let ok = true;
+      await call("set_cable_48k", undefined, { onError: (e) => { ok = false; toast(e, true); } });
+      if (ok) {
+        toast("Le câble est réglé en 48000 Hz.");
+        b.closest(".check")?.remove();
+      }
+      b.disabled = false;
+    });
+  } else if (action === "vbcable") {
     b.textContent = "Installer";
-    b.addEventListener("click", () => call("open_vb_cable_page"));
+    b.addEventListener("click", () => {
+      leave();
+      openWizard();
+    });
   } else if (action === "wizard") {
     b.textContent = "Assistant";
     b.addEventListener("click", () => {

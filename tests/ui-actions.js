@@ -45,7 +45,7 @@ function fakeApp() {
   if (!localStorage.getItem('soundboard.seenVersion')) localStorage.setItem('soundboard.seenVersion', '3.8.0');
   app.emit = (name, payload) => (app.listeners[name] ?? []).forEach((f) => f({ payload }));
   app.find = (id) => app.config.sounds.find((s) => s.id === id);
-  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
+  const snap = () => ({ config: JSON.parse(JSON.stringify(app.config)), rev: ++app.rev, devices: { outputs: ['CABLE Input'], inputs: [], default_input: app.cableDefault ? 'CABLE Output (VB-Audio Virtual Cable)' : 'Micro USB', vb_cable: app.noCable ? null : 'CABLE Input' }, warnings: [], missing: [], mic_muted: false, version: '3.8.0' });
   app.snapshot = snap;
   const free = (hk, keep) => app.config.sounds.forEach((s) => { if (s.id !== keep && s.hotkey === hk) s.hotkey = null; });
   const add = (id, name) => { app.config.sounds.push(sound(id, name)); return id; };
@@ -58,6 +58,7 @@ function fakeApp() {
       { status: app.micBroken ? 'error' : 'ok', title: app.micBroken ? 'Micro introuvable' : 'Micro', detail: '', action: app.micBroken ? 'settings:mic' : null },
       { status: 'warn', title: "Discord n'est pas lancé", detail: 'Lance Discord pour tester.' },
       { status: 'info', title: 'Dans Discord (Paramètres → Voix et vidéo)', detail: 'Périphérique : CABLE Output.' },
+      ...(app.cable44 ? [{ status: 'info', title: 'Le câble tourne à 44100 Hz', detail: '', action: 'cable48' }] : []),
       { status: 'info', title: 'Tester comme tes potes', detail: '', action: 'listen' },
       { status: 'info', title: "Délai jusqu'à Discord", detail: 'Mesure le temps…', action: 'measure' },
       ...(app.elevatedGame ? [{ status: 'warn', title: 'Raccourcis bloqués dans un jeu', detail: '« Jeu.exe » tourne en administrateur.', action: 'admin' }] : []),
@@ -65,6 +66,10 @@ function fakeApp() {
     get_phone_info: () => ({ url: 'http://192.168.1.20:8787/?t=abc', qr_svg: '<svg></svg>', public_network: !!app.publicWifi }),
     measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
+    setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    set_cable_48k: () => { app.cable44 = false; return null; },
+    test_chime: () => null,
+    undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
@@ -600,6 +605,59 @@ function fakeApp() {
       // L'évènement « close » arrive juste après la fermeture : on l'attend.
       await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
       assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
+    }),
+    test('16 bis. assistant : « Installer VB-Cable » lance l\'installeur officiel', async ({ p, calls, shot }) => {
+      await p.evaluate(() => { window.app.noCable = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), true);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
+      await shot('vbcable-installer');
+      await p.click('#dlg-wizard [data-action="install-vb"]');
+      await p.waitForFunction(() => /Installeur lancé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
+      assert.strictEqual((await calls('install_vb_cable')).length, 1);
+      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Relancer l'installeur");
+      await shot('vbcable-installeur-lance');
+      await p.evaluate(() => { window.app.noCable = false; });
+      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+    }),
+    test('16 ter. assistant : « Régler pour moi » règle le micro de Windows pour Discord', async ({ p, calls, shot }) => {
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      assert.match(await p.textContent('#dlg-wizard [data-discord]'), /micro par défaut de Windows/);
+      await shot('discord-regler-pour-moi');
+      await p.click('#dlg-wizard [data-action="discord-setup"]');
+      await p.waitForFunction(() => /^✓/.test(document.querySelector('#dlg-wizard [data-discord]').textContent));
+      assert.strictEqual((await calls('open_discord_voice')).length, 1, 'Discord ouvert sur Voix et vidéo');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-setup"]'), false);
+      await shot('discord-regle');
+      await p.click('#dlg-wizard [data-action="discord-undo"]');
+      await p.waitForFunction(() => !document.querySelector('#dlg-wizard [data-action="discord-setup"]').hidden);
+      assert.strictEqual((await calls('undo_discord')).length, 1);
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="discord-undo"]'), false);
+    }),
+    test('16 quater. assistant : câble en 48000 Hz en un clic, bip test', async ({ p, calls, shot, toast }) => {
+      await p.evaluate(() => { window.app.cable44 = true; });
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('#dlg-settings [data-action="wizard"]');
+      await p.click('#dlg-wizard [data-step="1"] [data-next]');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      await p.click('#dlg-wizard [data-action="verify"]');
+      await p.waitForSelector('#dlg-wizard [data-checks] .check >> text=44100 Hz');
+      await shot('cable-48k-et-bip');
+      await p.click('#dlg-wizard [data-checks] .check:has-text("44100 Hz") button');
+      await p.waitForFunction(() => ![...document.querySelectorAll('#dlg-wizard [data-checks] .check')].some((r) => /44100/.test(r.textContent)));
+      assert.strictEqual((await calls('set_cable_48k')).length, 1);
+      assert.match(await toast(), /48000 Hz/);
+      await p.click('#dlg-wizard [data-action="test-chime"]');
+      await p.waitForFunction(() => /Bip envoyé/.test(document.querySelector('#dlg-wizard [data-chime-msg]').textContent));
+      assert.strictEqual((await calls('test_chime')).length, 1);
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
