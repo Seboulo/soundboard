@@ -5,7 +5,8 @@
 // à la fin de l'assistant, liste des raccourcis de la fenêtre, premier lancement
 // (VB-Cable repéré seul, test du micro), invitation au salon, recherche à
 // plusieurs mots, délai mesuré, jeu en administrateur, son relancé après une veille,
-// avancement d'une mise à jour, téléphone sur un Wi-Fi public.
+// avancement d'une mise à jour, téléphone sur un Wi-Fi public, partage d'une appli
+// (Spotify) dans Discord.
 // Lancement : node tests/ui-actions.js  (CAPTURES=dossier pour les images)
 const http = require('http');
 const fs = require('fs');
@@ -32,7 +33,7 @@ function fakeApp() {
       ],
       categories: ['Memes', 'Jeux', 'Musique'],
       tab_styles: { Jeux: { emoji: '🎮', color: '#69db7c' }, Musique: { emoji: null, color: '#da77f2' } },
-      settings: { room_code: 'ABCD', setup_done: true, mic_enabled: true, stop_hotkey: 'Pause', mute_hotkey: 'F9', master_volume: 0.8, monitor_volume: 0.6, mic_volume: 1, gate_threshold: 0.6, loudness_target: -28, normalize: true, room_blocked: [], subscriptions: [], published: [], friend_volumes: [{ id: 'z', name: 'Tom', volume: 0.5 }] },
+      settings: { room_code: 'ABCD', setup_done: true, mic_enabled: true, stop_hotkey: 'Pause', mute_hotkey: 'F9', app_share_hotkey: 'Ctrl+Alt+KeyM', app_share_volume: 0.6, app_share_duck_voice: true, master_volume: 0.8, monitor_volume: 0.6, mic_volume: 1, gate_threshold: 0.6, loudness_target: -28, normalize: true, room_blocked: [], subscriptions: [], published: [], friend_volumes: [{ id: 'z', name: 'Tom', volume: 0.5 }] },
     },
     played: [
       { id: 'p1', from: 'Max', title: 'Klaxon italien', at: Date.now() / 1000 - 240, have: false, available: true },
@@ -115,6 +116,19 @@ function fakeApp() {
     add_played: ({ id }) => { const p = app.played.find((x) => x.id === id); p.have = true; return { id: add('s' + ++app.links, p.title), snapshot: snap() }; },
     get_waveform: () => Array(200).fill(0.5),
     export_pack: ({ ids }) => ids.length,
+    app_share_status: () => app.share ?? { active: false, state: 'off', app: null, exe: null, message: null, level: 0 },
+    app_share_apps: () => {
+      if (app.oldWindows) throw "Ton Windows est trop ancien pour capter le son d'une seule appli : il faut Windows 10 version 2004 ou plus récent, ou Windows 11. Tout le reste de la soundboard marche normalement.";
+      return [
+        { pid: 22900, exe: 'Spotify.exe', name: 'Spotify', level: 0.5, playing: true },
+        { pid: 12276, exe: 'brave.exe', name: 'Brave', level: 0.05, playing: true },
+        { pid: 9001, exe: 'vlc.exe', name: 'VLC', level: 0, playing: false },
+      ];
+    },
+    app_share_start: ({ exe }) => { app.share = { active: true, state: 'live', app: exe.replace('.exe', ''), exe, message: null, level: 0 }; app.config.settings.app_share_notice_seen = true; return app.share; },
+    app_share_stop: () => { app.share = null; return null; },
+    app_share_tune: ({ tune }) => { for (const [k, v] of Object.entries(tune)) app.config.settings[k === 'volume' ? 'app_share_volume' : 'app_share_' + k] = v; return null; },
+    app_share_meter: () => null,
   };
   window.__TAURI__ = {
     core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => x },
@@ -685,6 +699,57 @@ function fakeApp() {
       }, text);
       assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
       await shot('invitation');
+    }),
+    test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
+      await p.click('#share-pill');
+      await p.waitForSelector('.share-app');
+      const list = await p.textContent('#share-pop');
+      assert.match(list, /Spotify[\s\S]*Brave[\s\S]*VLC/, 'les applis, la plus forte d\'abord');
+      assert.match(list, /usage personnel/, 'rappel à la première activation');
+      assert.match(await p.textContent('.share-app.on'), /Spotify/, 'celle qui joue est choisie d\'office');
+      await shot('partage-appli-liste');
+      await p.click('.share-go');
+      await p.waitForSelector('#share-pill.live');
+      assert.deepStrictEqual(await calls('app_share_start'), [{ exe: 'Spotify.exe', pid: 22900 }]);
+      assert.match(await p.textContent('#share-pill'), /En direct · Spotify/);
+      assert.ok(await p.isVisible('#share-stop'), '✕ pour couper');
+      assert.match(await toast(), /Spotify part maintenant/);
+      await slide('#share-volume', 35);
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_volume === 0.35), 'volume gardé');
+      assert.match(await p.textContent('.share-vol'), /35 %/);
+      await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, level: 0.5 }));
+      assert.notStrictEqual(await p.$eval('#share-level', (e) => e.style.width), '0%', 'niveau en direct');
+      await p.uncheck('#share-duck-voice');
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_duck_voice === false), 'baisse coupée');
+      assert.match(await p.textContent('.share-hint kbd'), /Ctrl \+ Alt \+ M/);
+      await shot('partage-appli-direct');
+      // Spotify fermé : la pastille attend, sans couper le partage.
+      await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, state: 'waiting', message: 'En attente de Spotify' }));
+      assert.ok(await p.$eval('#share-pill', (e) => e.classList.contains('wait')));
+      assert.match(await p.textContent('#share-pill'), /En attente de Spotify/);
+      await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, state: 'live' }));
+      await p.click('#share-stop');
+      assert.strictEqual((await calls('app_share_stop')).length, 1);
+      assert.match(await p.textContent('#share-pill'), /^Partager une appli$/);
+      assert.ok(!(await p.isVisible('#share-stop')));
+      assert.ok(!(await p.isVisible('#share-pop')));
+      // Deuxième fois : plus de rappel. Windows trop ancien : message clair.
+      await p.click('#share-pill');
+      await p.waitForSelector('.share-app');
+      assert.doesNotMatch(await p.textContent('#share-pop'), /usage personnel/);
+      await p.keyboard.press('Escape');
+      assert.ok(!(await p.isVisible('#share-pop')));
+      await p.evaluate(() => { window.app.oldWindows = true; });
+      await p.click('#share-pill');
+      await p.waitForSelector('.share-error');
+      assert.match(await p.textContent('.share-error'), /trop ancien/);
+      assert.ok(await p.$eval('.share-go', (b) => b.disabled));
+      await shot('partage-appli-windows-ancien');
+      // Le raccourci se règle avec les autres.
+      await p.keyboard.press('Escape');
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=keys]');
+      assert.strictEqual(await p.$eval('#dlg-settings [name=app_share_hotkey]', (i) => i.dataset.hotkey), 'Ctrl+Alt+KeyM');
     }),
     test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
       await p.click('#btn-settings');

@@ -389,6 +389,22 @@ pub struct Settings {
     /// Bip de censure : tant que la touche est tenue, ta voix est remplacée
     /// par un bip dans Discord.
     pub bleep_hotkey: Option<String>,
+    /// « Partager une appli » (Spotify…) : volume de la voie « Musique »
+    /// dans le câble. Le partage lui-même est coupé à chaque démarrage.
+    pub app_share_volume: f32,
+    /// La musique baisse quand tu parles…
+    pub app_share_duck_voice: bool,
+    /// …et pendant qu'un son de la soundboard joue.
+    pub app_share_duck_sound: bool,
+    /// De combien (dB), en combien de temps elle descend et remonte.
+    pub app_share_duck_db: f32,
+    pub app_share_attack_ms: u32,
+    pub app_share_release_ms: u32,
+    /// Raccourci qui coupe le partage tout de suite (actif seulement
+    /// pendant un partage : il ne prend la touche à personne sinon).
+    pub app_share_hotkey: Option<String>,
+    /// Le rappel (usage personnel, Discord compresse le son) a été montré.
+    pub app_share_notice_seen: bool,
     /// Son joué tout seul quand tu rejoins un salon vocal Discord (id du son).
     pub arrival_sound: Option<String>,
     /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
@@ -508,6 +524,15 @@ impl Default for Settings {
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,
+            app_share_volume: 0.6,
+            app_share_duck_voice: true,
+            app_share_duck_sound: false,
+            app_share_duck_db: 12.0,
+            app_share_attack_ms: 100,
+            app_share_release_ms: 600,
+            // Pas Ctrl+Maj+M : c'est « Couper le micro » dans Discord.
+            app_share_hotkey: Some("Ctrl+Alt+KeyM".into()),
+            app_share_notice_seen: false,
             arrival_sound: None,
             magic_words: false,
             duck_enabled: false,
@@ -558,7 +583,14 @@ impl Config {
     /// Retire ce raccourci aux actions des réglages (tout arrêter, micro…).
     pub fn free_setting_hotkey(&mut self, hotkey: &str) {
         let s = &mut self.settings;
-        for slot in [&mut s.stop_hotkey, &mut s.mute_hotkey, &mut s.random_hotkey, &mut s.replay_hotkey, &mut s.bleep_hotkey] {
+        for slot in [
+            &mut s.stop_hotkey,
+            &mut s.mute_hotkey,
+            &mut s.random_hotkey,
+            &mut s.replay_hotkey,
+            &mut s.bleep_hotkey,
+            &mut s.app_share_hotkey,
+        ] {
             if slot.as_deref() == Some(hotkey) {
                 *slot = None;
             }

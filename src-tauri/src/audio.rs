@@ -99,6 +99,30 @@ pub enum AudioEvent {
     /// Windows avait coupé ce flux (veille, pilote redémarré…) : l'audio a
     /// été rouvert, avec ce résultat.
     Reopened(&'static str, Result<(), String>),
+    /// Le partage d'une appli a changé d'état, ou son niveau (si demandé).
+    Share(ShareStatus),
+}
+
+/// État de « Partager une appli », pour l'interface.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ShareStatus {
+    pub active: bool,
+    /// Nom affiché (Spotify) et programme (Spotify.exe).
+    pub app: Option<String>,
+    pub exe: Option<String>,
+    /// "off", "live" (en direct), "waiting" (appli fermée, on attend
+    /// qu'elle revienne), "reconnecting" (Windows a coupé, on rouvre),
+    /// "error".
+    pub state: &'static str,
+    pub message: Option<String>,
+    /// Niveau envoyé dans le câble (0 à 1), depuis le dernier état.
+    pub level: f32,
+}
+
+impl ShareStatus {
+    fn off() -> Self {
+        Self { active: false, app: None, exe: None, state: "off", message: None, level: 0.0 }
+    }
 }
 
 /// Identifiant réservé à la pré-écoute dans l'éditeur (casque uniquement).
@@ -137,6 +161,11 @@ enum Command {
     Prepare(Vec<PlayRequest>),
     /// Mesure le délai entre un son lancé et son retour par CABLE Output.
     MeasureDelay(Sender<Result<Vec<f32>, String>>),
+    ShareStart(String, Option<u32>, Sender<Result<ShareStatus, String>>),
+    ShareStop,
+    ShareVolume(f32),
+    ShareTune(crate::appshare::DuckParams),
+    ShareStatus(Sender<ShareStatus>),
 }
 
 /// Échange entre le moteur et le fil du micro pour le test de voix.
@@ -154,18 +183,54 @@ pub enum RecordSlot {
 pub struct AudioHandle {
     tx: Sender<Command>,
     meter_on: Arc<AtomicBool>,
+    share_meter_on: Arc<AtomicBool>,
 }
 
 impl AudioHandle {
     pub fn spawn(on_event: impl Fn(AudioEvent) + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         let meter_on = Arc::new(AtomicBool::new(false));
-        let flag = meter_on.clone();
+        let share_meter_on = Arc::new(AtomicBool::new(false));
+        let (flag, share_flag) = (meter_on.clone(), share_meter_on.clone());
         thread::Builder::new()
             .name("audio".into())
-            .spawn(move || run(rx, flag, on_event))
+            .spawn(move || run(rx, flag, share_flag, on_event))
             .expect("impossible de démarrer le thread audio");
-        Self { tx, meter_on }
+        Self { tx, meter_on, share_meter_on }
+    }
+
+    /// Partage le son de l'appli `exe` (processus `pid` si encore valable)
+    /// dans le câble.
+    pub fn share_start(&self, exe: String, pid: Option<u32>) -> Result<ShareStatus, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Command::ShareStart(exe, pid, reply))?;
+        wait(rx)
+    }
+
+    /// Coupe le partage tout de suite (au bloc suivant, 5 ms).
+    pub fn share_stop(&self) {
+        let _ = self.send(Command::ShareStop);
+    }
+
+    pub fn share_volume(&self, volume: f32) {
+        let _ = self.send(Command::ShareVolume(volume));
+    }
+
+    pub fn share_tune(&self, params: crate::appshare::DuckParams) {
+        let _ = self.send(Command::ShareTune(params));
+    }
+
+    pub fn share_status(&self) -> ShareStatus {
+        let (reply, rx) = mpsc::channel();
+        if self.send(Command::ShareStatus(reply)).is_err() {
+            return ShareStatus::off();
+        }
+        rx.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| ShareStatus::off())
+    }
+
+    /// Envoyer le niveau du partage toutes les 100 ms (fenêtre ouverte).
+    pub fn set_share_meter(&self, on: bool) {
+        self.share_meter_on.store(on, Ordering::Relaxed);
     }
 
     /// Coupe ou rallume le micro ; les sons passent toujours.
@@ -563,7 +628,35 @@ struct Engine {
     /// Trames captées par le micro : s'il n'avance plus, Windows l'a coupé.
     mic_ticks: Option<Arc<AtomicU64>>,
     health: Health,
+    /// « Partager une appli » en cours (jamais au démarrage).
+    share: Option<Share>,
+    /// Réglages de sa baisse automatique, lus à chaud par le bus du câble.
+    share_tuning: Arc<crate::appshare::Tuning>,
 }
+
+/// Le partage du son d'une appli : sa voie « Musique » sur le bus du câble
+/// et la capture qui la remplit.
+struct Share {
+    exe: String,
+    name: String,
+    pid: Option<u32>,
+    voice: Option<Voice>,
+    capture: Option<crate::appshare::Capture>,
+    state: &'static str,
+    message: Option<String>,
+    /// Prochain essai pour retrouver l'appli ou rouvrir la capture.
+    retry_at: Instant,
+    wait: Duration,
+    level: f32,
+    /// Dernière ouverture réussie de la capture.
+    opened_at: Instant,
+}
+
+/// Le son capté attend au plus 200 ms (gros à-coup seulement).
+const SHARE_MAX: Duration = Duration::from_millis(200);
+/// L'appli fermée est cherchée toutes les 2 s ; une capture coupée par
+/// Windows est rouverte au plus toutes les 5 s, puis de moins en moins.
+const SHARE_LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// Un flux qui n'avance plus depuis ce temps a été coupé par Windows.
 const STALL: Duration = Duration::from_secs(2);
@@ -647,8 +740,9 @@ const MIC_TAKE_MAX: usize = 60 * denoise::RATE as usize;
 /// prochain se recalcule, comme la première fois.
 const FX_CACHE_IDLE: Duration = Duration::from_secs(600);
 
-fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, on_event: impl Fn(AudioEvent)) {
+fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, share_meter_on: Arc<AtomicBool>, on_event: impl Fn(AudioEvent)) {
     let mut engine = Engine::default();
+    let mut last_share = ShareStatus::off();
     let mut last_status: Vec<PlayingStatus> = Vec::new();
     let mut last_learned: Option<f32> = None;
     let mut ticks = 0u32;
@@ -693,6 +787,13 @@ fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, on_event: impl Fn(Audio
             }
         }
         let now = Instant::now();
+        engine.share_tick(now);
+        let share = engine.share_status();
+        let changed = (share.state, &share.app, &share.message) != (last_share.state, &last_share.app, &last_share.message);
+        if changed || (share.active && share_meter_on.load(Ordering::Relaxed)) {
+            on_event(AudioEvent::Share(share.clone()));
+        }
+        last_share = share;
         if let Some(which) = engine.health.check(engine.counters(), now) {
             if engine.health.may_reopen(now) {
                 let result = engine.reopen();
@@ -726,6 +827,15 @@ impl Engine {
     }
 
     fn configure(&mut self, settings: Settings) -> Result<(), String> {
+        // Le câble va être rouvert (peut-être à une autre fréquence) : la
+        // voie « Musique » repart dessus à la fin.
+        let share = self.share.take().map(|mut s| {
+            if let Some(v) = s.voice.take() {
+                v.stop();
+            }
+            s.capture = None;
+            s
+        });
         self.stop_all();
         self.stop_cable();
         self.stop_hearing();
@@ -768,6 +878,19 @@ impl Engine {
             if let Err(e) = self.start_mic() {
                 errors.push(format!("micro : {e}. Rebranche-le ou choisis-en un autre, ta voix reprendra toute seule."));
             }
+        }
+
+        self.share_tuning.set(share_params(&self.settings));
+        if let Some(mut s) = share {
+            s.retry_at = Instant::now();
+            s.wait = Duration::ZERO;
+            if self.virt.is_none() {
+                // Repris tout seul quand le câble revient (audio rouvert).
+                s.state = "error";
+                s.message = Some("Câble virtuel introuvable : la musique ne part plus dans Discord".into());
+            }
+            self.share = Some(s);
+            self.share_tick(Instant::now());
         }
 
         if errors.is_empty() {
@@ -977,6 +1100,9 @@ impl Engine {
                     };
                     let g = music_duck.feed(heard, denoise::RATE, crate::mixer::BACKGROUND_UNDER_VOICE);
                     crate::mixer::VOICE_DUCK.store(g.to_bits(), Ordering::Relaxed);
+                    // Voie « Musique » d'une appli partagée : elle baisse
+                    // quand ta voix passe (même seuil, ~-42 dBFS).
+                    crate::mixer::VOICE_ACTIVE.store(voice_present(heard), Ordering::Relaxed);
                     // Mot magique : la voix telle que Discord l'entend
                     // (rien quand ton micro est coupé).
                     crate::magic::feed(heard);
@@ -1006,6 +1132,7 @@ impl Engine {
                     }
                 }
                 crate::mixer::VOICE_DUCK.store(1.0f32.to_bits(), Ordering::Relaxed);
+                crate::mixer::VOICE_ACTIVE.store(false, Ordering::Relaxed);
             })
             .map_err(|e| e.to_string())?;
         let ticks = Arc::new(AtomicU64::new(0));
@@ -1132,6 +1259,184 @@ impl Engine {
             Command::Bleep(on) => self.bleep(on),
             Command::TestChime(reply) => {
                 let _ = reply.send(self.test_chime());
+            }
+            Command::ShareStart(exe, pid, reply) => {
+                let _ = reply.send(self.share_start(exe, pid));
+            }
+            Command::ShareStop => self.share_stop(),
+            Command::ShareVolume(v) => {
+                self.settings.app_share_volume = v.clamp(0.0, 1.0);
+                if let Some(voice) = self.share.as_ref().and_then(|s| s.voice.as_ref()) {
+                    voice.set_volume(self.share_level());
+                }
+            }
+            Command::ShareTune(p) => self.share_tuning.set(p),
+            Command::ShareStatus(reply) => {
+                let _ = reply.send(self.share_status());
+            }
+        }
+    }
+
+    /// Volume de la voie « Musique » (curseur × volume général des sons).
+    fn share_level(&self) -> f32 {
+        self.settings.app_share_volume.clamp(0.0, 1.0) * self.settings.master_volume.max(0.0)
+    }
+
+    fn share_start(&mut self, exe: String, pid: Option<u32>) -> Result<ShareStatus, String> {
+        self.share_stop();
+        if self.virt.is_none() {
+            return Err("pas de câble virtuel : choisis VB-Cable dans les réglages pour partager une appli".into());
+        }
+        if crate::appshare::never_offered(&exe) {
+            return Err("Discord et la soundboard ne peuvent pas être partagés (écho garanti)".into());
+        }
+        let name = crate::appshare::display_name(&exe);
+        let pid = crate::appshare::locate(&exe, pid).ok_or_else(|| format!("{name} n'est pas ouvert"))?;
+        self.share = Some(Share {
+            exe,
+            name,
+            pid: Some(pid),
+            voice: None,
+            capture: None,
+            state: "live",
+            message: None,
+            retry_at: Instant::now(),
+            wait: Duration::ZERO,
+            level: 0.0,
+            opened_at: Instant::now(),
+        });
+        if let Err(e) = self.share_open() {
+            self.share_stop();
+            return Err(e);
+        }
+        Ok(self.share_status())
+    }
+
+    /// Ouvre la voie « Musique » et la capture de l'appli du partage.
+    fn share_open(&mut self) -> Result<(), String> {
+        let virt = self.virt.as_ref().ok_or("pas de câble virtuel")?;
+        let rate = virt.rate();
+        let level = self.share_level();
+        let tuning = self.share_tuning.clone();
+        let share = self.share.as_mut().ok_or("pas de partage")?;
+        let pid = share.pid.ok_or("appli fermée")?;
+        let buffer: SampleBuffer = Arc::new(Mutex::new(VecDeque::with_capacity(rate as usize)));
+        let max_len = (rate as f64 * SHARE_MAX.as_secs_f64()) as usize * 2;
+        let capture = crate::appshare::start(pid, rate, buffer.clone(), max_len)?;
+        // En stéréo jusqu'au câble ; la lecture rattrape la petite dérive
+        // entre l'horloge de ton casque et celle du câble, comme le micro.
+        let source = MicSource::with_counter(buffer, 2, rate, &crate::appshare::UNDERRUNS);
+        if let Some(v) = share.voice.take() {
+            v.stop();
+        }
+        share.voice = Some(virt.bus.add_share(Box::new(source), level, tuning));
+        share.capture = Some(capture);
+        share.state = "live";
+        share.message = None;
+        share.opened_at = Instant::now();
+        Ok(())
+    }
+
+    fn share_stop(&mut self) {
+        if let Some(mut s) = self.share.take() {
+            if let Some(v) = s.voice.take() {
+                v.stop();
+            }
+            s.capture = None;
+        }
+    }
+
+    /// Toutes les 100 ms : l'appli fermée revient, une capture coupée par
+    /// Windows (veille) est rouverte.
+    fn share_tick(&mut self, now: Instant) {
+        let Some(share) = self.share.as_mut() else { return };
+        if let Some(capture) = &share.capture {
+            share.level = share.level.max(capture.peak.take());
+            if let Some(end) = capture.ended() {
+                share.capture = None;
+                if let Some(v) = share.voice.take() {
+                    v.stop();
+                }
+                match end {
+                    crate::appshare::CaptureEnd::AppClosed => {
+                        journal_share(&format!("{} a été fermé : en attente", share.name));
+                        share.pid = None;
+                        share.state = "waiting";
+                        share.message = Some(format!("En attente de {}", share.name));
+                        share.wait = Duration::ZERO;
+                        share.retry_at = now + SHARE_LOOK_EVERY;
+                    }
+                    crate::appshare::CaptureEnd::Stalled => {
+                        // Rouverte tout de suite la première fois (veille), puis
+                        // de moins en moins si ça recommence aussitôt (une appli
+                        // que Windows ne sait pas capter ne tourne pas en boucle).
+                        if share.opened_at.elapsed() > REOPEN_MAX_WAIT {
+                            share.wait = Duration::ZERO;
+                        }
+                        if share.wait.is_zero() {
+                            journal_share(&format!("capture de {} coupée par Windows, réouverture", share.name));
+                        }
+                        share.wait = if share.wait.is_zero() {
+                            Duration::from_millis(500)
+                        } else {
+                            (share.wait * 4).clamp(REOPEN_FIRST_WAIT, REOPEN_MAX_WAIT)
+                        };
+                        share.state = "reconnecting";
+                        share.message = Some("Reconnexion…".into());
+                        share.retry_at = now + share.wait;
+                    }
+                    crate::appshare::CaptureEnd::Failed(e) => {
+                        share.state = "error";
+                        share.message = Some(e);
+                        share.wait = REOPEN_FIRST_WAIT;
+                        share.retry_at = now + REOPEN_FIRST_WAIT;
+                    }
+                }
+            }
+            return;
+        }
+        if now < share.retry_at || self.virt.is_none() {
+            return;
+        }
+        let exe = share.exe.clone();
+        let hint = share.pid;
+        match crate::appshare::locate(&exe, hint) {
+            None => {
+                share.pid = None;
+                share.state = "waiting";
+                share.message = Some(format!("En attente de {}", share.name));
+                share.retry_at = now + SHARE_LOOK_EVERY;
+            }
+            Some(pid) => {
+                share.pid = Some(pid);
+                let wait = share.wait;
+                if let Err(e) = self.share_open() {
+                    let Some(share) = self.share.as_mut() else { return };
+                    share.state = "error";
+                    share.message = Some(e);
+                    share.wait = if wait.is_zero() { REOPEN_FIRST_WAIT } else { (wait * 2).min(REOPEN_MAX_WAIT) };
+                    share.retry_at = now + share.wait;
+                } else if let Some(share) = self.share.as_mut() {
+                    journal_share(&format!("partage de {} repris", share.name));
+                }
+            }
+        }
+    }
+
+    fn share_status(&mut self) -> ShareStatus {
+        let master = self.share_level();
+        match self.share.as_mut() {
+            None => ShareStatus::off(),
+            Some(s) => {
+                let level = (std::mem::take(&mut s.level) * master).min(1.0);
+                ShareStatus {
+                    active: true,
+                    app: Some(s.name.clone()),
+                    exe: Some(s.exe.clone()),
+                    state: s.state,
+                    message: s.message.clone(),
+                    level,
+                }
             }
         }
     }
@@ -2038,7 +2343,7 @@ impl<S: Source<Item = f32>> Source for Fader<S> {
 /// normale, un jeu qui occupe tous les cœurs le fait attendre, et la voix
 /// a des micro-coupures. Il ne consomme pas plus pour autant.
 #[cfg(windows)]
-fn raise_thread_priority() {
+pub(crate) fn raise_thread_priority() {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentThread() -> *mut std::ffi::c_void;
@@ -2053,7 +2358,7 @@ fn raise_thread_priority() {
 }
 
 #[cfg(not(windows))]
-fn raise_thread_priority() {}
+pub(crate) fn raise_thread_priority() {}
 
 /// La préparation des sons passe après le jeu et le son.
 #[cfg(windows)]
@@ -2092,6 +2397,27 @@ fn push(buf: &Mutex<VecDeque<f32>>, samples: Vec<f32>, max_len: usize) {
 
 /// Échantillons captés en attente d'être joués.
 type SampleBuffer = Arc<Mutex<VecDeque<f32>>>;
+
+/// Ta voix est là dans ce bloc (au-dessus de ~-42 dBFS, comme `Ducker`).
+fn voice_present(block: &[f32]) -> bool {
+    !block.is_empty() && block.iter().map(|v| v * v).sum::<f32>() / block.len() as f32 > 0.008 * 0.008
+}
+
+/// Réglages de la baisse de la voie « Musique », tels qu'enregistrés.
+pub fn share_params(s: &Settings) -> crate::appshare::DuckParams {
+    crate::appshare::DuckParams {
+        on_voice: s.app_share_duck_voice,
+        on_sound: s.app_share_duck_sound,
+        depth_db: s.app_share_duck_db.clamp(3.0, 24.0),
+        attack_s: s.app_share_attack_ms.clamp(20, 1000) as f32 / 1000.0,
+        release_s: s.app_share_release_ms.clamp(100, 3000) as f32 / 1000.0,
+        hold_s: crate::appshare::HOLD_S,
+    }
+}
+
+fn journal_share(line: &str) {
+    crate::journal::write(&format!("Partage d'une appli : {line}"));
+}
 
 type CaptureFilter = Box<dyn FnMut(&mut dyn Iterator<Item = f32>) -> Vec<f32> + Send>;
 
@@ -2144,6 +2470,8 @@ fn open_capture(
 /// manque quand même, la dernière valeur s'éteint en douceur (pas de clic).
 struct MicSource {
     buffer: Arc<Mutex<VecDeque<f32>>>,
+    /// Compteur des manques (micro, écoute du câble, ou appli partagée).
+    underruns: &'static AtomicU64,
     local: VecDeque<f32>,
     channels: u16,
     sample_rate: u32,
@@ -2161,9 +2489,19 @@ struct MicSource {
 
 impl MicSource {
     fn new(buffer: Arc<Mutex<VecDeque<f32>>>, channels: u16, sample_rate: u32) -> Self {
+        Self::with_counter(buffer, channels, sample_rate, &CAPTURE_UNDERRUNS)
+    }
+
+    fn with_counter(
+        buffer: Arc<Mutex<VecDeque<f32>>>,
+        channels: u16,
+        sample_rate: u32,
+        underruns: &'static AtomicU64,
+    ) -> Self {
         let ch = channels.max(1) as usize;
         Self {
             buffer,
+            underruns,
             local: VecDeque::new(),
             channels: channels.max(1),
             sample_rate,
@@ -2208,7 +2546,7 @@ impl MicSource {
             return self.local.drain(..ch).collect();
         }
         if self.primed {
-            CAPTURE_UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+            self.underruns.fetch_add(1, Ordering::Relaxed);
             self.primed = false;
         }
         (0..ch).map(|c| self.window.newest(c) * 0.9).collect()
@@ -2253,6 +2591,69 @@ impl Source for MicSource {
 
 #[cfg(test)]
 mod tests {
+
+    /// La voie « Musique » lit le son capté au rythme du câble pendant que
+    /// l'appli l'envoie au rythme de ton casque, un peu plus vite, par
+    /// paquets irréguliers : ni trou ni débordement après le démarrage.
+    fn shared_app_drift(minutes: u32) {
+        let rate = 48_000u32;
+        let buffer: SampleBuffer = Arc::new(Mutex::new(VecDeque::new()));
+        let mut src = MicSource::with_counter(buffer.clone(), 2, rate, &crate::appshare::UNDERRUNS);
+        let max_len = rate as usize / 5 * 2;
+        let (u0, o0) = (
+            crate::appshare::UNDERRUNS.load(Ordering::Relaxed),
+            crate::appshare::OVERFLOWS.load(Ordering::Relaxed),
+        );
+        // L'appli joue 0,1 % trop vite ; paquets de 7 à 13 ms.
+        let app_rate = rate as f64 * 1.001;
+        let mut produced = 0.0f64;
+        let mut phase = 0.0f64;
+        let mut jitter = 7u32;
+        let mut packet = Vec::new();
+        let blocks = minutes as usize * 60 * 200;
+        let mut checksum = 0.0f32;
+        for b in 0..blocks {
+            let now = (b + 1) as f64 * 0.005;
+            while produced / app_rate < now - 0.004 {
+                jitter = (jitter * 7 + 3) % 7 + 7;
+                let n = (app_rate * jitter as f64 / 1000.0) as usize;
+                packet.clear();
+                for _ in 0..n {
+                    let v = (phase.sin() * 0.3) as f32;
+                    phase += 0.05;
+                    packet.push(v);
+                    packet.push(v);
+                }
+                crate::appshare::push(&buffer, &packet, max_len, 2);
+                produced += n as f64;
+            }
+            for _ in 0..240 * 2 {
+                checksum += src.next().unwrap().abs();
+            }
+        }
+        let under = crate::appshare::UNDERRUNS.load(Ordering::Relaxed) - u0;
+        let over = crate::appshare::OVERFLOWS.load(Ordering::Relaxed) - o0;
+        assert!(checksum > 0.0);
+        // Un seul manque permis : avant d'avoir 40 ms d'avance au départ.
+        assert!(under <= 1 && over == 0, "{minutes} min : {under} manques, {over} débordements");
+    }
+
+    #[test]
+    fn shared_app_has_no_gap_for_3_minutes_of_drift() {
+        shared_app_drift(3);
+    }
+
+    /// 30 minutes : `cargo test --release -- --ignored shared_app_30`.
+    #[test]
+    #[ignore]
+    fn shared_app_30_minutes_without_a_gap() {
+        let t = Instant::now();
+        shared_app_drift(30);
+        // Coût du rattrapage de dérive (stéréo) : part d'un cœur.
+        let cpu = t.elapsed().as_secs_f64() / (30.0 * 60.0) * 100.0;
+        eprintln!("rattrapage de dérive stéréo : {cpu:.3} % d'un cœur");
+        assert!(cpu < 2.0, "{cpu:.3} %");
+    }
 
     #[test]
     fn mono_fold_survives_phase_inversion() {
