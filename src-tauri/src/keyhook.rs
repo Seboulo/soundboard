@@ -8,9 +8,10 @@
 //! touche est enfoncée, sans toucher au jeu, sans bloquer la touche et sans
 //! simuler de frappe.
 //!
-//! Option « Laisser la touche au jeu » : on n'utilise plus `RegisterHotKey`,
-//! qui garde la touche pour lui (le jeu ne la reçoit pas). Seul le crochet
-//! écoute : le son part et la touche arrive quand même au jeu.
+//! Option « Dans un jeu, laisser les touches au jeu » : quand un jeu est
+//! devant, les raccourcis Windows sont retirés (ils gardent la touche pour
+//! eux) et le crochet ne lance rien. La touche marche alors dans le jeu, sans
+//! son. Hors du jeu, tout remarche comme avant.
 //!
 //! Les deux voies peuvent voir la même pression. Le crochet la voit toujours
 //! en premier (Windows l'appelle avant de reconnaître le raccourci) : il note
@@ -168,18 +169,17 @@ pub fn seen_by_hook(id: u32) -> bool {
 }
 
 static BINDINGS: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
-/// Les raccourcis passent seulement par le crochet (touche laissée au jeu).
-static PASS_THROUGH: AtomicBool = AtomicBool::new(false);
-/// Windows a refusé le crochet : seul `RegisterHotKey` peut servir.
-static REFUSED: AtomicBool = AtomicBool::new(false);
+/// Option « Dans un jeu, laisser les touches au jeu ».
+static FREE_IN_GAMES: AtomicBool = AtomicBool::new(false);
 
-/// Le crochet peut porter les raccourcis tout seul.
-pub fn usable() -> bool {
-    cfg!(windows) && !REFUSED.load(Ordering::Relaxed)
+pub fn set_free_in_games(on: bool) {
+    FREE_IN_GAMES.store(on, Ordering::Relaxed);
 }
 
-pub fn set_pass_through(on: bool) {
-    PASS_THROUGH.store(on, Ordering::Relaxed);
+/// Les raccourcis se taisent en ce moment : l'option est allumée et un jeu
+/// est devant.
+pub fn silenced_by_game() -> bool {
+    FREE_IN_GAMES.load(Ordering::Relaxed) && crate::elevated::foreground_game()
 }
 
 /// Remplace les combinaisons surveillées par le crochet.
@@ -207,14 +207,12 @@ pub fn is_down(_vk: u32) -> bool {
     false
 }
 
-/// `on_refused` : appelé si Windows refuse le crochet, pour revenir aux
-/// raccourcis Windows même quand la touche devait être laissée au jeu.
 #[cfg(windows)]
-pub fn start(on_press: impl Fn(u32) + Send + 'static, on_refused: impl FnOnce() + Send + 'static) {
-    win::start(Box::new(on_press), Box::new(on_refused));
+pub fn start(on_press: impl Fn(u32) + Send + 'static) {
+    win::start(Box::new(on_press));
 }
 #[cfg(not(windows))]
-pub fn start(_on_press: impl Fn(u32) + Send + 'static, _on_refused: impl FnOnce() + Send + 'static) {}
+pub fn start(_on_press: impl Fn(u32) + Send + 'static) {}
 
 #[cfg(windows)]
 mod win {
@@ -223,9 +221,7 @@ mod win {
     use std::sync::mpsc::{channel, Sender};
     use std::sync::{Mutex, OnceLock};
 
-    use std::sync::atomic::Ordering;
-
-    use super::{matching, note_hook_press, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, PASS_THROUGH, REFUSED};
+    use super::{matching, note_hook_press, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
 
     #[repr(C)]
     struct KbdLlHook {
@@ -252,13 +248,10 @@ mod win {
         fn CallNextHookEx(hook: isize, code: i32, wparam: usize, lparam: isize) -> isize;
         fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
         fn GetAsyncKeyState(vk: i32) -> i16;
-        fn GetForegroundWindow() -> isize;
-        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
     }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> isize;
-        fn GetCurrentProcessId() -> u32;
     }
     type HookProc = unsafe extern "system" fn(i32, usize, isize) -> isize;
 
@@ -275,16 +268,6 @@ mod win {
     pub fn down(vk: i32) -> bool {
         // SAFETY: lecture de l'état d'une touche, sans effet de bord.
         unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
-    }
-
-    /// La fenêtre de la soundboard est au premier plan.
-    fn own_window_in_front() -> bool {
-        // SAFETY: simples lectures sur la fenêtre au premier plan.
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            let mut pid = 0u32;
-            hwnd != 0 && GetWindowThreadProcessId(hwnd, &mut pid) != 0 && pid == GetCurrentProcessId()
-        }
     }
 
     fn mods_now() -> u8 {
@@ -331,7 +314,7 @@ mod win {
         CallNextHookEx(0, code, wparam, lparam)
     }
 
-    pub fn start(on_press: Box<dyn Fn(u32) + Send>, on_refused: Box<dyn FnOnce() + Send>) {
+    pub fn start(on_press: Box<dyn Fn(u32) + Send>) {
         let (tx, rx) = channel::<u32>();
         if SENDER.set(Mutex::new(tx)).is_err() {
             return;
@@ -339,9 +322,8 @@ mod win {
         // Le son se lance hors du crochet : Windows retire un crochet trop lent.
         std::thread::spawn(move || {
             for id in rx {
-                // Touche laissée passer : dans la fenêtre de la soundboard,
-                // elle sert à écrire (recherche, nom, choix d'un raccourci).
-                if PASS_THROUGH.load(Ordering::Relaxed) && own_window_in_front() {
+                // Un jeu est devant et l'option lui laisse la touche.
+                if super::silenced_by_game() {
                     continue;
                 }
                 // Un plantage pendant un son ne doit pas couper les raccourcis
@@ -349,15 +331,13 @@ mod win {
                 let _ = crate::survive(|| on_press(id));
             }
         });
-        std::thread::spawn(move || {
+        std::thread::spawn(|| {
             // SAFETY: crochet installé et servi par la boucle de messages de ce fil.
             unsafe {
                 let hook =
                     SetWindowsHookExW(WH_KEYBOARD_LL, hook, GetModuleHandleW(std::ptr::null()), 0);
                 if hook == 0 {
                     crate::journal::write("Raccourcis en jeu : crochet clavier refusé par Windows");
-                    REFUSED.store(true, Ordering::Relaxed);
-                    on_refused();
                     return;
                 }
                 let mut msg = std::mem::zeroed::<Msg>();

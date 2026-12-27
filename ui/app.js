@@ -2715,7 +2715,7 @@ async function openSettings() {
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
   fillArrivalSelect(s.arrival_sound);
   formSettings.magic_words.checked = !!s.magic_words;
-  formSettings.keys_pass_through.checked = !!s.keys_pass_through;
+  formSettings.keys_free_in_games.checked = !!s.keys_free_in_games;
   invoke("magic_status").then(renderMagicStatus).catch(() => {});
   formSettings.phone_enabled.checked = s.phone_enabled;
   formSettings.phone_port.value = s.phone_port;
@@ -3056,7 +3056,7 @@ dlgSettings.addEventListener("close", () => {
     giphy_key: f.giphy_key.value.trim() || null,
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
     bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
-    keys_pass_through: f.keys_pass_through.checked,
+    keys_free_in_games: f.keys_free_in_games.checked,
     arrival_sound: f.arrival_sound.value || null,
     magic_words: f.magic_words.checked,
     replay_enabled: f.replay_enabled.checked,

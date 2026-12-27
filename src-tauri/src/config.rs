@@ -389,9 +389,9 @@ pub struct Settings {
     /// Bip de censure : tant que la touche est tenue, ta voix est remplacée
     /// par un bip dans Discord.
     pub bleep_hotkey: Option<String>,
-    /// Les raccourcis laissent aussi la touche au jeu (et à l'appli au
-    /// premier plan) au lieu de la garder pour eux.
-    pub keys_pass_through: bool,
+    /// Quand un jeu en plein écran est devant, les raccourcis ne lancent
+    /// rien et laissent la touche au jeu.
+    pub keys_free_in_games: bool,
     /// Son joué tout seul quand tu rejoins un salon vocal Discord (id du son).
     pub arrival_sound: Option<String>,
     /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
@@ -511,7 +511,7 @@ impl Default for Settings {
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,
-            keys_pass_through: false,
+            keys_free_in_games: false,
             arrival_sound: None,
             magic_words: false,
             duck_enabled: false,
