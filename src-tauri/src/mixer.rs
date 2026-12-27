@@ -72,6 +72,10 @@ impl Ducker {
 
 type BoxedSource = Box<dyn Source<Item = f32> + Send>;
 
+/// Ta voix est là (telle que Discord l'entend) : réglé par le fil du micro
+/// toutes les 10 ms, lu par la voie « Musique » d'une appli partagée.
+pub static VOICE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// Commande d'un son en cours sur le bus.
 #[derive(Clone)]
 pub struct Voice {
@@ -104,6 +108,15 @@ struct Track {
     duckable: bool,
     /// Musique de fond : baissée aussi quand tu parles.
     music: bool,
+    /// Son d'une appli partagée (voie « Musique ») : sa propre baisse.
+    share: Option<ShareTrack>,
+}
+
+/// Baisse de la voie « Musique » : réglages partagés avec le moteur (changés
+/// à chaud, sans rouvrir l'audio) et état de la courbe.
+struct ShareTrack {
+    tuning: Arc<crate::appshare::Tuning>,
+    duck: crate::appshare::Ducker,
 }
 
 /// Côté moteur : ajoute des sons au bus.
@@ -178,7 +191,19 @@ impl Bus {
         self.add_track(source, volume, true, true)
     }
 
+    /// Le son d'une appli partagée : ni baissé quand un pote parle, ni
+    /// compté comme un son ; il baisse selon `tuning` quand tu parles (et
+    /// pendant un son, si l'option est mise).
+    pub fn add_share(&self, source: BoxedSource, volume: f32, tuning: Arc<crate::appshare::Tuning>) -> Voice {
+        let share = ShareTrack { tuning, duck: crate::appshare::Ducker::default() };
+        self.push_track(source, volume, false, false, Some(share))
+    }
+
     fn add_track(&self, source: BoxedSource, volume: f32, duckable: bool, music: bool) -> Voice {
+        self.push_track(source, volume, duckable, music, None)
+    }
+
+    fn push_track(&self, source: BoxedSource, volume: f32, duckable: bool, music: bool, share: Option<ShareTrack>) -> Voice {
         let voice = Voice {
             volume: Arc::new(AtomicU32::new(volume.max(0.0).to_bits())),
             stop: Arc::new(AtomicBool::new(false)),
@@ -191,6 +216,7 @@ impl Bus {
             gain: volume.max(0.0),
             duckable,
             music,
+            share,
         };
         if let Ok(mut tracks) = self.tracks.lock() {
             tracks.push(track);
@@ -228,7 +254,12 @@ impl BusSource {
         let ch = self.channels;
         let duck = f32::from_bits(DUCK.load(Ordering::Relaxed));
         let voice_duck = f32::from_bits(VOICE_DUCK.load(Ordering::Relaxed));
+        let block_secs = self.block as f32 / self.rate as f32;
+        let voice_active = VOICE_ACTIVE.load(Ordering::Relaxed);
         if let Ok(mut tracks) = self.tracks.lock() {
+            // Un son de la soundboard joue (pas une musique de fond).
+            let sound_active =
+                tracks.iter().any(|t| t.duckable && !t.music && !t.voice.stop.load(Ordering::Relaxed));
             for track in tracks.iter_mut() {
                 if track.voice.stop.load(Ordering::Relaxed) {
                     continue;
@@ -239,6 +270,11 @@ impl BusSource {
                 }
                 if track.music {
                     target *= voice_duck;
+                }
+                if let Some(share) = track.share.as_mut() {
+                    let p = share.tuning.params();
+                    let active = (p.on_voice && voice_active) || (p.on_sound && sound_active);
+                    target *= share.duck.feed(active, block_secs, &p);
                 }
                 let start = track.gain;
                 let step = (target - start) / self.block as f32;
@@ -361,6 +397,83 @@ mod tests {
             })
             .collect();
         Box::new(SamplesBuffer::new(channels, 48_000, data))
+    }
+
+    /// Niveau crête de chaque bloc de 5 ms (stéréo, 48 kHz).
+    fn block_peaks(out: &mut BusSource, blocks: usize) -> Vec<f32> {
+        (0..blocks).map(|_| (0..480).map(|_| out.next().unwrap().abs()).fold(0.0, f32::max)).collect()
+    }
+
+    fn constant(v: f32, secs: f32) -> BoxedSource {
+        Box::new(SamplesBuffer::new(2, 48_000, vec![v; (48_000.0 * secs) as usize * 2]))
+    }
+
+    /// Un seul test : `VOICE_ACTIVE` est commun à tout le programme.
+    #[test]
+    fn shared_app_ducks_under_voice_and_sounds_and_stops_at_once() {
+        use crate::appshare::{DuckParams, Tuning};
+        let tuning = Arc::new(Tuning::new(DuckParams::default()));
+        let (bus, mut out) = Bus::new(2, 48_000);
+        let music = bus.add_share(constant(0.5, 60.0), 1.0, tuning.clone());
+        let db = |v: f32| 20.0 * (v / 0.5).log10();
+
+        // Sans voix : la musique passe telle quelle.
+        let p = block_peaks(&mut out, 40);
+        assert!(db(p[39]).abs() < 0.05, "{}", db(p[39]));
+
+        // Ta voix arrive : -12 dB en ~100 ms (20 blocs, +1 d'avance du limiteur).
+        VOICE_ACTIVE.store(true, Ordering::Relaxed);
+        let p = block_peaks(&mut out, 40);
+        assert!(db(p[10]) > -9.0, "pas d'un coup : {}", db(p[10]));
+        assert!((db(p[25]) + 12.0).abs() < 0.3, "-12 dB après 100 ms : {}", db(p[25]));
+        VOICE_ACTIVE.store(false, Ordering::Relaxed);
+        // 300 ms de maintien + 600 ms de remontée.
+        let p = block_peaks(&mut out, 200);
+        assert!((db(p[50]) + 12.0).abs() < 0.3, "tient pendant 250 ms : {}", db(p[50]));
+        assert!(db(p[199]).abs() < 0.05, "revenue : {}", db(p[199]));
+
+        // Un son de la soundboard ne la baisse pas…
+        let sound = bus.add_sound(constant(0.0, 10.0), 1.0);
+        let p = block_peaks(&mut out, 40);
+        assert!(db(p[39]).abs() < 0.05, "option coupée : {}", db(p[39]));
+        // …sauf si l'option est mise (réglage changé à chaud).
+        tuning.set(DuckParams { on_sound: true, ..DuckParams::default() });
+        let p = block_peaks(&mut out, 40);
+        assert!((db(p[39]) + 12.0).abs() < 0.3, "baissée pendant le son : {}", db(p[39]));
+        sound.stop();
+        // Baisse désactivée : rien ne baisse même en parlant.
+        tuning.set(DuckParams { on_voice: false, on_sound: false, ..DuckParams::default() });
+        VOICE_ACTIVE.store(true, Ordering::Relaxed);
+        let p = block_peaks(&mut out, 300);
+        VOICE_ACTIVE.store(false, Ordering::Relaxed);
+        assert!(db(p[299]).abs() < 0.05, "désactivée : {}", db(p[299]));
+
+        // Couper : plus rien dès le bloc d'avance suivant (≤ 10 ms).
+        music.stop();
+        let p = block_peaks(&mut out, 4);
+        assert!(p[2] == 0.0 && p[3] == 0.0, "{p:?}");
+    }
+
+    #[test]
+    fn shared_app_adds_no_delay_to_the_voice() {
+        use crate::appshare::{DuckParams, Tuning};
+        let click = || -> BoxedSource {
+            let mut v = vec![0.0f32; 48_000 * 2];
+            v[2_000 * 2] = 0.5;
+            v[2_000 * 2 + 1] = 0.5;
+            Box::new(SamplesBuffer::new(2, 48_000, v))
+        };
+        let first_click = |with_music: bool| {
+            let (bus, mut out) = Bus::new(2, 48_000);
+            bus.add(click(), 1.0);
+            if with_music {
+                let tuning = Arc::new(Tuning::new(DuckParams { on_voice: false, ..DuckParams::default() }));
+                bus.add_share(constant(0.0, 2.0), 1.0, tuning);
+            }
+            (0..48_000).position(|_| out.next().unwrap() > 0.25)
+        };
+        assert_eq!(first_click(false), first_click(true));
+        assert!(first_click(true).is_some());
     }
 
     #[test]

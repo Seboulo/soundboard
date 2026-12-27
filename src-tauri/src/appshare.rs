@@ -1,0 +1,795 @@
+//! « Partager une appli » : le son d'UNE appli du PC (Spotify…) part dans
+//! le câble, donc dans Discord, sur sa propre voie « Musique ».
+//!
+//! Windows sait capter le son d'un seul processus et de ses sous-processus
+//! (« process loopback », Windows 10 version 2004 et plus récent). On vise
+//! le processus principal de l'appli : Spotify en lance plusieurs, ils sont
+//! tous captés avec lui. Jamais tout le PC : Discord et la soundboard ne
+//! sont jamais proposés (écho garanti).
+//!
+//! La capture est une copie : l'appli continue de jouer dans ton casque
+//! comme d'habitude, et la musique n'est ajoutée qu'au câble (pas au
+//! casque), donc pas de doublon. Rien n'est enregistré.
+
+use serde::Serialize;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Plus vieux Windows qui sait capter une seule appli (Windows 10 2004).
+/// Microsoft annonce 20348 dans sa doc, mais la fonction marche depuis
+/// 19041 (c'est le seuil qu'utilise OBS pour la même chose).
+pub const MIN_BUILD: u32 = 19041;
+
+pub const TOO_OLD: &str = "Ton Windows est trop ancien pour capter le son d'une seule appli : il faut Windows 10 version 2004 ou plus récent, ou Windows 11. Tout le reste de la soundboard marche normalement.";
+
+/// Coupures du son partagé (tampon vide pendant que l'appli jouait), pour
+/// le diagnostic. Une appli en pause n'envoie plus rien : ça compte aussi,
+/// une seule fois par pause.
+pub static UNDERRUNS: AtomicU64 = AtomicU64::new(0);
+/// Son jeté parce que le tampon débordait (gros à-coup).
+pub static OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+
+/// Une appli qui a du son, telle que la liste la montre.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AppEntry {
+    /// Processus principal (celui qu'on capte, avec ses sous-processus).
+    pub pid: u32,
+    /// Nom du programme (Spotify.exe) : sert à la retrouver si elle est
+    /// fermée puis rouverte.
+    pub exe: String,
+    /// Nom affiché (Spotify).
+    pub name: String,
+    /// Niveau du moment, de 0 à 1.
+    pub level: f32,
+    /// Au moins une de ses sessions joue en ce moment.
+    pub playing: bool,
+}
+
+/// Un processus vu par Windows : son parent et son programme.
+#[derive(Debug, Clone)]
+pub struct Proc {
+    pub parent: u32,
+    pub exe: String,
+}
+
+/// Une session son de Windows : le processus qui l'a ouverte et son niveau.
+#[derive(Debug, Clone, Copy)]
+pub struct Session {
+    pub pid: u32,
+    pub peak: f32,
+    pub active: bool,
+}
+
+/// Programmes jamais proposés : Discord (écho garanti), les services de
+/// Windows (sons système).
+pub fn never_offered(exe: &str) -> bool {
+    let e = exe.to_ascii_lowercase();
+    e.starts_with("discord")
+        || matches!(e.as_str(), "svchost.exe" | "audiodg.exe" | "system" | "soundboard.exe" | "searchhost.exe" | "shellexperiencehost.exe")
+}
+
+/// Le processus `pid`, ou un de ses ancêtres, est `me` (la WebView de la
+/// soundboard est un sous-processus de la soundboard).
+fn descends_from(pid: u32, me: u32, procs: &HashMap<u32, Proc>) -> bool {
+    let mut cur = pid;
+    for _ in 0..32 {
+        if cur == me {
+            return true;
+        }
+        match procs.get(&cur) {
+            Some(p) if p.parent != cur && p.parent != 0 => cur = p.parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Le processus principal : on remonte les parents tant qu'ils portent le
+/// même programme (Spotify.exe lance d'autres Spotify.exe, Steam lance
+/// steamwebhelper.exe qui en relance d'autres…).
+pub fn root_of(pid: u32, procs: &HashMap<u32, Proc>) -> u32 {
+    let mut cur = pid;
+    for _ in 0..32 {
+        let Some(me) = procs.get(&cur) else { break };
+        match procs.get(&me.parent) {
+            Some(parent) if me.parent != cur && parent.exe.eq_ignore_ascii_case(&me.exe) => cur = me.parent,
+            _ => break,
+        }
+    }
+    cur
+}
+
+/// Nom lisible d'un programme.
+pub fn display_name(exe: &str) -> String {
+    let stem = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe);
+    let known = [
+        ("spotify", "Spotify"),
+        ("chrome", "Google Chrome"),
+        ("msedge", "Microsoft Edge"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("vlc", "VLC"),
+        ("deezer", "Deezer"),
+        ("applemusic", "Apple Music"),
+        ("itunes", "iTunes"),
+        ("tidal", "TIDAL"),
+        ("steamwebhelper", "Steam"),
+        ("steam", "Steam"),
+        ("wmplayer", "Lecteur Windows Media"),
+        ("music.ui", "Lecteur multimédia"),
+        ("foobar2000", "foobar2000"),
+        ("obs64", "OBS"),
+    ];
+    let lower = stem.to_ascii_lowercase();
+    if let Some((_, name)) = known.iter().find(|(k, _)| *k == lower) {
+        return (*name).to_string();
+    }
+    let mut chars = stem.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => exe.to_string(),
+    }
+}
+
+/// Les applis à proposer : une ligne par processus principal, les plus
+/// fortes d'abord. Sans Discord, la soundboard et les sons système.
+pub fn group(sessions: &[Session], procs: &HashMap<u32, Proc>, me: u32) -> Vec<AppEntry> {
+    let mut apps: Vec<AppEntry> = Vec::new();
+    for s in sessions {
+        if s.pid == 0 || descends_from(s.pid, me, procs) {
+            continue;
+        }
+        let root = root_of(s.pid, procs);
+        let Some(exe) = procs.get(&root).map(|p| p.exe.clone()) else { continue };
+        if never_offered(&exe) {
+            continue;
+        }
+        match apps.iter_mut().find(|a| a.pid == root) {
+            Some(a) => {
+                a.level = a.level.max(s.peak);
+                a.playing |= s.active;
+            }
+            None => apps.push(AppEntry {
+                pid: root,
+                name: display_name(&exe),
+                exe,
+                level: s.peak.clamp(0.0, 1.0),
+                playing: s.active,
+            }),
+        }
+    }
+    // Deux Steam (steam.exe et steamwebhelper.exe) gardent chacun leur ligne :
+    // seul le processus capté compte. Les plus fortes d'abord, puis par nom.
+    apps.sort_by(|a, b| b.playing.cmp(&a.playing).then(b.level.total_cmp(&a.level)).then(a.name.cmp(&b.name)));
+    apps
+}
+
+/// Le processus principal d'un programme qui tourne (pour reprendre après
+/// une fermeture) : celui qui a une session son, sinon le plus haut.
+pub fn find_root(exe: &str, sessions: &[Session], procs: &HashMap<u32, Proc>, me: u32) -> Option<u32> {
+    if never_offered(exe) {
+        return None;
+    }
+    let with_sound = group(sessions, procs, me).into_iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
+    if let Some(a) = with_sound {
+        return Some(a.pid);
+    }
+    let mut roots: Vec<u32> = procs
+        .iter()
+        .filter(|(pid, p)| p.exe.eq_ignore_ascii_case(exe) && !descends_from(**pid, me, procs))
+        .map(|(pid, _)| root_of(*pid, procs))
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    roots.into_iter().next()
+}
+
+/// Réglages de la baisse automatique, lus par le bus à chaque bloc (5 ms).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DuckParams {
+    pub on_voice: bool,
+    pub on_sound: bool,
+    /// Profondeur en dB (12 = -12 dB).
+    pub depth_db: f32,
+    pub attack_s: f32,
+    pub release_s: f32,
+    /// La baisse tient ce temps après la dernière syllabe : sans ça, la
+    /// musique remonte entre deux mots (effet de pompe).
+    pub hold_s: f32,
+}
+
+impl Default for DuckParams {
+    fn default() -> Self {
+        Self { on_voice: true, on_sound: false, depth_db: 12.0, attack_s: 0.1, release_s: 0.6, hold_s: HOLD_S }
+    }
+}
+
+pub const HOLD_S: f32 = 0.3;
+
+/// Les mêmes réglages, partagés entre le moteur et le bus (changés à chaud).
+#[derive(Debug)]
+pub struct Tuning {
+    on_voice: AtomicBool,
+    on_sound: AtomicBool,
+    depth_db: AtomicU32,
+    attack_ms: AtomicU32,
+    release_ms: AtomicU32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self::new(DuckParams::default())
+    }
+}
+
+impl Tuning {
+    pub fn new(p: DuckParams) -> Self {
+        let t = Self {
+            on_voice: AtomicBool::new(false),
+            on_sound: AtomicBool::new(false),
+            depth_db: AtomicU32::new(0),
+            attack_ms: AtomicU32::new(0),
+            release_ms: AtomicU32::new(0),
+        };
+        t.set(p);
+        t
+    }
+
+    pub fn set(&self, p: DuckParams) {
+        self.on_voice.store(p.on_voice, Ordering::Relaxed);
+        self.on_sound.store(p.on_sound, Ordering::Relaxed);
+        self.depth_db.store(p.depth_db.clamp(0.0, 40.0).to_bits(), Ordering::Relaxed);
+        self.attack_ms.store((p.attack_s * 1000.0).round().clamp(5.0, 2000.0) as u32, Ordering::Relaxed);
+        self.release_ms.store((p.release_s * 1000.0).round().clamp(20.0, 5000.0) as u32, Ordering::Relaxed);
+    }
+
+    pub fn params(&self) -> DuckParams {
+        DuckParams {
+            on_voice: self.on_voice.load(Ordering::Relaxed),
+            on_sound: self.on_sound.load(Ordering::Relaxed),
+            depth_db: f32::from_bits(self.depth_db.load(Ordering::Relaxed)),
+            attack_s: self.attack_ms.load(Ordering::Relaxed) as f32 / 1000.0,
+            release_s: self.release_ms.load(Ordering::Relaxed) as f32 / 1000.0,
+            hold_s: HOLD_S,
+        }
+    }
+}
+
+/// Courbe de la baisse : descend et remonte en ligne droite *en dB* (donc
+/// en douceur à l'oreille), en `attack_s` et `release_s` pour toute la
+/// profondeur, et tient `hold_s` après la fin de la voix.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ducker {
+    /// Baisse actuelle en dB (0 = pas baissé, négatif = baissé).
+    gain_db: f32,
+    hold: f32,
+}
+
+impl Ducker {
+    /// `active` : ta voix (ou un son) est là pendant ce bloc de `secs`
+    /// secondes. Renvoie le volume à appliquer (1 = pas baissé).
+    pub fn feed(&mut self, active: bool, secs: f32, p: &DuckParams) -> f32 {
+        if active {
+            self.hold = p.hold_s;
+        } else {
+            self.hold = (self.hold - secs).max(0.0);
+        }
+        let depth = p.depth_db.max(0.0);
+        let target = if (active || self.hold > 0.0) && depth > 0.0 { -depth } else { 0.0 };
+        // La vitesse vient de la profondeur choisie : -12 dB en 100 ms,
+        // ou -24 dB en 100 ms aussi si on baisse plus fort. Une remontée
+        // sans profondeur (option coupée en pleine baisse) reprend celle
+        // d'origine pour ne pas sauter d'un coup.
+        let span = depth.max(-self.gain_db).max(1.0);
+        if self.gain_db > target {
+            self.gain_db = (self.gain_db - span / p.attack_s.max(0.001) * secs).max(target);
+        } else if self.gain_db < target {
+            self.gain_db = (self.gain_db + span / p.release_s.max(0.001) * secs).min(target);
+        }
+        10f32.powf(self.gain_db / 20.0)
+    }
+
+    #[cfg(test)]
+    pub fn gain_db(&self) -> f32 {
+        self.gain_db
+    }
+}
+
+/// Ajoute le son capté au tampon lu par la voie « Musique » ; au-delà de
+/// `max_len` (gros à-coup), on revient à mi-hauteur d'un coup.
+pub fn push(buf: &Mutex<VecDeque<f32>>, samples: &[f32], max_len: usize, channels: usize) {
+    let Ok(mut buf) = buf.lock() else { return };
+    buf.extend(samples.iter().copied());
+    if buf.len() > max_len {
+        let mut excess = buf.len() - max_len / 2;
+        excess -= excess % channels.max(1);
+        buf.drain(..excess);
+        OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Plus fort niveau vu depuis la dernière lecture (bits d'un f32 ≥ 0 :
+/// leur ordre est celui des nombres, `fetch_max` marche).
+#[derive(Debug, Default)]
+pub struct Peak(AtomicU32);
+
+impl Peak {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn note(&self, block: &[f32]) {
+        let p = block.iter().fold(0f32, |m, v| m.max(v.abs())).min(1.0);
+        self.0.fetch_max(p.to_bits(), Ordering::Relaxed);
+    }
+    pub fn take(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Ordering::Relaxed))
+    }
+}
+
+/// Comment une capture s'est arrêtée d'elle-même.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum CaptureEnd {
+    /// L'appli a été fermée : on attend qu'elle revienne.
+    AppClosed,
+    /// Windows a coupé le flux (veille, pilote…) : on le rouvre.
+    Stalled,
+    Failed(String),
+}
+
+/// Une capture en cours, dans son propre fil.
+pub struct Capture {
+    stop: Arc<AtomicBool>,
+    end: Arc<Mutex<Option<CaptureEnd>>>,
+    pub peak: Arc<Peak>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Capture {
+    /// Fin de la capture, si elle s'est arrêtée d'elle-même.
+    pub fn ended(&self) -> Option<CaptureEnd> {
+        self.end.lock().ok().and_then(|e| e.clone())
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        // Le fil se réveille au plus tard toutes les 100 ms : on n'attend pas
+        // ici (l'arrêt du son, lui, est immédiat : la voie est déjà coupée).
+        drop(self.thread.take());
+    }
+}
+
+/// Liste des applis qui ont du son en ce moment.
+pub fn list() -> Result<Vec<AppEntry>, String> {
+    win::supported()?;
+    let (sessions, procs) = win::snapshot();
+    Ok(group(&sessions, &procs, std::process::id()))
+}
+
+/// Retrouve l'appli `exe` (son processus principal), si elle tourne.
+pub fn locate(exe: &str, pid_hint: Option<u32>) -> Option<u32> {
+    let (sessions, procs) = win::snapshot();
+    let me = std::process::id();
+    if let Some(pid) = pid_hint {
+        if procs.get(&pid).is_some_and(|p| p.exe.eq_ignore_ascii_case(exe)) && !never_offered(exe) && !descends_from(pid, me, &procs) {
+            return Some(root_of(pid, &procs));
+        }
+    }
+    find_root(exe, &sessions, &procs, me)
+}
+
+/// Lance la capture de `pid` (et de ses sous-processus), en stéréo à `rate`
+/// Hz : Windows convertit lui-même à la fréquence du câble.
+pub fn start(pid: u32, rate: u32, sink: Arc<Mutex<VecDeque<f32>>>, max_len: usize) -> Result<Capture, String> {
+    win::supported()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let end = Arc::new(Mutex::new(None));
+    let peak = Arc::new(Peak::default());
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (stop2, end2, peak2) = (stop.clone(), end.clone(), peak.clone());
+    let thread = std::thread::Builder::new()
+        .name("partage-appli".into())
+        .spawn(move || {
+            crate::audio::raise_thread_priority();
+            // Une erreur inattendue de Windows ne doit pas laisser une
+            // capture « vivante » qui n'envoie plus rien : elle est rouverte.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                win::capture(pid, rate, &sink, max_len, &stop2, &peak2, |r| {
+                    let _ = ready_tx.send(r);
+                })
+            }))
+            .unwrap_or(Some(CaptureEnd::Stalled));
+            if let Some(e) = result {
+                if let Ok(mut slot) = end2.lock() {
+                    *slot = Some(e);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        Ok(Ok(())) => Ok(Capture { stop, end, peak, thread: Some(thread) }),
+        Ok(Err(e)) => Err(e),
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            Err("Windows ne répond pas pour capter cette appli".into())
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, SessionState, StreamMode, WaveFormat};
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+
+    pub fn build() -> u32 {
+        windows_registry::LOCAL_MACHINE
+            .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|k| k.get_string("CurrentBuildNumber"))
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn supported() -> Result<(), String> {
+        let b = build();
+        // Build illisible : on essaie quand même, l'activation dira non.
+        if b != 0 && b < MIN_BUILD {
+            return Err(TOO_OLD.into());
+        }
+        Ok(())
+    }
+
+    fn processes() -> HashMap<u32, Proc> {
+        let mut out = HashMap::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+            let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut e).is_ok() {
+                loop {
+                    let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                    out.insert(
+                        e.th32ProcessID,
+                        Proc { parent: e.th32ParentProcessID, exe: String::from_utf16_lossy(&e.szExeFile[..n]) },
+                    );
+                    if Process32NextW(snap, &mut e).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+        out
+    }
+
+    fn sessions() -> Vec<Session> {
+        let _ = wasapi::initialize_mta();
+        let mut out = Vec::new();
+        let Ok(devices) = DeviceEnumerator::new().and_then(|e| e.get_device_collection(&Direction::Render)) else {
+            return out;
+        };
+        for i in 0..devices.get_nbr_devices().unwrap_or(0) {
+            let Ok(list) = devices
+                .get_device_at_index(i)
+                .and_then(|d| d.get_iaudiosessionmanager())
+                .and_then(|m| m.get_audiosessionenumerator())
+            else {
+                continue;
+            };
+            for j in 0..list.get_count().unwrap_or(0) {
+                let Ok(s) = list.get_session(j) else { continue };
+                let Ok(pid) = s.get_process_id() else { continue };
+                let state = s.get_state();
+                if matches!(state, Ok(SessionState::Expired)) {
+                    continue;
+                }
+                let peak = s.get_audiometerinformation().and_then(|m| m.get_peak_value()).unwrap_or(0.0);
+                out.push(Session { pid, peak, active: matches!(state, Ok(SessionState::Active)) });
+            }
+        }
+        out
+    }
+
+    pub fn snapshot() -> (Vec<Session>, HashMap<u32, Proc>) {
+        (sessions(), processes())
+    }
+
+    /// L'appli `root` (ou un de ses sous-processus) fait du son en ce moment.
+    fn playing(root: u32) -> bool {
+        let (sessions, procs) = snapshot();
+        sessions.iter().any(|s| s.peak > 1e-4 && root_of(s.pid, &procs) == root)
+    }
+
+    /// Fil de capture : ne fait que copier. Renvoie pourquoi il s'est arrêté
+    /// de lui-même (`None` : on lui a demandé d'arrêter).
+    pub fn capture(
+        pid: u32,
+        rate: u32,
+        sink: &Mutex<VecDeque<f32>>,
+        max_len: usize,
+        stop: &AtomicBool,
+        peak: &Peak,
+        ready: impl FnOnce(Result<(), String>),
+    ) -> Option<CaptureEnd> {
+        let _ = wasapi::initialize_mta();
+        let format = WaveFormat::new(32, 32, &SampleType::Float, rate as usize, 2, None);
+        let opened = (|| -> Result<_, String> {
+            let mut client =
+                AudioClient::new_application_loopback_client(pid, true).map_err(|e| e.to_string())?;
+            // Tampon de 20 ms, réveil à chaque paquet (~10 ms).
+            let mode = StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 200_000 };
+            client.initialize_client(&format, &Direction::Capture, &mode).map_err(|e| e.to_string())?;
+            let event = client.set_get_eventhandle().map_err(|e| e.to_string())?;
+            let capture = client.get_audiocaptureclient().map_err(|e| e.to_string())?;
+            client.start_stream().map_err(|e| e.to_string())?;
+            Ok((client, event, capture))
+        })();
+        let (client, event, capture) = match opened {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = if build() < 20348 && build() != 0 {
+                    format!("{TOO_OLD} ({e})")
+                } else {
+                    format!("Windows refuse de capter cette appli ({e})")
+                };
+                ready(Err(msg.clone()));
+                return Some(CaptureEnd::Failed(msg));
+            }
+        };
+        ready(Ok(()));
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok();
+        let mut bytes: VecDeque<u8> = VecDeque::with_capacity(rate as usize * 8 / 10);
+        let mut samples: Vec<f32> = Vec::with_capacity(rate as usize / 5);
+        let mut last_packet = Instant::now();
+        let mut last_check = Instant::now();
+        let end = loop {
+            if stop.load(Ordering::Relaxed) {
+                break None;
+            }
+            let woke = event.wait_for_event(100).is_ok();
+            let mut failed = false;
+            loop {
+                match capture.get_next_packet_size() {
+                    Ok(Some(n)) if n > 0 => {}
+                    Ok(_) => break,
+                    Err(_) => {
+                        failed = true;
+                        break;
+                    }
+                }
+                bytes.clear();
+                let Ok(info) = capture.read_from_device_to_deque(&mut bytes) else {
+                    failed = true;
+                    break;
+                };
+                samples.clear();
+                if info.flags.silent {
+                    // Windows dit « silence » : le contenu du paquet ne compte pas.
+                    samples.resize(bytes.len() / 4, 0.0);
+                } else {
+                    let (a, b) = bytes.as_slices();
+                    let mut carry = [0u8; 4];
+                    let mut k = 0;
+                    for &byte in a.iter().chain(b) {
+                        carry[k] = byte;
+                        k += 1;
+                        if k == 4 {
+                            let v = f32::from_le_bytes(carry);
+                            samples.push(if v.is_finite() { v } else { 0.0 });
+                            k = 0;
+                        }
+                    }
+                }
+                peak.note(&samples);
+                push(sink, &samples, max_len, 2);
+                last_packet = Instant::now();
+            }
+            if failed {
+                break Some(CaptureEnd::Stalled);
+            }
+            if woke || last_check.elapsed() < Duration::from_secs(1) {
+                continue;
+            }
+            last_check = Instant::now();
+            if let Some(h) = process {
+                if unsafe { WaitForSingleObject(h, 0) } == WAIT_OBJECT_0 {
+                    break Some(CaptureEnd::AppClosed);
+                }
+            }
+            // Plus rien depuis 2 s alors que l'appli joue : Windows a coupé
+            // le flux (sortie de veille…). En pause, elle n'envoie rien : normal.
+            if last_packet.elapsed() >= Duration::from_secs(2) && playing(pid) {
+                break Some(CaptureEnd::Stalled);
+            }
+        };
+        let _ = client.stop_stream();
+        if let Some(h) = process {
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+        }
+        end
+    }
+}
+
+#[cfg(not(windows))]
+mod win {
+    use super::*;
+
+    pub fn supported() -> Result<(), String> {
+        Err("le partage d'une appli n'existe que sous Windows".into())
+    }
+
+    pub fn snapshot() -> (Vec<Session>, HashMap<u32, Proc>) {
+        (Vec::new(), HashMap::new())
+    }
+
+    pub fn capture(
+        _pid: u32,
+        _rate: u32,
+        _sink: &Mutex<VecDeque<f32>>,
+        _max_len: usize,
+        _stop: &AtomicBool,
+        _peak: &Peak,
+        ready: impl FnOnce(Result<(), String>),
+    ) -> Option<CaptureEnd> {
+        let e = supported().unwrap_err();
+        ready(Err(e.clone()));
+        Some(CaptureEnd::Failed(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn procs(list: &[(u32, u32, &str)]) -> HashMap<u32, Proc> {
+        list.iter().map(|&(pid, parent, exe)| (pid, Proc { parent, exe: exe.into() })).collect()
+    }
+
+    fn s(pid: u32, peak: f32) -> Session {
+        Session { pid, peak, active: peak > 0.0 }
+    }
+
+    /// Un PC comme celui du prototype : Spotify (plusieurs processus),
+    /// Brave, Steam, Discord, la soundboard et sa WebView, un service.
+    fn pc() -> HashMap<u32, Proc> {
+        procs(&[
+            (4, 0, "System"),
+            (900, 4, "explorer.exe"),
+            (22900, 900, "Spotify.exe"),
+            (22950, 22900, "Spotify.exe"),
+            (22960, 22950, "Spotify.exe"),
+            (12276, 900, "brave.exe"),
+            (2072, 12276, "brave.exe"),
+            (4112, 4, "svchost.exe"),
+            (17784, 900, "soundboard.exe"),
+            (17800, 17784, "msedgewebview2.exe"),
+            (18000, 900, "steam.exe"),
+            (18400, 18000, "steamwebhelper.exe"),
+            (10596, 18400, "steamwebhelper.exe"),
+            (30000, 900, "Discord.exe"),
+            (30010, 30000, "Discord.exe"),
+        ])
+    }
+
+    #[test]
+    fn spotify_is_captured_from_its_main_process() {
+        let p = pc();
+        assert_eq!(root_of(22960, &p), 22900, "un sous-processus remonte au Spotify.exe principal");
+        assert_eq!(root_of(10596, &p), 18400, "steamwebhelper remonte au premier steamwebhelper");
+        assert_eq!(root_of(2072, &p), 12276);
+        assert_eq!(root_of(12276, &p), 12276);
+        // La session est sur un sous-processus : la ligne vise quand même le principal.
+        let apps = group(&[s(22960, 0.4)], &p, 17784);
+        assert_eq!(apps.len(), 1);
+        assert_eq!((apps[0].pid, apps[0].name.as_str()), (22900, "Spotify"));
+    }
+
+    #[test]
+    fn discord_the_soundboard_and_system_sounds_are_never_offered() {
+        let p = pc();
+        let sessions =
+            [s(0, 0.5), s(4112, 0.01), s(17784, 0.3), s(17800, 0.3), s(30010, 0.6), s(22900, 0.4), s(2072, 0.002)];
+        let apps = group(&sessions, &p, 17784);
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Spotify", "Brave"]);
+        assert_eq!(find_root("Discord.exe", &sessions, &p, 17784), None);
+        assert_eq!(find_root("soundboard.exe", &sessions, &p, 17784), None);
+    }
+
+    #[test]
+    fn one_line_per_app_strongest_first() {
+        let p = pc();
+        let apps = group(&[s(2072, 0.1), s(22950, 0.2), s(22960, 0.6), s(10596, 0.0)], &p, 1);
+        assert_eq!(apps.iter().map(|a| a.pid).collect::<Vec<_>>(), [22900, 12276, 18400]);
+        assert!((apps[0].level - 0.6).abs() < 1e-6, "le plus fort des processus de Spotify");
+        assert!(!apps[2].playing, "Steam muet reste listé, en dernier");
+    }
+
+    #[test]
+    fn a_reopened_app_is_found_again_by_its_program() {
+        let p = pc();
+        // Spotify rouvert, pas encore de session son : on vise le principal.
+        assert_eq!(find_root("spotify.exe", &[], &p, 17784), Some(22900));
+        assert_eq!(find_root("Spotify.exe", &[s(22960, 0.3)], &p, 17784), Some(22900));
+        assert_eq!(find_root("vlc.exe", &[], &p, 17784), None);
+    }
+
+    #[test]
+    fn readable_names() {
+        assert_eq!(display_name("Spotify.exe"), "Spotify");
+        assert_eq!(display_name("chrome.exe"), "Google Chrome");
+        assert_eq!(display_name("steamwebhelper.exe"), "Steam");
+        assert_eq!(display_name("monappli.exe"), "Monappli");
+    }
+
+    /// Simule `secs` secondes de blocs de 5 ms, voix présente selon `voice`.
+    fn run(d: &mut Ducker, p: &DuckParams, secs: f32, voice: impl Fn(f32) -> bool) -> Vec<f32> {
+        let block = 0.005;
+        (0..(secs / block).round() as usize)
+            .map(|i| {
+                d.feed(voice(i as f32 * block), block, p);
+                d.gain_db()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ducking_goes_down_in_100_ms_and_back_up_in_600_ms() {
+        let p = DuckParams::default();
+        let mut d = Ducker::default();
+        // Tu parles 1 s puis tu te tais.
+        let g = run(&mut d, &p, 3.0, |t| t < 1.0);
+        let at = |t: f32| g[(t / 0.005).round() as usize - 1];
+        assert!(at(0.05) < -5.0 && at(0.05) > -7.0, "à mi-chemin à 50 ms : {}", at(0.05));
+        assert!((at(0.1) + 12.0).abs() < 0.01, "-12 dB atteints à 100 ms : {}", at(0.1));
+        assert!((at(1.0) + 12.0).abs() < 0.01);
+        // 300 ms de maintien, puis 600 ms de remontée.
+        assert!((at(1.3) + 12.0).abs() < 0.15, "tient encore à +300 ms : {}", at(1.3));
+        assert!(at(1.6) > -7.0 && at(1.6) < -5.0, "à mi-remontée : {}", at(1.6));
+        assert!(at(1.91).abs() < 0.01, "revenu à 0 dB à +900 ms : {}", at(1.91));
+        // Jamais de saut de plus de 0,6 dB d'un bloc à l'autre (pas de clic).
+        assert!(g.windows(2).all(|w| (w[1] - w[0]).abs() <= 0.61));
+    }
+
+    #[test]
+    fn no_pumping_between_words() {
+        let p = DuckParams::default();
+        let mut d = Ducker::default();
+        // Des mots de 300 ms séparés de 250 ms de silence.
+        let g = run(&mut d, &p, 4.0, |t| (t % 0.55) < 0.3);
+        let after_first_word = &g[(0.1 / 0.005) as usize..];
+        let worst = after_first_word.iter().fold(-99f32, |m, v| m.max(*v));
+        assert!(worst < -11.9, "la musique ne remonte pas entre deux mots : {worst}");
+    }
+
+    #[test]
+    fn ducking_can_be_turned_off_and_tuned() {
+        let off = DuckParams { on_voice: false, ..DuckParams::default() };
+        // `on_voice` est lu par le bus ; ici la courbe reste à 0 sans voix.
+        let mut d = Ducker::default();
+        assert!(run(&mut d, &off, 1.0, |_| false).iter().all(|v| *v == 0.0));
+        let deep = DuckParams { depth_db: 20.0, attack_s: 0.2, ..DuckParams::default() };
+        let mut d = Ducker::default();
+        let g = run(&mut d, &deep, 0.5, |_| true);
+        assert!((g[(0.2 / 0.005) as usize - 1] + 20.0).abs() < 0.01);
+        let t = Tuning::new(deep);
+        assert_eq!(t.params(), deep);
+    }
+
+    #[test]
+    fn push_drops_whole_frames_when_full() {
+        let buf = Mutex::new(VecDeque::new());
+        push(&buf, &[0.0; 100], 64, 2);
+        let len = buf.lock().unwrap().len();
+        assert!(len <= 64 && len.is_multiple_of(2), "{len}");
+    }
+}
