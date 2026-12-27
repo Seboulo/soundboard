@@ -1002,6 +1002,9 @@ fn register_hotkeys(app: &AppHandle) {
         }
     }
 
+    // Touche laissée au jeu : le crochet seul lance le son, sans garder la
+    // touche (`RegisterHotKey` la prendrait pour lui).
+    let pass_through = config.settings.keys_pass_through && keyhook::usable();
     let mut map = HashMap::new();
     let mut bindings = Vec::new();
     let mut errors = Vec::new();
@@ -1017,9 +1020,13 @@ fn register_hotkeys(app: &AppHandle) {
             errors.push(format!("« {hotkey} » ({label}) est utilisé deux fois"));
             continue;
         }
-        match gs.register(shortcut) {
+        let binding = keyhook::binding(&shortcut);
+        let registered = match binding {
+            Some(_) if pass_through => Ok(()),
+            _ => gs.register(shortcut).map_err(|e| e.to_string()),
+        };
+        match registered {
             Ok(()) => {
-                let binding = keyhook::binding(&shortcut);
                 let action = match action {
                     HotkeyAction::Bleep(_) => HotkeyAction::Bleep(binding.map(|b| b.vk)),
                     other => other,
@@ -1032,6 +1039,7 @@ fn register_hotkeys(app: &AppHandle) {
     }
     *state.hotkeys.lock_ok() = map;
     keyhook::set_bindings(bindings);
+    keyhook::set_pass_through(pass_through);
     state.set_warnings(WARN_HOTKEY, errors);
 }
 
@@ -3803,7 +3811,8 @@ pub fn run() {
             }
             app.manage(state);
             let handle = app.handle().clone();
-            keyhook::start(move |id| on_hotkey(&handle, id));
+            let again = app.handle().clone();
+            keyhook::start(move |id| on_hotkey(&handle, id), move || register_hotkeys(&again));
             watch_schedule(app.handle().clone());
             register_hotkeys(app.handle());
             // Ouvrir le casque, le câble et le micro (et charger le
