@@ -1,6 +1,11 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 3.11.0 :
+- Partager une appli : la pastille en bas à gauche envoie le son d'une appli (Spotify…) dans Discord, avec son propre volume. La musique baisse toute seule quand tu parles. ✕ ou Ctrl+Alt+M coupent tout de suite. Le partage est toujours éteint au démarrage.
+- Raccourcis : nouvelle option « Dans un jeu, laisser les touches au jeu » (Réglages > Raccourcis). Dans un jeu en plein écran, tes raccourcis ne lancent plus de son et la touche marche normalement dans le jeu.
+- Appli Android : elle se met à jour toute seule avec « Mettre à jour », sans passer par le navigateur. Installe une dernière fois la nouvelle « Soundboard.apk » (ci-dessous) à la main.
+
 Nouveautés de la 3.10.0 :
 - Premier lancement : « Installer VB-Cable » télécharge le pack officiel de VB-Audio et lance son installeur. « Régler pour moi » choisit le bon micro de Windows pour Discord et ouvre ses réglages de voix (« Remettre comme avant » annule). « Envoyer un bip » vérifie que tes potes t'entendent.
 - Appli Android : cherche un son sur MyInstants ou Freesound, écoute-le et ajoute-le, même PC éteint. Il arrive sur le PC dès que celui-ci répond. Un fichier, un lien collé ou le menu « Partager » d'une autre appli marchent aussi. Installe la nouvelle « Soundboard.apk » (ci-dessous).

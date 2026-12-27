@@ -1,4 +1,5 @@
 mod analysis;
+mod appshare;
 mod arrival;
 mod backup;
 mod audio;
@@ -70,6 +71,8 @@ enum HotkeyAction {
     Replay,
     /// Bip de censure, tant que cette touche (code Windows) est tenue.
     Bleep(Option<u32>),
+    /// Coupe tout de suite le partage d'une appli.
+    StopShare,
 }
 
 struct AppState {
@@ -100,6 +103,9 @@ struct AppState {
     trash: Mutex<Vec<(Sound, usize)>>,
     /// Mode Surprise en marche (jamais au lancement de l'app).
     surprise_on: AtomicBool,
+    /// « Partager une appli » en cours (jamais au lancement de l'app) : son
+    /// raccourci « Couper » n'est pris que pendant ce temps.
+    share_active: AtomicBool,
     /// Change à chaque marche / arrêt : l'ancienne attente s'arrête d'elle-même.
     surprise_gen: AtomicU64,
     /// Salon entre potes et ce qui va avec (voir `extras`).
@@ -926,11 +932,29 @@ fn watch_devices(app: AppHandle) {
     });
 }
 
+/// Option « Dans un jeu, laisser les touches au jeu » : retire les
+/// raccourcis Windows quand un jeu passe devant, et les remet quand il s'en
+/// va. Ne regarde que si l'option est allumée.
+fn watch_game_keys(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut was = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = keyhook::silenced_by_game();
+            if now != was {
+                was = now;
+                let _ = survive(|| register_hotkeys(&app));
+            }
+        }
+    });
+}
+
 /// Un jeu en administrateur au premier plan : Windows y bloque les
 /// raccourcis de la soundboard (voir `elevated`). Signalé une fois par jeu.
 fn watch_elevated_game(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() {
+    // Avec « laisser les touches au jeu », les raccourcis s'y taisent exprès.
+    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() || state.config.lock_ok().settings.keys_free_in_games {
         return;
     }
     let Some(game) = elevated::foreground_elevated_game() else { return };
@@ -975,6 +999,9 @@ fn prepare_sounds(state: &AppState, config: &Config) {
 }
 
 fn register_hotkeys(app: &AppHandle) {
+    // Appelé de plusieurs fils (réglages, surveillance des jeux…) : un à la fois.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock_ok();
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
     prepare_sounds(&state, &config);
@@ -1001,7 +1028,16 @@ fn register_hotkeys(app: &AppHandle) {
             entries.push((h, action, label.into()));
         }
     }
+    if state.share_active.load(Ordering::Relaxed) {
+        if let Some(h) = config.settings.app_share_hotkey.clone().filter(|h| !h.is_empty()) {
+            entries.push((h, HotkeyAction::StopShare, "Couper le partage".into()));
+        }
+    }
 
+    // Un jeu devant et l'option allumée : pas de raccourci Windows, qui
+    // garderait la touche pour lui. `watch_game_keys` les remet après le jeu.
+    keyhook::set_free_in_games(config.settings.keys_free_in_games);
+    let in_game = keyhook::silenced_by_game();
     let mut map = HashMap::new();
     let mut bindings = Vec::new();
     let mut errors = Vec::new();
@@ -1017,7 +1053,8 @@ fn register_hotkeys(app: &AppHandle) {
             errors.push(format!("« {hotkey} » ({label}) est utilisé deux fois"));
             continue;
         }
-        match gs.register(shortcut) {
+        let registered = if in_game { Ok(()) } else { gs.register(shortcut) };
+        match registered {
             Ok(()) => {
                 let binding = keyhook::binding(&shortcut);
                 let action = match action {
@@ -1070,6 +1107,7 @@ fn on_hotkey(app: &AppHandle, id: u32) {
         }
         Some(HotkeyAction::Replay) => extras::replay_from_hotkey(app),
         Some(HotkeyAction::Bleep(vk)) => bleep_while_held(app, vk),
+        Some(HotkeyAction::StopShare) => share_stop_now(app),
         None => {}
     }
 }
@@ -2478,6 +2516,15 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
         settings.discord_undo = config.settings.discord_undo.clone();
+        // Volume et baisse du partage d'une appli : changés à chaud par
+        // `app_share_tune` (la copie de l'interface peut être en retard).
+        settings.app_share_volume = config.settings.app_share_volume;
+        settings.app_share_duck_voice = config.settings.app_share_duck_voice;
+        settings.app_share_duck_sound = config.settings.app_share_duck_sound;
+        settings.app_share_duck_db = config.settings.app_share_duck_db;
+        settings.app_share_attack_ms = config.settings.app_share_attack_ms;
+        settings.app_share_release_ms = config.settings.app_share_release_ms;
+        settings.app_share_notice_seen = config.settings.app_share_notice_seen;
         // Le câble est le micro par défaut de Windows (« Régler Discord pour
         // moi ») : « Par défaut » ferait écouter le câble à l'app, on garde
         // le vrai micro.
@@ -3157,6 +3204,113 @@ fn set_meter(state: State<AppState>, on: bool) {
     state.audio.set_meter(on);
 }
 
+/// « Partager une appli » : les applis qui ont du son (sans Discord ni la
+/// soundboard). Une erreur claire si Windows est trop ancien.
+#[tauri::command]
+async fn app_share_apps() -> Result<Vec<appshare::AppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(appshare::list).await.map_err(|e| e.to_string())?
+}
+
+/// Lance le partage du son de l'appli `exe` dans le câble (donc Discord).
+#[tauri::command]
+async fn app_share_start(app: AppHandle, exe: String, pid: Option<u32>) -> Result<audio::ShareStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let status = match state.audio.share_start(exe, pid) {
+            Ok(status) => status,
+            Err(e) => {
+                // L'ancien partage (s'il y en avait un) est coupé aussi.
+                if state.share_active.swap(false, Ordering::Relaxed) {
+                    register_hotkeys(&app);
+                }
+                return Err(e);
+            }
+        };
+        journal::write(&format!("Partage d'une appli : {} en direct", status.app.as_deref().unwrap_or("?")));
+        state.share_active.store(true, Ordering::Relaxed);
+        {
+            let mut config = state.config.lock_ok();
+            if !config.settings.app_share_notice_seen {
+                config.settings.app_share_notice_seen = true;
+                let _ = state.save(&config);
+            }
+        }
+        register_hotkeys(&app);
+        Ok(status)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Coupe le partage tout de suite : la voie « Musique » se tait au bloc
+/// suivant (5 ms), avant même que le raccourci ne soit rendu.
+fn share_stop_now(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.audio.share_stop();
+    if state.share_active.swap(false, Ordering::Relaxed) {
+        journal::write("Partage d'une appli : coupé");
+        let app = app.clone();
+        std::thread::spawn(move || register_hotkeys(&app));
+    }
+}
+
+#[tauri::command]
+fn app_share_stop(app: AppHandle) {
+    share_stop_now(&app);
+}
+
+#[tauri::command]
+fn app_share_status(state: State<AppState>) -> audio::ShareStatus {
+    state.audio.share_status()
+}
+
+/// Niveau du partage envoyé toutes les 100 ms (« app-share ») tant que la
+/// fenêtre qui l'affiche est ouverte.
+#[tauri::command]
+fn app_share_meter(state: State<AppState>, on: bool) {
+    state.audio.set_share_meter(on);
+}
+
+/// Volume et baisse automatique du partage, changés à chaud (sans rouvrir
+/// l'audio) et gardés pour la prochaine fois.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ShareTune {
+    volume: Option<f32>,
+    duck_voice: Option<bool>,
+    duck_sound: Option<bool>,
+    duck_db: Option<f32>,
+    attack_ms: Option<u32>,
+    release_ms: Option<u32>,
+}
+
+#[tauri::command]
+fn app_share_tune(state: State<AppState>, tune: ShareTune) -> Result<(), String> {
+    let mut config = state.config.lock_ok();
+    let s = &mut config.settings;
+    if let Some(v) = tune.volume {
+        s.app_share_volume = v.clamp(0.0, 1.0);
+        state.audio.share_volume(s.app_share_volume);
+    }
+    if let Some(v) = tune.duck_voice {
+        s.app_share_duck_voice = v;
+    }
+    if let Some(v) = tune.duck_sound {
+        s.app_share_duck_sound = v;
+    }
+    if let Some(v) = tune.duck_db {
+        s.app_share_duck_db = v.clamp(3.0, 24.0);
+    }
+    if let Some(v) = tune.attack_ms {
+        s.app_share_attack_ms = v.clamp(20, 1000);
+    }
+    if let Some(v) = tune.release_ms {
+        s.app_share_release_ms = v.clamp(100, 3000);
+    }
+    state.audio.share_tune(audio::share_params(s));
+    state.save(&config)
+}
+
 #[tauri::command]
 async fn check_update() -> Result<Option<UpdateInfo>, String> {
     online::check_update().await
@@ -3363,6 +3517,7 @@ fn read_pack(
             &config.settings.random_hotkey,
             &config.settings.replay_hotkey,
             &config.settings.bleep_hotkey,
+            &config.settings.app_share_hotkey,
         ]
             .into_iter()
             .flatten()
@@ -3746,6 +3901,9 @@ pub fn run() {
                 AudioEvent::Mic(level) => {
                     let _ = handle.emit("mic-level", level);
                 }
+                AudioEvent::Share(status) => {
+                    let _ = handle.emit("app-share", status);
+                }
                 AudioEvent::Reopened(stream, result) => {
                     journal::write(&format!("Audio : le {stream} ne répondait plus (veille ou pilote), audio rouvert"));
                     let handle = handle.clone();
@@ -3790,6 +3948,7 @@ pub fn run() {
                 last_random: Mutex::new(None),
                 trash: Mutex::new(Vec::new()),
                 surprise_on: AtomicBool::new(false),
+                share_active: AtomicBool::new(false),
                 surprise_gen: AtomicU64::new(0),
                 extras: Default::default(),
                 clips: Default::default(),
@@ -3805,6 +3964,7 @@ pub fn run() {
             let handle = app.handle().clone();
             keyhook::start(move |id| on_hotkey(&handle, id));
             watch_schedule(app.handle().clone());
+            watch_game_keys(app.handle().clone());
             register_hotkeys(app.handle());
             // Ouvrir le casque, le câble et le micro (et charger le
             // débruiteur) prend du temps : la fenêtre s'affiche sans attendre.
@@ -3869,6 +4029,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            app_share_apps,
+            app_share_start,
+            app_share_stop,
+            app_share_status,
+            app_share_meter,
+            app_share_tune,
             whats_new,
             magic_watch::magic_status,
             refresh_devices,

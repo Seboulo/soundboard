@@ -130,7 +130,10 @@ async function eventually(check, what, ms = 4000) {
   const w = world();
   await page.addInitScript(() => {
     window.appCalls = [];
-    window.Appli = { fullScreen() {}, findPc() {}, pcHere() { window.appCalls.push('pcHere'); }, done() { window.appCalls.push('done'); } };
+    window.Appli = { fullScreen() {}, findPc() {}, pcHere() { window.appCalls.push('pcHere'); }, done() { window.appCalls.push('done'); },
+      // Update.java : GitHub a une version plus récente ; « Mettre à jour » la télécharge.
+      checkUpdate(now) { window.appCalls.push(`checkUpdate ${now}`); setTimeout(() => window.updateFound('3.11.0', now)); },
+      update() { window.appCalls.push('update'); setTimeout(() => window.updateState('progress', 42)); } };
   });
   await serve(page, w);
   const shot = async (name) => { if (SHOTS) { await sleep(450); await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
@@ -277,6 +280,22 @@ async function eventually(check, what, ms = 4000) {
     await page.fill('#edit-name', 'Bruuuh');
     await page.click('#edit-ok');
     await eventually(() => w.pc.sounds.find((s) => s.id === 'b').name === 'Bruuuh', 'renommé sur le PC');
+  });
+
+  await step('nouvelle version : l\'appli se met à jour sans navigateur', async () => {
+    await page.click('#pc-close').catch(() => {});
+    assert.ok((await page.evaluate(() => window.appCalls)).includes('checkUpdate false'));
+    await eventually(() => page.isVisible('#update'), 'bandeau');
+    assert.match(await text('#update-title'), /3\.11\.0/);
+    await page.click('#update-btn');
+    await eventually(async () => (await text('#update-btn')) === '42 %', 'progression');
+    assert.ok((await page.evaluate(() => window.appCalls)).includes('update'));
+    await shot('telephone-mise-a-jour');
+    await page.evaluate(() => window.updateState('ready'));
+    assert.strictEqual(await text('#update-btn'), 'Mettre à jour');
+    assert.match(await text('#update-text'), /fenêtre d'Android/);
+    await page.evaluate(() => window.updateState('error', 'Téléchargement raté'));
+    await eventually(async () => (await text('#error')) === 'Téléchargement raté', 'erreur affichée');
   });
 
   await step('aucune erreur dans la page', async () => {

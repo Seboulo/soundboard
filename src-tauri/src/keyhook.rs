@@ -8,12 +8,18 @@
 //! touche est enfoncée, sans toucher au jeu, sans bloquer la touche et sans
 //! simuler de frappe.
 //!
+//! Option « Dans un jeu, laisser les touches au jeu » : quand un jeu est
+//! devant, les raccourcis Windows sont retirés (ils gardent la touche pour
+//! eux) et le crochet ne lance rien. La touche marche alors dans le jeu, sans
+//! son. Hors du jeu, tout remarche comme avant.
+//!
 //! Les deux voies peuvent voir la même pression. Le crochet la voit toujours
 //! en premier (Windows l'appelle avant de reconnaître le raccourci) : il note
 //! l'heure, et `seen_by_hook` fait ignorer le doublon de l'autre voie.
 
 use crate::LockExt;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -163,6 +169,18 @@ pub fn seen_by_hook(id: u32) -> bool {
 }
 
 static BINDINGS: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
+/// Option « Dans un jeu, laisser les touches au jeu ».
+static FREE_IN_GAMES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_free_in_games(on: bool) {
+    FREE_IN_GAMES.store(on, Ordering::Relaxed);
+}
+
+/// Les raccourcis se taisent en ce moment : l'option est allumée et un jeu
+/// est devant.
+pub fn silenced_by_game() -> bool {
+    FREE_IN_GAMES.load(Ordering::Relaxed) && crate::elevated::foreground_game()
+}
 
 /// Remplace les combinaisons surveillées par le crochet.
 pub fn set_bindings(list: Vec<Binding>) {
@@ -304,6 +322,10 @@ mod win {
         // Le son se lance hors du crochet : Windows retire un crochet trop lent.
         std::thread::spawn(move || {
             for id in rx {
+                // Un jeu est devant et l'option lui laisse la touche.
+                if super::silenced_by_game() {
+                    continue;
+                }
                 // Un plantage pendant un son ne doit pas couper les raccourcis
                 // en jeu pour le reste de la session.
                 let _ = crate::survive(|| on_press(id));
