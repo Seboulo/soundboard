@@ -932,11 +932,29 @@ fn watch_devices(app: AppHandle) {
     });
 }
 
+/// Option « Dans un jeu, laisser les touches au jeu » : retire les
+/// raccourcis Windows quand un jeu passe devant, et les remet quand il s'en
+/// va. Ne regarde que si l'option est allumée.
+fn watch_game_keys(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut was = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = keyhook::silenced_by_game();
+            if now != was {
+                was = now;
+                let _ = survive(|| register_hotkeys(&app));
+            }
+        }
+    });
+}
+
 /// Un jeu en administrateur au premier plan : Windows y bloque les
 /// raccourcis de la soundboard (voir `elevated`). Signalé une fois par jeu.
 fn watch_elevated_game(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() {
+    // Avec « laisser les touches au jeu », les raccourcis s'y taisent exprès.
+    if state.hotkeys.lock_ok().is_empty() || elevated::self_elevated() || state.config.lock_ok().settings.keys_free_in_games {
         return;
     }
     let Some(game) = elevated::foreground_elevated_game() else { return };
@@ -981,6 +999,9 @@ fn prepare_sounds(state: &AppState, config: &Config) {
 }
 
 fn register_hotkeys(app: &AppHandle) {
+    // Appelé de plusieurs fils (réglages, surveillance des jeux…) : un à la fois.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock_ok();
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
     prepare_sounds(&state, &config);
@@ -1013,6 +1034,10 @@ fn register_hotkeys(app: &AppHandle) {
         }
     }
 
+    // Un jeu devant et l'option allumée : pas de raccourci Windows, qui
+    // garderait la touche pour lui. `watch_game_keys` les remet après le jeu.
+    keyhook::set_free_in_games(config.settings.keys_free_in_games);
+    let in_game = keyhook::silenced_by_game();
     let mut map = HashMap::new();
     let mut bindings = Vec::new();
     let mut errors = Vec::new();
@@ -1028,7 +1053,8 @@ fn register_hotkeys(app: &AppHandle) {
             errors.push(format!("« {hotkey} » ({label}) est utilisé deux fois"));
             continue;
         }
-        match gs.register(shortcut) {
+        let registered = if in_game { Ok(()) } else { gs.register(shortcut) };
+        match registered {
             Ok(()) => {
                 let binding = keyhook::binding(&shortcut);
                 let action = match action {
@@ -3938,6 +3964,7 @@ pub fn run() {
             let handle = app.handle().clone();
             keyhook::start(move |id| on_hotkey(&handle, id));
             watch_schedule(app.handle().clone());
+            watch_game_keys(app.handle().clone());
             register_hotkeys(app.handle());
             // Ouvrir le casque, le câble et le micro (et charger le
             // débruiteur) prend du temps : la fenêtre s'affiche sans attendre.

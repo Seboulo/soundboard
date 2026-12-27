@@ -405,6 +405,9 @@ pub struct Settings {
     pub app_share_hotkey: Option<String>,
     /// Le rappel (usage personnel, Discord compresse le son) a été montré.
     pub app_share_notice_seen: bool,
+    /// Quand un jeu en plein écran est devant, les raccourcis ne lancent
+    /// rien et laissent la touche au jeu.
+    pub keys_free_in_games: bool,
     /// Son joué tout seul quand tu rejoins un salon vocal Discord (id du son).
     pub arrival_sound: Option<String>,
     /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
@@ -533,6 +536,7 @@ impl Default for Settings {
             // Pas Ctrl+Maj+M : c'est « Couper le micro » dans Discord.
             app_share_hotkey: Some("Ctrl+Alt+KeyM".into()),
             app_share_notice_seen: false,
+            keys_free_in_games: false,
             arrival_sound: None,
             magic_words: false,
             duck_enabled: false,
