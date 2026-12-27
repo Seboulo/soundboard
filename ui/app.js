@@ -117,6 +117,7 @@ const SETTING_LABELS = {
   random_hotkey: "Son au hasard",
   replay_hotkey: "Rejouer 30 s",
   bleep_hotkey: "Bip de censure",
+  app_share_hotkey: "Couper le partage d'une appli",
 };
 
 function blocksTyping(e, quiet = false) {
@@ -2791,6 +2792,7 @@ const SETTING_WORDS = {
   voice_gate: "gate silence couper",
   stop_hotkey: "stop pause couper les sons",
   bleep_hotkey: "biper gros mot",
+  app_share_hotkey: "spotify musique partager appli couper",
   room_accept: "salon amis autoriser",
   clips_mode: "vidéo image gif meme",
   phone_enabled: "télécommande android qr code wifi mobile",
@@ -3055,6 +3057,7 @@ dlgSettings.addEventListener("close", () => {
     giphy_key: f.giphy_key.value.trim() || null,
     replay_hotkey: f.replay_hotkey.dataset.hotkey || null,
     bleep_hotkey: f.bleep_hotkey.dataset.hotkey || null,
+    app_share_hotkey: f.app_share_hotkey.dataset.hotkey || null,
     arrival_sound: f.arrival_sound.value || null,
     magic_words: f.magic_words.checked,
     replay_enabled: f.replay_enabled.checked,
@@ -6869,10 +6872,219 @@ function newsAfterUpdate() {
 
 $('[data-action="news"]', dlgSettings).addEventListener("click", () => showNews(state.version, false));
 
+// ---------- Partager une appli (Spotify…) ----------
+// Le son d'une seule appli part dans Discord, sur sa propre voie. Coupé à
+// chaque démarrage ; le volume et la baisse automatique sont gardés.
+
+const sharePill = $("#share-pill");
+const shareStop = $("#share-stop");
+const sharePop = $("#share-pop");
+let share = { active: false, state: "off", app: null, exe: null, message: null, level: 0 };
+/** null : liste en cours de lecture ; texte : erreur ; tableau : les applis. */
+let shareApps = null;
+let sharePick = null;
+let shareRefresh = null;
+let shareTuneTimer = null;
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+
+function renderSharePill() {
+  const live = share.active && share.state === "live";
+  sharePill.classList.toggle("live", live);
+  sharePill.classList.toggle("wait", share.active && !live);
+  shareStop.hidden = !share.active;
+  const text = !share.active ? "Partager une appli" : live ? `En direct · ${share.app}` : share.message || `En attente de ${share.app}`;
+  const icon = live ? el("span", { className: "live-dot" }) : svgIcon(share.active ? "clock" : "volume");
+  sharePill.replaceChildren(icon, el("span", { className: "pill-text" }, text));
+  sharePill.title = share.active
+    ? `${share.app} part dans le salon Discord. Clique pour le volume ; ✕ pour couper.`
+    : "Partager le son d'une appli (Spotify…) dans le salon Discord";
+}
+
+function placeSharePop() {
+  const r = sharePill.closest(".share-wrap").getBoundingClientRect();
+  const side = $(".sidebar").getBoundingClientRect();
+  sharePop.style.left = `${Math.round(side.right + 8)}px`;
+  sharePop.style.bottom = `${Math.max(8, Math.round(innerHeight - r.bottom))}px`;
+}
+
+function shareDuckText() {
+  const s = state.config.settings;
+  return `−${Math.round(s.app_share_duck_db ?? 12)} dB, descend en ${s.app_share_attack_ms ?? 100} ms, remonte en ${s.app_share_release_ms ?? 600} ms`;
+}
+
+function tuneShare(patch) {
+  Object.assign(state.config.settings, Object.fromEntries(Object.entries(patch).map(([k, v]) => [k === "volume" ? "app_share_volume" : "app_share_" + k, v])));
+  return call("app_share_tune", { tune: patch });
+}
+
+function renderSharePop() {
+  if (sharePop.hidden) return;
+  const s = state.config.settings;
+  if (share.active) {
+    const live = share.state === "live";
+    const head = el("div", { className: "share-head" }, live ? el("span", { className: "live-dot" }) : svgIcon("clock"),
+      el("h3", {}, live ? `En direct dans Discord : ${share.app}` : share.message || `En attente de ${share.app}`));
+    const vol = Math.round((s.app_share_volume ?? 0.6) * 100);
+    const out = el("span", { className: "share-val" }, `${vol} %`);
+    const range = el("input", { type: "range", id: "share-volume", min: 0, max: 100, value: vol });
+    range.addEventListener("input", () => {
+      out.textContent = `${range.value} %`;
+      clearTimeout(shareTuneTimer);
+      shareTuneTimer = setTimeout(() => tuneShare({ volume: Number(range.value) / 100 }), 40);
+    });
+    const volRow = el("div", { className: "share-vol" }, el("label", { htmlFor: "share-volume" }, el("span", {}, "Volume de la musique"), out), range);
+    const meter = el("div", { className: "share-meter", title: "Niveau envoyé dans Discord" }, el("span", { id: "share-level" }));
+    const check = (id, on, title, small, key) => {
+      const box = el("input", { type: "checkbox", id, checked: !!on });
+      box.addEventListener("change", () => tuneShare({ [key]: box.checked }));
+      return el("label", { className: "share-opt" }, box, el("span", {}, el("b", {}, title), small ? el("small", {}, small) : ""));
+    };
+    const hk = s.app_share_hotkey;
+    const hint = el("p", { className: "share-hint" },
+      ...(hk ? ["Couper tout de suite : ", el("kbd", {}, hotkeyLabel(hk)), " · coupé à chaque démarrage"] : ["Coupé à chaque démarrage. Un raccourci pour couper se choisit dans Réglages → Raccourcis."]));
+    const stop = el("button", { type: "button", className: "danger share-go" }, "Arrêter le partage");
+    stop.addEventListener("click", stopShare);
+    sharePop.replaceChildren(head, volRow,
+      el("div", { className: "share-meter-row" }, el("span", {}, "Niveau envoyé"), meter),
+      check("share-duck-voice", s.app_share_duck_voice ?? true, "Baisser quand je parle", shareDuckText(), "duck_voice"),
+      check("share-duck-sound", s.app_share_duck_sound, "Baisser aussi pendant un son", "", "duck_sound"),
+      hint, stop);
+    updateShareLevel();
+    return;
+  }
+  const list = el("div", { className: "share-list", role: "listbox", ariaLabel: "Applis qui ont du son" });
+  if (shareApps === null) list.append(el("p", { className: "empty-note" }, "Recherche des applis qui ont du son…"));
+  else if (typeof shareApps === "string") list.append(el("p", { className: "share-error" }, shareApps));
+  else if (!shareApps.length) list.append(el("p", { className: "empty-note" }, "Aucune appli ne joue de son. Lance ta musique : elle apparaîtra ici."));
+  else {
+    if (!shareApps.some((a) => a.exe === sharePick)) sharePick = (shareApps.find((a) => a.playing) ?? shareApps[0]).exe;
+    for (const a of shareApps) {
+      const b = el("button", { type: "button", className: "share-app" + (a.exe === sharePick ? " on" : ""), role: "option" },
+        el("span", { className: "share-app-txt" }, el("b", {}, a.name), el("small", {}, a.playing ? "Joue du son" : "Muette pour l'instant")),
+        el("span", { className: "share-bar" }, el("span", { style: `width:${Math.round(Math.min(1, a.level * 1.4) * 100)}%` })));
+      b.setAttribute("aria-selected", String(a.exe === sharePick));
+      b.addEventListener("click", () => { sharePick = a.exe; renderSharePop(); });
+      b.addEventListener("dblclick", startShare);
+      list.append(b);
+    }
+  }
+  const ok = Array.isArray(shareApps) && shareApps.length > 0;
+  const go = el("button", { type: "button", className: "primary share-go", disabled: !ok }, "Lancer le partage");
+  go.addEventListener("click", startShare);
+  sharePop.replaceChildren(
+    el("div", {}, el("h3", {}, "Partager une appli"), el("p", { className: "share-sub" }, "Seule l'appli choisie part dans Discord. Tu continues de l'entendre comme d'habitude.")),
+    list,
+    el("p", { className: "share-hint" }, "Discord et la soundboard ne sont jamais proposés (écho)."),
+    ...(s.app_share_notice_seen || typeof shareApps === "string" ? [] : [el("p", { className: "share-notice" },
+      "Première fois : les conditions de Spotify réservent l'écoute à un usage personnel, partage seulement si tu en as le droit. Discord compresse le son : la qualité sera celle d'un appel. Rien n'est enregistré.")]),
+    go,
+  );
+}
+
+function updateShareLevel() {
+  const bar = $("#share-level");
+  if (bar) bar.style.width = `${Math.round(Math.min(1, share.level * 1.4) * 100)}%`;
+}
+
+const shareKey = (apps) => (Array.isArray(apps) ? apps.map((a) => `${a.exe}:${a.playing}`).join("|") : String(apps));
+
+async function loadShareApps() {
+  const before = shareKey(shareApps);
+  try {
+    shareApps = await invoke("app_share_apps");
+  } catch (e) {
+    shareApps = String(e);
+    clearInterval(shareRefresh);
+  }
+  if (share.active) return;
+  // Même liste : seulement les niveaux (le focus et le choix restent en place).
+  const bars = sharePop.querySelectorAll(".share-bar span");
+  if (before === shareKey(shareApps) && bars.length === shareApps.length) {
+    shareApps.forEach((a, i) => (bars[i].style.width = `${Math.round(Math.min(1, a.level * 1.4) * 100)}%`));
+    return;
+  }
+  const hadFocus = sharePop.contains(document.activeElement);
+  renderSharePop();
+  if (hadFocus) (sharePop.querySelector(".share-app.on") ?? sharePop).focus();
+}
+
+function setSharePop(open) {
+  sharePop.hidden = !open;
+  sharePill.setAttribute("aria-expanded", String(open));
+  clearInterval(shareRefresh);
+  invoke("app_share_meter", { on: open && share.active }).catch(() => {});
+  if (!open) return;
+  placeSharePop();
+  if (!share.active) {
+    shareApps = null;
+    loadShareApps();
+    shareRefresh = setInterval(loadShareApps, 1500);
+  }
+  renderSharePop();
+  (sharePop.querySelector("button:not([disabled]), input") ?? sharePop).focus();
+}
+
+async function startShare() {
+  const a = Array.isArray(shareApps) && shareApps.find((x) => x.exe === sharePick);
+  if (!a) return;
+  try {
+    share = await invoke("app_share_start", { exe: a.exe, pid: a.pid });
+  } catch (e) {
+    toast(String(e), true);
+    return;
+  }
+  state.config.settings.app_share_notice_seen = true;
+  clearInterval(shareRefresh);
+  renderSharePill();
+  invoke("app_share_meter", { on: !sharePop.hidden }).catch(() => {});
+  renderSharePop();
+  toast(`${share.app} part maintenant dans le salon Discord`);
+}
+
+function stopShare() {
+  if (!share.active) return;
+  invoke("app_share_stop").catch(() => {});
+  const name = share.app;
+  share = { active: false, state: "off", app: null, exe: null, message: null, level: 0 };
+  renderSharePill();
+  setSharePop(false);
+  toast(`Partage de ${name} coupé`);
+}
+
+sharePill.addEventListener("click", () => setSharePop(sharePop.hidden));
+shareStop.addEventListener("click", stopShare);
+document.addEventListener("pointerdown", (e) => {
+  if (!sharePop.hidden && !e.target.closest("#share-pop, .share-wrap")) setSharePop(false);
+});
+sharePop.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.stopPropagation();
+    setSharePop(false);
+    sharePill.focus();
+  }
+});
+addEventListener("resize", () => sharePop.hidden || placeSharePop());
+listen("app-share", ({ payload }) => {
+  const was = share;
+  share = payload;
+  if (was.active && !share.active) setSharePop(false);
+  if (was.state !== share.state || was.app !== share.app || was.message !== share.message) {
+    renderSharePill();
+    renderSharePop();
+  } else updateShareLevel();
+});
+
 // ---------- Démarrage ----------
 
 (async () => {
   render(await invoke("get_state"));
+  share = await invoke("app_share_status").catch(() => share);
+  renderSharePill();
   if (!state.config.settings.setup_done) openWizard();
   newsAfterUpdate();
   migratePlayCounts();

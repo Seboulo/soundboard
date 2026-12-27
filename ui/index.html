@@ -61,6 +61,10 @@
     <div class="side-foot">
       <button id="cable-status" class="pill" type="button" title="État du câble virtuel"></button>
       <button id="mic-toggle" class="pill" type="button" hidden></button>
+      <div class="share-wrap">
+        <button id="share-pill" class="pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-pop" title="Partager le son d'une appli (Spotify…) dans le salon Discord"><svg class="ico"><use href="#i-volume"/></svg><span class="pill-text">Partager une appli</span></button>
+        <button id="share-stop" type="button" class="share-x" hidden aria-label="Couper le partage tout de suite" title="Couper le partage tout de suite"><svg class="ico"><use href="#i-x"/></svg></button>
+      </div>
       <div class="room-wrap" hidden>
       <button id="room-pill" class="pill" type="button" aria-haspopup="menu" aria-expanded="false" title="Salon entre potes : choisis chez qui tes sons sont joués"></button>
       <div id="room-menu" class="menu" role="menu" hidden></div>
@@ -68,6 +72,7 @@
       <button id="dnd-toggle" class="pill" type="button" aria-pressed="false" hidden></button>
     </div>
   </aside>
+  <section id="share-pop" class="share-pop" role="dialog" aria-label="Partager une appli" tabindex="-1" hidden></section>
   <div class="app-main">
   <header class="topbar">
     <div class="view-toggle" role="group" aria-label="Affichage">
@@ -650,6 +655,7 @@
           <label class="set-row"><span class="txt"><b>Son au hasard</b></span><input name="random_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Rejouer les 30 dernières secondes</b><small>Crée un son de ce qui vient de se dire.</small></span><input name="replay_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           <label class="set-row"><span class="txt"><b>Bip de censure</b><small>Tant que tu tiens la touche, ta voix est remplacée par un bip dans Discord.</small></span><input name="bleep_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
+          <label class="set-row"><span class="txt"><b>Couper le partage d'une appli</b><small>Actif seulement pendant un partage (Spotify…).</small></span><input name="app_share_hotkey" class="hotkey" readonly placeholder="Clique puis appuie sur une touche"></label>
           </div>
           <p class="hint">Les raccourcis de chaque son se règlent dans sa fiche (✎ sur le son). Retour arrière efface un raccourci.</p>
           <h3>Dans la fenêtre</h3>
