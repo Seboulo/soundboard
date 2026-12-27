@@ -1305,7 +1305,7 @@ impl Engine {
             level: 0.0,
             opened_at: Instant::now(),
         });
-        if let Err(e) = self.share_open() {
+        if let Err(e) = self.share_open(true) {
             self.share_stop();
             return Err(e);
         }
@@ -1313,7 +1313,8 @@ impl Engine {
     }
 
     /// Ouvre la voie « Musique » et la capture de l'appli du partage.
-    fn share_open(&mut self) -> Result<(), String> {
+    /// `wait` : seulement quand tu cliques (voir `appshare::start`).
+    fn share_open(&mut self, wait: bool) -> Result<(), String> {
         let virt = self.virt.as_ref().ok_or("pas de câble virtuel")?;
         let rate = virt.rate();
         let level = self.share_level();
@@ -1322,7 +1323,7 @@ impl Engine {
         let pid = share.pid.ok_or("appli fermée")?;
         let buffer: SampleBuffer = Arc::new(Mutex::new(VecDeque::with_capacity(rate as usize)));
         let max_len = (rate as f64 * SHARE_MAX.as_secs_f64()) as usize * 2;
-        let capture = crate::appshare::start(pid, rate, buffer.clone(), max_len)?;
+        let capture = crate::appshare::start(pid, rate, buffer.clone(), max_len, wait)?;
         // En stéréo jusqu'au câble ; la lecture rattrape la petite dérive
         // entre l'horloge de ton casque et celle du câble, comme le micro.
         let source = MicSource::with_counter(buffer, 2, rate, &crate::appshare::UNDERRUNS);
@@ -1330,9 +1331,12 @@ impl Engine {
             v.stop();
         }
         share.voice = Some(virt.bus.add_share(Box::new(source), level, tuning));
+        // Une reprise reste « Reconnexion… » jusqu'à ce que Windows ait ouvert.
+        if capture.is_ready() {
+            share.state = "live";
+            share.message = None;
+        }
         share.capture = Some(capture);
-        share.state = "live";
-        share.message = None;
         share.opened_at = Instant::now();
         Ok(())
     }
@@ -1352,6 +1356,11 @@ impl Engine {
         let Some(share) = self.share.as_mut() else { return };
         if let Some(capture) = &share.capture {
             share.level = share.level.max(capture.peak.take());
+            if share.state != "live" && capture.is_ready() {
+                share.state = "live";
+                share.message = None;
+                journal_share(&format!("partage de {} repris", share.name));
+            }
             if let Some(end) = capture.ended() {
                 share.capture = None;
                 if let Some(v) = share.voice.take() {
@@ -1410,14 +1419,16 @@ impl Engine {
             Some(pid) => {
                 share.pid = Some(pid);
                 let wait = share.wait;
-                if let Err(e) = self.share_open() {
+                if share.state != "reconnecting" {
+                    share.state = "reconnecting";
+                    share.message = Some("Reconnexion…".into());
+                }
+                if let Err(e) = self.share_open(false) {
                     let Some(share) = self.share.as_mut() else { return };
                     share.state = "error";
                     share.message = Some(e);
                     share.wait = if wait.is_zero() { REOPEN_FIRST_WAIT } else { (wait * 2).min(REOPEN_MAX_WAIT) };
                     share.retry_at = now + share.wait;
-                } else if let Some(share) = self.share.as_mut() {
-                    journal_share(&format!("partage de {} repris", share.name));
                 }
             }
         }

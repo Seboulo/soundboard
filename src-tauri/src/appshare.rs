@@ -341,6 +341,9 @@ pub enum CaptureEnd {
 pub struct Capture {
     stop: Arc<AtomicBool>,
     end: Arc<Mutex<Option<CaptureEnd>>>,
+    /// Windows a ouvert la capture (sinon, elle est encore en route).
+    ready: Arc<AtomicBool>,
+    asked: std::time::Instant,
     pub peak: Arc<Peak>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -348,7 +351,17 @@ pub struct Capture {
 impl Capture {
     /// Fin de la capture, si elle s'est arrêtée d'elle-même.
     pub fn ended(&self) -> Option<CaptureEnd> {
-        self.end.lock().ok().and_then(|e| e.clone())
+        let end = self.end.lock().ok().and_then(|e| e.clone());
+        if end.is_none() && !self.is_ready() && self.asked.elapsed() >= OPEN_TIMEOUT {
+            self.stop.store(true, Ordering::Relaxed);
+            return Some(CaptureEnd::Failed(NO_ANSWER.into()));
+        }
+        end
+    }
+
+    /// La capture est ouverte et envoie le son.
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Relaxed)
     }
 }
 
@@ -380,15 +393,24 @@ pub fn locate(exe: &str, pid_hint: Option<u32>) -> Option<u32> {
     find_root(exe, &sessions, &procs, me)
 }
 
+/// Windows a ce temps pour ouvrir une capture.
+const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const NO_ANSWER: &str = "Windows ne répond pas pour capter cette appli";
+
 /// Lance la capture de `pid` (et de ses sous-processus), en stéréo à `rate`
 /// Hz : Windows convertit lui-même à la fréquence du câble.
-pub fn start(pid: u32, rate: u32, sink: Arc<Mutex<VecDeque<f32>>>, max_len: usize) -> Result<Capture, String> {
+///
+/// Avec `wait`, attend que Windows l'ait ouverte (au plus 3 s) pour dire
+/// tout de suite ce qui cloche. Sans, rend la main aussitôt : les reprises
+/// automatiques ne retiennent jamais le fil audio (sons, raccourcis).
+pub fn start(pid: u32, rate: u32, sink: Arc<Mutex<VecDeque<f32>>>, max_len: usize, wait: bool) -> Result<Capture, String> {
     win::supported()?;
     let stop = Arc::new(AtomicBool::new(false));
     let end = Arc::new(Mutex::new(None));
     let peak = Arc::new(Peak::default());
+    let ready = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (stop2, end2, peak2) = (stop.clone(), end.clone(), peak.clone());
+    let (stop2, end2, peak2, ready2) = (stop.clone(), end.clone(), peak.clone(), ready.clone());
     let thread = std::thread::Builder::new()
         .name("partage-appli".into())
         .spawn(move || {
@@ -397,6 +419,7 @@ pub fn start(pid: u32, rate: u32, sink: Arc<Mutex<VecDeque<f32>>>, max_len: usiz
             // capture « vivante » qui n'envoie plus rien : elle est rouverte.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 win::capture(pid, rate, &sink, max_len, &stop2, &peak2, |r| {
+                    ready2.store(r.is_ok(), Ordering::Relaxed);
                     let _ = ready_tx.send(r);
                 })
             }))
@@ -408,13 +431,14 @@ pub fn start(pid: u32, rate: u32, sink: Arc<Mutex<VecDeque<f32>>>, max_len: usiz
             }
         })
         .map_err(|e| e.to_string())?;
-    match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {
-        Ok(Ok(())) => Ok(Capture { stop, end, peak, thread: Some(thread) }),
+    let capture = Capture { stop, end, peak, ready, asked: std::time::Instant::now(), thread: Some(thread) };
+    if !wait {
+        return Ok(capture);
+    }
+    match ready_rx.recv_timeout(OPEN_TIMEOUT) {
+        Ok(Ok(())) => Ok(capture),
         Ok(Err(e)) => Err(e),
-        Err(_) => {
-            stop.store(true, Ordering::Relaxed);
-            Err("Windows ne répond pas pour capter cette appli".into())
-        }
+        Err(_) => Err(NO_ANSWER.into()),
     }
 }
 
