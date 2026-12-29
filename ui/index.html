@@ -59,8 +59,6 @@
       <button id="btn-new-tab" type="button" class="tab tab-add" title="Créer un onglet pour ranger tes sons"><svg class="ico"><use href="#i-plus"/></svg><span class="tab-name">Nouvel onglet</span></button>
     </nav>
     <div class="side-foot">
-      <button id="cable-status" class="pill" type="button" title="État du câble virtuel"></button>
-      <button id="mic-toggle" class="pill" type="button" hidden></button>
       <div class="share-wrap">
         <button id="share-pill" class="pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-pop" title="Partager le son d'une appli (Spotify…) dans le salon Discord"><svg class="ico"><use href="#i-volume"/></svg><span class="pill-text">Partager une appli</span></button>
         <button id="share-stop" type="button" class="share-x" hidden aria-label="Couper le partage tout de suite" title="Couper le partage tout de suite"><svg class="ico"><use href="#i-x"/></svg></button>
@@ -82,7 +80,6 @@
     <button id="btn-random" type="button" title="Jouer un son au hasard de cet onglet"><svg class="ico"><use href="#i-shuffle"/></svg><span class="lbl">Au hasard</span></button>
     <button id="surprise-toggle" type="button" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
     <button id="schedule-pill" type="button" class="on" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span class="lbl"></span></button>
-    <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Stop</span></button>
     <div class="spacer"></div>
     <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
     <button id="btn-online" type="button" title="Chercher des sons sur internet"><svg class="ico"><use href="#i-globe"/></svg><span class="lbl">En ligne</span></button>
@@ -346,7 +343,15 @@
   <div id="drop-overlay" class="drop-overlay" hidden><p>Lâche tes fichiers pour les ajouter</p></div>
   <div id="toast" class="toast" hidden></div>
   <!-- Sons en cours : temps restant et ✕ pour en arrêter un seul, quel que soit l'onglet ouvert. -->
-  <div id="now-bar" class="now-bar" role="group" aria-label="Sons en cours" hidden></div>
+  <footer id="transport" class="transport" aria-label="Lecture">
+    <div class="tp-now" aria-live="off"><div class="tp-l1"><b id="tp-name">Rien ne joue</b><span id="tp-left" class="tp-left">Clique un son ou appuie sur son raccourci</span></div><div class="tp-prog"><i id="tp-bar"></i></div></div>
+    <button id="btn-stop" type="button" class="tp-stop" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Tout arrêter</span><kbd>Échap</kbd></button>
+    <div id="now-bar" class="now-bar" role="group" aria-label="Autres sons en cours" hidden></div>
+    <div class="spacer"></div>
+    <label class="tp-vol" title="Volume des sons dans Discord"><svg class="ico"><use href="#i-volume"/></svg><span class="tp-vol-lbl">Volume</span><input id="tp-volume" type="range" min="0" max="1.5" step="0.05" aria-label="Volume des sons dans Discord"><b id="tp-volume-val">100 %</b></label>
+    <button id="mic-toggle" class="pill" type="button" hidden></button>
+    <button id="cable-status" class="pill" type="button" title="État du câble virtuel"></button>
+  </footer>
 
   <!-- Ajout d'un son par lien : avancement et ✕ pour annuler. Dans la
        fenêtre « Ajouter » quand elle est ouverte, sinon en bas de l'écran. -->

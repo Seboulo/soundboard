@@ -230,19 +230,25 @@ function fakeApp() {
       assert.strictEqual(await p.isVisible('#now-bar'), false, 'pas de clignotement au départ');
       await play([{ id: 'a', elapsed_ms: 700, duration_ms: 900, looping: false }, { id: '__preview', elapsed_ms: 900, duration_ms: 9000, looping: false }]);
       assert.strictEqual(await p.isVisible('#now-bar'), false, 'ni son très court, ni pré-écoute');
+      // La barre de lecture montre quand même le son très court, avec son temps restant.
+      assert.match(await p.textContent('#tp-name'), /Bruh/);
+      assert.match(await p.textContent('#tp-left'), /reste 0:01/);
       await p.evaluate(() => window.app.emit('room-played', ['Max', 'Klaxon', 'salon-1']));
       await play([{ id: 'e', elapsed_ms: 12000, duration_ms: 95000, looping: false }, { id: 'b', elapsed_ms: 10, duration_ms: 4000, looping: true }, { id: 'salon-1', elapsed_ms: 900, duration_ms: null, looping: false }]);
+      // Le dernier lancé (Airhorn) est dans la barre de lecture, les autres en étiquettes.
+      assert.match(await p.textContent('#tp-name'), /Airhorn/);
+      assert.match(await p.textContent('#tp-left'), /en boucle · 2 autres en cours/);
       const chips = await p.$$eval('.now-chip', (l) => l.map((c) => c.textContent));
-      assert.strictEqual(chips.length, 3);
+      assert.strictEqual(chips.length, 2);
       assert.match(chips[0], /Musique calme1:23/);
-      assert.match(chips[1], /Airhornen boucle/);
-      assert.match(chips[2], /Klaxon \(Max\)/);
+      assert.match(chips[1], /Klaxon \(Max\)/);
       await p.click('.tab:has-text("Jeux")');
       await shot('en-cours');
-      await p.click('.now-chip:has-text("Airhorn") button');
-      assert.deepStrictEqual(await calls('stop_sound'), [{ id: 'b' }]);
+      await p.click('.now-chip:has-text("Musique calme") button');
+      assert.deepStrictEqual(await calls('stop_sound'), [{ id: 'e' }]);
       await play([]);
       assert.strictEqual(await p.isVisible('#now-bar'), false);
+      assert.match(await p.textContent('#tp-name'), /Rien ne joue/);
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».

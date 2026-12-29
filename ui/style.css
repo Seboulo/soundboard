@@ -2328,3 +2328,35 @@ dialog.searching .set-nav button.on { background: transparent; color: var(--mute
   --wave-off: #4a4e58; --wave-mask: rgba(22, 23, 27, .65);
   --shadow: 0 1px 2px rgba(0, 0, 0, .35); --shadow-lg: 0 12px 32px rgba(0, 0, 0, .5);
 }
+
+/* Barre de lecture fixe en bas : ce qui joue, temps restant, Stop, volume, micro, Discord. */
+.transport { position: fixed; left: var(--side-w); right: 0; bottom: 0; z-index: 7; height: 64px; display: flex; align-items: center; gap: 12px;
+  padding: 0 16px; background: var(--panel); border-top: 1px solid var(--border); }
+.transport .spacer { flex: 1; }
+.tp-now { width: 300px; flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tp-l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.tp-l1 b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 170px; }
+.tp-left { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.tp-prog { height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+.tp-prog i { display: block; height: 100%; width: 0; background: var(--accent-text); }
+body:not(.tp-on) .tp-l1 b { color: var(--muted); font-weight: 500; }
+#btn-stop.tp-stop { height: 40px; padding: 0 14px; gap: 8px; display: inline-flex; align-items: center; flex: none;
+  background: var(--panel-2); border: 1px dashed var(--border-strong); color: var(--muted); box-shadow: none; margin: 0; width: auto; }
+#btn-stop.tp-stop .lbl { display: inline; }
+#btn-stop.tp-stop kbd { font: 600 12px/1 inherit; padding: 3px 6px; border-radius: 5px; border: 1px solid currentColor; opacity: .8; }
+body.is-playing #btn-stop.tp-stop { background: var(--danger); border: 1px solid var(--danger); color: #fff; }
+body.is-playing #btn-stop.tp-stop:hover { background: color-mix(in srgb, var(--danger) 88%, #000); }
+.tp-vol { display: flex; align-items: center; gap: 8px; flex: none; }
+.tp-vol-lbl { font-size: 12px; color: var(--muted); }
+.tp-vol input { width: 110px; accent-color: var(--accent); }
+.tp-vol b { width: 44px; font-size: 14px; }
+.transport .pill { flex: none; height: 36px; width: auto; }
+main { padding-bottom: 80px; }
+body:has(.now-bar:not([hidden])) main { padding-bottom: 130px; }
+.toast, .import-bar:not(.inline) { bottom: 76px; }
+body:has(.now-bar:not([hidden])) .toast, body:has(.now-bar:not([hidden])) .import-bar:not(.inline) { bottom: 126px; }
+@media (max-width: 1200px) { .tp-vol-lbl, #btn-stop.tp-stop kbd { display: none; } .tp-now { width: 200px; } .tp-vol input { width: 80px; } .transport { gap: 8px; } }
+.transport .now-bar { bottom: 76px; }
+.send-bar { bottom: 64px; left: var(--side-w); z-index: 6; }
+body.send-mode main { padding-bottom: 140px; }
+.version { bottom: 72px; }

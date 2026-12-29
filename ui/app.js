@@ -269,6 +269,7 @@ function render(snapshot) {
   state = snapshot;
   renderStatus();
   renderMic();
+  renderVolume();
   renderSurprise();
   renderSchedule();
   renderRoom();
@@ -280,13 +281,30 @@ function render(snapshot) {
   fetchMissingImages();
 }
 
+// Volume des sons dans Discord, toujours sous la main dans la barre de lecture.
+const tpVolume = $("#tp-volume");
+const tpVolumeVal = $("#tp-volume-val");
+const volText = (v) => `${Math.round(v * 100)} %`;
+function renderVolume() {
+  if (document.activeElement === tpVolume) return;
+  const v = state.config.settings.master_volume ?? 1;
+  tpVolume.value = v;
+  tpVolumeVal.textContent = volText(v);
+}
+tpVolume.addEventListener("input", () => (tpVolumeVal.textContent = volText(Number(tpVolume.value))));
+tpVolume.addEventListener("change", () => {
+  const v = Number(tpVolume.value);
+  state.config.settings.master_volume = v;
+  invoke("set_discord_volume", { volume: v }).catch((e) => toast(String(e), true));
+});
+
 function renderMic() {
   const pill = $("#mic-toggle");
   const muted = state.mic_muted;
   pill.hidden = !state.config.settings.mic_enabled;
   // Neutre quand tout va bien, rouge seulement quand le micro est coupé.
   pill.className = "pill" + (muted ? " off" : "");
-  setPill(pill, muted ? "mic-off" : "mic", muted ? "Micro coupé" : "Micro");
+  setPill(pill, muted ? "mic-off" : "mic", muted ? "Micro coupé" : "Micro ouvert");
   const hk = hotkeyLabel(state.config.settings.mute_hotkey);
   pill.title = (muted ? "Rallumer ton micro" : "Couper ton micro (les sons passent toujours)") + (hk ? ` — ${hk}` : "");
 }
@@ -1205,9 +1223,39 @@ function nowName(id) {
   return `👥 ${friendTitles.get(id) ?? "Son d'un pote"}`;
 }
 
+// Barre de lecture : le dernier son lancé, même très court, avec son temps
+// restant. Les autres sons longs en cours gardent leur étiquette à côté.
+const tpName = $("#tp-name");
+const tpLeft = $("#tp-left");
+const tpBar = $("#tp-bar");
+let tpShown = { id: null, text: "", ratio: -1 };
+function renderTransport() {
+  const live = playing.filter((p) => p.id !== PREVIEW_ID);
+  const main = live.reduce((a, p) => (!a || p.elapsed_ms < a.elapsed_ms ? p : a), null);
+  if (!main) {
+    if (tpShown.id === null) return null;
+    tpShown = { id: null, text: "", ratio: -1 };
+    tpName.textContent = "Rien ne joue";
+    tpLeft.textContent = "Clique un son ou appuie sur son raccourci";
+    tpBar.style.width = "0";
+    document.body.classList.remove("tp-on");
+    return null;
+  }
+  document.body.classList.add("tp-on");
+  if (tpShown.id !== main.id) tpName.textContent = nowName(main.id);
+  const others = live.length - 1;
+  const text = (main.looping ? "en boucle" : main.duration_ms ? `reste ${formatDuration(Math.ceil(Math.max(0, main.duration_ms - main.elapsed_ms) / 1000) * 1000)}` : "en cours") + (others > 0 ? ` · ${others} autre${others > 1 ? "s" : ""} en cours` : "");
+  if (text !== tpShown.text) tpLeft.textContent = text;
+  const ratio = main.duration_ms ? Math.min(1, (main.looping ? main.elapsed_ms % main.duration_ms : main.elapsed_ms) / main.duration_ms) : 0;
+  if (Math.abs(ratio - tpShown.ratio) > 0.002) tpBar.style.width = `${(ratio * 100).toFixed(1)}%`;
+  tpShown = { id: main.id, text, ratio };
+  return main.id;
+}
+
 function renderNow() {
+  const mainId = renderTransport();
   const shown = playing.filter(
-    (p) => p.id !== PREVIEW_ID && (nowChips.has(p.id) || p.looping || (p.elapsed_ms >= NOW_AFTER_MS && !(p.duration_ms && p.duration_ms < NOW_MIN_MS))),
+    (p) => p.id !== PREVIEW_ID && p.id !== mainId && (nowChips.has(p.id) || p.looping || (p.elapsed_ms >= NOW_AFTER_MS && !(p.duration_ms && p.duration_ms < NOW_MIN_MS))),
   );
   const ids = new Set(shown.map((p) => p.id));
   for (const [id, chip] of nowChips) {
