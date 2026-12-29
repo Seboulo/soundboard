@@ -2360,3 +2360,16 @@ body:has(.now-bar:not([hidden])) .toast, body:has(.now-bar:not([hidden])) .impor
 .send-bar { bottom: 64px; left: var(--side-w); z-index: 6; }
 body.send-mode main { padding-bottom: 140px; }
 .version { bottom: 72px; }
+
+/* Liste (bibliothèque) : lignes plus serrées, colonnes Raccourci, Durée, Joué. */
+.pad .plays { display: none; }
+.grid.list .pad .plays, .list-head .plays { display: block; width: 64px; flex-shrink: 0; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; pointer-events: none; }
+.grid.list .pad { min-height: 46px; border-radius: 8px; }
+.grid.list .pad .icon { width: 32px; height: 32px; border-radius: 8px; }
+.grid.list .pad .icon.image :is(img, canvas) { border-radius: 8px; }
+.grid.list .pad .icon.emoji { font-size: 18px; }
+.list-head .title { padding-left: 46px; }
+.list-head { text-transform: none; letter-spacing: 0; font-weight: 600; }
+.grid.list .pad .key { width: 130px; } .list-head .key { width: 130px; }
+.grid.list .pad.playing { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+@media (max-width: 1400px) { #btn-stop.tp-stop kbd { display: none; } .tp-now { width: 240px; } }

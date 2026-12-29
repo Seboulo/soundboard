@@ -1372,9 +1372,15 @@ async function fetchMissingImages() {
 // ---------- Tri et affichage ----------
 
 let sortMode = "favorites";
-let viewMode = "grid";
+// Design 4 : la liste (bibliothèque) est l'affichage de base. Passé une
+// fois en liste à l'arrivée du nouveau design ; la grille reste au choix.
+let viewMode = "list";
 try {
   sortMode = localStorage.getItem("soundboard.sort") || sortMode;
+  if (!localStorage.getItem("soundboard.design4")) {
+    localStorage.setItem("soundboard.design4", "1");
+    localStorage.setItem("soundboard.view", "list");
+  }
   viewMode = localStorage.getItem("soundboard.view") || viewMode;
 } catch {}
 
@@ -1455,7 +1461,7 @@ applyView();
 function listHeader() {
   const head = document.createElement("div");
   head.className = "list-head";
-  for (const [cls, text] of [["num", "#"], ["title", "Titre"], ["key", "Raccourci"], ["dur", "Durée"], ["tools", ""]]) {
+  for (const [cls, text] of [["num", "#"], ["title", "Titre"], ["key", "Raccourci"], ["dur", "Durée"], ["plays", "Joué"], ["tools", ""]]) {
     const cell = document.createElement("span");
     cell.className = cls;
     cell.textContent = text;
@@ -1534,6 +1540,9 @@ function padElement(sound, index) {
   dur.className = "dur";
   const duration = playDuration(sound);
   dur.textContent = duration != null ? formatDuration(duration) : "";
+  const plays = document.createElement("span");
+  plays.className = "plays";
+  plays.textContent = sound.plays ? `${sound.plays} fois` : "jamais";
   const key = document.createElement("span");
   key.className = "key";
   if (sound.background || sound.looping) {
@@ -1569,7 +1578,7 @@ function padElement(sound, index) {
   fav.title = sound.favorite ? "Retirer des favoris" : "Épingler en haut (favori)";
   const progress = document.createElement("span");
   progress.className = "progress";
-  pad.append(num, eq, icon, label, key, dur, fav, edit, more, progress);
+  pad.append(num, eq, icon, label, key, dur, plays, fav, edit, more, progress);
 
   const missing = state.missing?.includes(sound.id);
   if (missing) {
