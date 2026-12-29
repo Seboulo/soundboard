@@ -2442,3 +2442,4 @@ body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margi
   body.has-detail .grid.list .pad, body.has-detail .list-head { gap: 10px; }
   body.has-detail .grid.list .pad .key, body.has-detail .list-head .key { width: 84px; }
 }
+.grid.list .pad.playing .key .add-key { display: none; }
