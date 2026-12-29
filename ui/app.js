@@ -3431,11 +3431,12 @@ new MutationObserver(() => labelIconButtons()).observe(document.body, { subtree:
 // « auto » suit le thème de Windows ; le choix est gardé sur ce PC.
 const THEMES = ["auto", "light", "dark"];
 const THEME_ICONS = { auto: "auto", light: "sun", dark: "moon" };
-const THEME_LABELS = { auto: "Thème : automatique (comme Windows)", light: "Thème : clair", dark: "Thème : nuit" };
+const THEME_LABELS = { auto: "Couleurs : comme Windows", light: "Couleurs : jour", dark: "Couleurs : nuit" };
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-let theme = "auto";
+// Nuit par défaut : c'est le mode de référence du design.
+let theme = "dark";
 try {
-  theme = THEMES.includes(localStorage.getItem("soundboard.theme")) ? localStorage.getItem("soundboard.theme") : "auto";
+  theme = THEMES.includes(localStorage.getItem("soundboard.theme")) ? localStorage.getItem("soundboard.theme") : "dark";
 } catch {}
 
 function applyTheme() {
@@ -3444,15 +3445,20 @@ function applyTheme() {
   const btn = $("#btn-theme");
   btn.replaceChildren(svgIcon(THEME_ICONS[theme]));
   btn.title = THEME_LABELS[theme] + " — clique pour changer";
+  $("#theme-select").value = theme;
   if (dlgSound.open) drawTrim();
 }
-darkQuery.addEventListener("change", applyTheme);
-$("#btn-theme").addEventListener("click", () => {
-  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+function setTheme(t) {
+  theme = t;
   try {
     localStorage.setItem("soundboard.theme", theme);
   } catch {}
   applyTheme();
+}
+$("#theme-select").addEventListener("change", (e) => setTheme(e.target.value));
+darkQuery.addEventListener("change", applyTheme);
+$("#btn-theme").addEventListener("click", () => {
+  setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
   toast(THEME_LABELS[theme]);
 });
 applyTheme();
