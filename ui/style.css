@@ -2388,7 +2388,7 @@ body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margi
   background: color-mix(in srgb, var(--c) 22%, var(--panel)); border: 1px solid color-mix(in srgb, var(--c) 40%, var(--border)); }
 .detail-icon .ico { width: 22px; height: 22px; }
 .detail-head h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
-.detail-head span { font-size: 12px; color: var(--muted); }
+.detail-head > div > span { font-size: 12px; color: var(--muted); }
 .detail button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 12px;
   border-radius: 8px; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text); font-size: 14px; cursor: pointer; }
 .detail button:hover { background: var(--panel); border-color: var(--text); }
@@ -2434,3 +2434,11 @@ body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margi
 .topbar .tb-sep { display: none; }
 @media (max-width: 1200px) { .topbar #btn-random .lbl, .topbar #btn-stats .lbl, .topbar #btn-online .lbl { display: none; } }
 @media (max-width: 1000px) { .tabbar .view-toggle .lbl { display: none; } }
+/* Fenêtre moyenne avec le panneau : le nom d'abord, la colonne Joué s'efface. */
+@media (max-width: 1320px) {
+  .detail { width: 264px; }
+  body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margin-right: 264px; }
+  body.has-detail .grid.list .pad .plays, body.has-detail .list-head .plays { display: none; }
+  body.has-detail .grid.list .pad, body.has-detail .list-head { gap: 10px; }
+  body.has-detail .grid.list .pad .key, body.has-detail .list-head .key { width: 84px; }
+}
