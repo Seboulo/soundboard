@@ -2376,12 +2376,12 @@ body.send-mode main { padding-bottom: 140px; }
 
 /* Panneau du son choisi, à droite de la liste. */
 .detail {
-  position: fixed; z-index: 4; right: 0; top: 0; bottom: 64px; width: 300px;
+  position: fixed; z-index: 4; right: 0; top: 57px; bottom: 64px; width: 300px;
   overflow-y: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 10px;
   background: var(--side); border-left: 1px solid var(--border);
 }
 .detail[hidden] { display: none; }
-body.has-detail .app-main { margin-right: 300px; }
+body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margin-right: 300px; }
 .detail-empty { margin: 40px 8px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .detail-head { display: flex; gap: 12px; align-items: center; margin-bottom: 4px; }
 .detail-icon { flex-shrink: 0; width: 48px; height: 48px; border-radius: 10px; display: grid; place-items: center; font-size: 22px;
@@ -2416,5 +2416,21 @@ body.has-detail .app-main { margin-right: 300px; }
 .grid.list .pad.picked:not(.playing) .name { color: var(--text); }
 @media (max-width: 1000px) {
   .detail { display: none !important; }
-  body.has-detail .app-main { margin-right: 0; }
+  body.has-detail .app-main > :not(.topbar, .detail, .transport, .version) { margin-right: 0; }
 }
+
+/* Barre du haut : chaque bouton dit ce qu'il fait. Couleurs : dans Réglages. */
+.topbar #btn-random .lbl, .topbar #surprise-toggle .lbl, .topbar #btn-online .lbl, .topbar #btn-add .lbl,
+.topbar #btn-stats .lbl, .topbar #btn-settings .lbl { display: inline; }
+.topbar #btn-random, .topbar #surprise-toggle, .topbar #btn-online, .topbar #btn-stats, .topbar #btn-settings {
+  width: auto; padding: 0 10px; gap: 6px; justify-content: center; font-size: 14px; }
+.topbar #btn-add { width: auto; padding: 0 14px; }
+.topbar #btn-theme { display: none; }
+.tabbar .view-toggle { display: inline-flex; height: 36px; padding: 2px; gap: 2px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); margin-right: 8px; }
+.tabbar .view-toggle button { width: auto; height: 30px; padding: 0 10px; gap: 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 14px; display: inline-flex; align-items: center; }
+.tabbar .view-toggle button:hover { color: var(--text); }
+.tabbar .view-toggle button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.topbar .search-box { min-width: 130px; flex: 0 1 260px; }
+.topbar .tb-sep { display: none; }
+@media (max-width: 1200px) { .topbar #btn-random .lbl, .topbar #btn-stats .lbl, .topbar #btn-online .lbl { display: none; } }
+@media (max-width: 1000px) { .tabbar .view-toggle .lbl { display: none; } }
