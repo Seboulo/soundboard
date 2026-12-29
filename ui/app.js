@@ -276,9 +276,125 @@ function render(snapshot) {
   renderWarnings();
   renderTabs();
   renderGrid();
+  renderDetail();
   if (dlgStats.open) renderStats();
   $("#version").textContent = `Soundboard v${state.version}`;
   fetchMissingImages();
+}
+
+// ---------- Panneau du son choisi (design 4, vue liste) ----------
+// Le dernier son cliqué (ou atteint au clavier) : tout ce qu'on règle sur un
+// son, sans ouvrir la fiche. La fiche complète reste derrière « Modifier le son… ».
+let detailId = null;
+const detailEl = $("#detail");
+function detailButton(icon, text, onClick, cls = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  if (cls) b.className = cls;
+  if (icon) b.append(svgIcon(icon));
+  const t = document.createElement("span");
+  t.textContent = text;
+  b.append(t);
+  b.addEventListener("click", onClick);
+  return b;
+}
+function selectDetail(id) {
+  if (detailId === id) return;
+  detailId = id;
+  renderDetail();
+}
+function renderDetail() {
+  const on = viewMode === "list" && !!state;
+  document.body.classList.toggle("has-detail", on);
+  detailEl.hidden = !on;
+  if (!on) return;
+  document.querySelectorAll("#grid .pad.picked").forEach((p) => p.classList.remove("picked"));
+  const sound = detailId && soundById(detailId);
+  detailEl.replaceChildren();
+  if (!sound) {
+    const p = document.createElement("p");
+    p.className = "detail-empty";
+    p.textContent = "Clique un son pour le jouer. Ses réglages s'affichent ici.";
+    detailEl.append(p);
+    return;
+  }
+  document.querySelector(`#grid .pad[data-id="${CSS.escape(sound.id)}"]`)?.classList.add("picked");
+  const head = document.createElement("div");
+  head.className = "detail-head";
+  const icon = document.createElement("span");
+  icon.className = "detail-icon";
+  icon.style.setProperty("--c", sound.color || "var(--accent)");
+  const emoji = sound.emoji || autoEmoji(sound.name);
+  if (emoji) icon.textContent = emoji;
+  else icon.append(svgIcon("note"));
+  const title = document.createElement("div");
+  const h = document.createElement("h2");
+  h.textContent = sound.name;
+  const sub = document.createElement("span");
+  const duration = playDuration(sound);
+  sub.textContent = [sound.category || "Sans onglet", duration != null ? formatDuration(duration) : null, sound.plays ? `joué ${sound.plays} fois` : "jamais joué"]
+    .filter(Boolean)
+    .join(" · ");
+  title.append(h, sub);
+  head.append(icon, title);
+
+  const isPlaying = playing.some((p) => p.id === sound.id);
+  const play = detailButton(isPlaying ? "stop" : "volume", isPlaying ? "Arrêter" : "Jouer dans Discord", () => playSound(sound.id), "detail-play " + (isPlaying ? "danger" : "primary"));
+  play.id = "detail-play";
+  const preview = detailButton("headphones", "Écouter dans mon casque", () =>
+    call("preview_sound", { id: sound.id, startMs: sound.start_ms, endMs: sound.end_ms ?? null, cuts: sound.cuts ?? [], volume: sound.volume, fx: sound.fx }),
+  );
+
+  const rows = document.createElement("div");
+  rows.className = "detail-rows";
+  const row = (label, ...content) => {
+    const r = document.createElement("div");
+    r.className = "detail-row";
+    const l = document.createElement("span");
+    l.className = "detail-label";
+    l.textContent = label;
+    r.append(l, ...content);
+    rows.append(r);
+    return r;
+  };
+  const key = document.createElement("kbd");
+  key.textContent = sound.hotkey ? hotkeyLabel(sound.hotkey) : "aucun";
+  if (!sound.hotkey) key.className = "none";
+  const keyBtn = detailButton(null, sound.hotkey ? "Changer" : "Choisir", () => captureHotkey(sound, keyBtn), "small");
+  row("Raccourci", key, keyBtn);
+  const fav = detailButton("star", sound.favorite ? "Favori" : "Mettre en favori", () => call("toggle_favorite", { id: sound.id }), "small fav-btn" + (sound.favorite ? " on" : ""));
+  fav.setAttribute("aria-pressed", String(!!sound.favorite));
+  row("Favori", fav);
+  const tab = document.createElement("select");
+  tab.setAttribute("aria-label", "Onglet");
+  const none = new Option("Sans onglet", "");
+  tab.append(none, ...categories().map((c) => new Option(c, c)));
+  tab.value = sound.category || "";
+  tab.addEventListener("change", () => call("update_sound", { sound: { ...sound, category: tab.value || null } }));
+  row("Onglet", tab);
+  const vol = volumeRow([sound]);
+  vol.classList.add("detail-volume");
+
+  const foot = document.createElement("div");
+  foot.className = "detail-foot";
+  const edit = detailButton("pencil", "Modifier le son…", () => openSoundDialog(sound));
+  const more = detailButton("more", "Plus…", () => openPadMenu(sound, more));
+  more.title = "Partager, programmer à une heure, jouer en arrivant dans Discord…";
+  const del = detailButton("trash", "Supprimer", () => deleteSound(sound), "danger-text");
+  foot.append(edit, more, del);
+  detailEl.append(head, play, preview, rows, vol, foot);
+}
+/** Seul le bouton Jouer / Arrêter suit la lecture, sans tout refaire. */
+function renderDetailPlaying() {
+  const b = $("#detail-play");
+  if (!b || !detailId) return;
+  const isPlaying = playing.some((p) => p.id === detailId);
+  if (b.classList.contains("danger") === isPlaying) return;
+  b.className = "detail-play " + (isPlaying ? "danger" : "primary");
+  b.replaceChildren(svgIcon(isPlaying ? "stop" : "volume"));
+  const t = document.createElement("span");
+  t.textContent = isPlaying ? "Arrêter" : "Jouer dans Discord";
+  b.append(t);
 }
 
 // Volume des sons dans Discord, toujours sous la main dans la barre de lecture.
@@ -1254,6 +1370,7 @@ function renderTransport() {
 
 function renderNow() {
   const mainId = renderTransport();
+  renderDetailPlaying();
   const shown = playing.filter(
     (p) => p.id !== PREVIEW_ID && p.id !== mainId && (nowChips.has(p.id) || p.looping || (p.elapsed_ms >= NOW_AFTER_MS && !(p.duration_ms && p.duration_ms < NOW_MIN_MS))),
   );
@@ -1454,6 +1571,7 @@ document.querySelectorAll(".view-toggle button").forEach((b) =>
     } catch {}
     applyView();
     renderGrid();
+    renderDetail();
   }),
 );
 applyView();
@@ -1608,6 +1726,7 @@ function padElement(sound, index) {
     if (edit.contains(e.target)) return openSoundDialog(sound);
     if (fav.contains(e.target)) return call("toggle_favorite", { id: sound.id });
     if (addKey?.contains(e.target)) return captureHotkey(sound, addKey);
+    selectDetail(sound.id);
     if (missing) return replaceSoundFile(sound);
     flash(sound.id);
     playSound(sound.id); // joue, ou arrête s'il est déjà en cours
@@ -1619,6 +1738,8 @@ function padElement(sound, index) {
   });
 
   pad.addEventListener("pointerdown", (e) => startReorder(e, pad, sound));
+  pad.addEventListener("focus", () => pad.matches(":focus-visible") && selectDetail(sound.id));
+  if (sound.id === detailId) pad.classList.add("picked");
   return pad;
 }
 
