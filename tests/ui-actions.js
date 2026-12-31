@@ -700,6 +700,29 @@ function fakeApp() {
       assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
       await shot('invitation');
     }),
+    test('23. une nouvelle photo de l\'état garde les tuiles qui n\'ont pas changé', async ({ p }) => {
+      // Tuile au clavier : une photo arrivée entre-temps (salon, raccourci…)
+      // refaisait toute la grille et faisait perdre la place.
+      await p.focus('#grid .pad[data-id="c"]');
+      await p.evaluate(() => { window.kept = document.querySelector('#grid .pad[data-id="c"]'); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.evaluate(() => document.activeElement === window.kept && window.kept.isConnected), true, 'tuile gardée, toujours au clavier');
+      // Un son qui change a bien sa tuile refaite, les autres restent.
+      await p.evaluate(() => { window.app.find('a').favorite = true; window.app.find('a').name = 'Bruh 2'; window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.textContent('#grid .pad[data-id="a"] .name'), 'Bruh 2');
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="a"] .fav').classList.contains('on')), true, 'favori affiché');
+      assert.equal(await p.evaluate(() => document.activeElement === window.kept), true, 'les autres tuiles ne bougent pas');
+      // Fichier disparu : la tuile le dit, puis redevient normale.
+      await p.evaluate(() => window.app.emit('snapshot', { ...window.app.snapshot(), missing: ['c'] }));
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="c"]').classList.contains('missing')), true, 'fichier manquant signalé');
+      await p.evaluate(() => window.app.emit('snapshot', window.app.snapshot()));
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="c"]').classList.contains('missing')), false, 'fichier revenu');
+      // Un son qui joue garde sa tuile « en cours » quand une photo arrive.
+      await p.evaluate(() => { window.app.emit('playing', [{ id: 'd', elapsed_ms: 400, duration_ms: 3000, looping: false }]); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="d"]').classList.contains('playing')), true, 'toujours en cours');
+      // Un son supprimé disparaît.
+      await p.evaluate(() => { window.app.config.sounds = window.app.config.sounds.filter((x) => x.id !== 'f'); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.$('#grid .pad[data-id="f"]'), null);
+    }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       await p.click('#share-pill');
       await p.waitForSelector('.share-app');

@@ -593,6 +593,11 @@ function renderGrid() {
   if (q) sounds = rankSearch(sounds, q, words);
   // Oubli des sons sélectionnés qui n'existent plus.
   for (const id of selection) if (!soundById(id)) selection.delete(id);
+  // Pareil pour les tuiles gardées des sons supprimés.
+  if (padById.size > state.config.sounds.length) {
+    const ids = new Set(state.config.sounds.map((s) => s.id));
+    for (const id of padById.keys()) if (!ids.has(id)) padById.delete(id);
+  }
   const pads = [];
   // En liste, une ligne d'en-tête comme une playlist.
   if (viewMode === "list" && sounds.length) pads.push(listHeader());
@@ -1418,19 +1423,30 @@ function listHeader() {
 
 // Tuiles déjà construites, reprises telles quelles tant que le son n'a pas
 // changé : chaque lettre tapée dans la recherche refaisait toutes les tuiles
-// (plus d'un dixième de seconde par lettre avec 600 sons). Une nouvelle photo
-// de l'état apporte de nouveaux objets, donc des tuiles neuves.
+// (plus d'un dixième de seconde par lettre avec 600 sons).
 const padCache = new WeakMap();
+// Une nouvelle photo de l'état apporte de nouveaux objets pour les mêmes
+// sons : la tuile d'un son resté identique est reprise elle aussi. Sinon un
+// favori coché ou un volume changé refaisait toute la grille.
+const padById = new Map(); // id → { sig, entry }
+const padSig = (sound) => JSON.stringify(sound) + (state.missing?.includes(sound.id) ? "!" : "");
 /** Onglet déjà dit par l'onglet ouvert ou le groupe : pas répété sur la tuile. */
 let padTabShown = false;
 function padFor(sound, index) {
-  const hit = padCache.get(sound);
+  let hit = padCache.get(sound);
+  let sig = null;
+  if (!hit) {
+    sig = padSig(sound);
+    const same = padById.get(sound.id);
+    if (same && same.sig === sig) padCache.set(sound, (hit = same.entry));
+  }
   if (hit && hit.tabShown === padTabShown && !hit.pad.querySelector(".listening")) {
     const { pad, num } = hit;
     pad.classList.remove("first-hit", "drag-over", "preparing");
     // Sortie de la grille pendant qu'elle jouait : renderPlaying ne l'a pas
-    // vue s'arrêter. Il remettra ce qu'il faut si elle joue encore.
-    if (pad.classList.contains("playing")) {
+    // vue s'arrêter. Si elle joue encore, on n'y touche pas (son image
+    // animée repartirait du début).
+    if (pad.classList.contains("playing") && !playing.some((p) => p.id === sound.id)) {
       pad.classList.remove("playing");
       pad.querySelector("img.anim")?.remove();
       pad.style.setProperty("--progress", 0);
@@ -1441,7 +1457,9 @@ function padFor(sound, index) {
     return pad;
   }
   const pad = padElement(sound, index);
-  padCache.set(sound, { pad, num: pad.querySelector(".num"), tabShown: padTabShown });
+  const entry = { pad, num: pad.querySelector(".num"), tabShown: padTabShown };
+  padCache.set(sound, entry);
+  padById.set(sound.id, { sig: sig ?? padSig(sound), entry });
   return pad;
 }
 
