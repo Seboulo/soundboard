@@ -1,6 +1,15 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 4.0.0 :
+- Nouvelle interface : plus de barre à gauche. En haut, une seule barre cherche tes sons et aussi les actions (tape « lien », « micro », « stat »…), à côté de Envoyer, Ajouter et Réglages. Tes onglets sont juste dessous.
+- Barre du bas toujours visible : le son en cours et son temps restant, Tout arrêter, ton micro, et l'état de Discord (« Réparer » s'il n'entend rien). Le bouton « ⋯ » regroupe partager une appli, rejouer 30 s, son au hasard, Surprise, sons programmés, salon et statistiques.
+- Volume dans Discord : le curseur du bas le règle tout de suite, sans couper les sons en cours.
+- Tuiles plus calmes : l'image sur la couleur du son, la durée et le raccourci en haut à droite. Un son qui joue se remplit, avec un bord jaune et un compte à rebours.
+- Thèmes Nuit (d'office), Jour ou « Comme Windows » : Réglages > Général.
+- Clic droit sur un son : « Écouter dans mon casque » pour l'entendre sans l'envoyer dans Discord.
+- Plus fluide avec beaucoup de sons : la grille n'est plus refaite à chaque action.
+
 Nouveautés de la 3.11.0 :
 - Partager une appli : la pastille en bas à gauche envoie le son d'une appli (Spotify…) dans Discord, avec son propre volume. La musique baisse toute seule quand tu parles. ✕ ou Ctrl+Alt+M coupent tout de suite. Le partage est toujours éteint au démarrage.
 - Raccourcis : nouvelle option « Dans un jeu, laisser les touches au jeu » (Réglages > Raccourcis). Dans un jeu en plein écran, tes raccourcis ne lancent plus de son et la touche marche normalement dans le jeu.
