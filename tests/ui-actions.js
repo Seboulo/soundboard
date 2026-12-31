@@ -16,6 +16,8 @@ const { chromium } = require('playwright');
 const UI = path.join(__dirname, '..', 'ui');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const SHOTS = process.env.CAPTURES;
+// SEULS=texte : ne lance que les essais dont le nom contient ce texte.
+const ONLY = process.env.SEULS;
 
 // Exécuté dans la page : l'appli côté Rust, en miniature.
 function fakeApp() {
@@ -149,6 +151,7 @@ function fakeApp() {
   let bad = 0;
   // Chaque essai a sa page : un échec n'entraîne pas les suivants.
   const test = async (name, run) => {
+    if (ONLY && !name.includes(ONLY)) return;
     const p = await browser.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: SHOTS ? 2 : 1 });
     p.setDefaultTimeout(4000);
     const errs = [];
@@ -177,6 +180,9 @@ function fakeApp() {
     await p.close();
   };
   const pad = (id) => `#grid .pad[data-id="${id}"]`;
+  // Les actions rangées dans les menus « Ajouter » (en haut) et « Plus » (en bas).
+  const viaAdd = async (p, label) => { await p.click('#btn-add-menu'); await p.click(`#ctx-menu >> text=${label}`); };
+  const viaMore = async (p, label) => { await p.click('#btn-dock-more'); await p.click(`#ctx-menu >> text=${label}`); };
   const eventually = async (f, what) => {
     for (let i = 0; i < 40; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); }
     assert.fail(what);
@@ -226,14 +232,23 @@ function fakeApp() {
     }),
     test('3. barre « En cours »', async ({ p, calls, shot }) => {
       const play = (list) => p.evaluate((l) => window.app.emit('playing', l), list);
+      assert.match(await p.textContent('#dock-now'), /Rien ne joue/);
       await play([{ id: 'a', elapsed_ms: 100, duration_ms: 4000, looping: false }]);
       assert.strictEqual(await p.isVisible('#now-bar'), false, 'pas de clignotement au départ');
+      // La barre du bas montre tout de suite ce qui joue et le temps restant ; la tuile aussi.
+      assert.match(await p.textContent('#dock-now .dock-name'), /^Bruh$/);
+      assert.strictEqual(await p.textContent('#dock-now .dock-time'), '−3,9');
+      assert.strictEqual(await p.textContent(`${pad('a')} .left`), '−3,9');
+      assert.match(await p.textContent('#dock-now .dock-sub'), /Joué dans Discord/);
       await play([{ id: 'a', elapsed_ms: 700, duration_ms: 900, looping: false }, { id: '__preview', elapsed_ms: 900, duration_ms: 9000, looping: false }]);
       assert.strictEqual(await p.isVisible('#now-bar'), false, 'ni son très court, ni pré-écoute');
       await p.evaluate(() => window.app.emit('room-played', ['Max', 'Klaxon', 'salon-1']));
       await play([{ id: 'e', elapsed_ms: 12000, duration_ms: 95000, looping: false }, { id: 'b', elapsed_ms: 10, duration_ms: 4000, looping: true }, { id: 'salon-1', elapsed_ms: 900, duration_ms: null, looping: false }]);
       const chips = await p.$$eval('.now-chip', (l) => l.map((c) => c.textContent));
       assert.strictEqual(chips.length, 3);
+      assert.ok(await p.isVisible('#now-bar'), 'plusieurs sons : un ✕ par son');
+      assert.match(await p.textContent('#dock-now .dock-name'), /^Airhorn$/, 'le dernier lancé');
+      assert.match(await p.textContent('#dock-now .dock-sub'), /Et 2 autres sons/);
       assert.match(chips[0], /Musique calme1:23/);
       assert.match(chips[1], /Airhornen boucle/);
       assert.match(chips[2], /Klaxon \(Max\)/);
@@ -241,8 +256,42 @@ function fakeApp() {
       await shot('en-cours');
       await p.click('.now-chip:has-text("Airhorn") button');
       assert.deepStrictEqual(await calls('stop_sound'), [{ id: 'b' }]);
+      await play([{ id: 'e', elapsed_ms: 13000, duration_ms: 95000, looping: false }]);
+      assert.strictEqual(await p.isVisible('#now-bar'), false, 'un seul son : la barre du bas suffit');
+      assert.strictEqual(await p.textContent('#dock-now .dock-time'), '−1:22');
       await play([]);
       assert.strictEqual(await p.isVisible('#now-bar'), false);
+      assert.match(await p.textContent('#dock-now'), /Rien ne joue/);
+    }),
+    test('3 bis. Signal : menu Ajouter, actions dans la recherche, volume du bas, thème', async ({ p, calls, slide }) => {
+      // « Ajouter » ouvre un menu ; « Un lien » mène au champ du lien.
+      await viaAdd(p, 'Un lien');
+      await p.waitForSelector('#dlg-online[open]');
+      assert.ok(await p.$eval('#link-form textarea', (e) => e === document.activeElement), 'le champ du lien est prêt');
+      await p.click('#dlg-online [data-action="close"]');
+      // La barre de recherche trouve aussi les actions ; Entrée lance la première s'il n'y a pas de son.
+      await p.fill('#search', 'stati');
+      assert.match(await p.textContent('#search-actions'), /Statistiques/);
+      assert.ok(await p.$eval('#search-empty', (e) => !e.hidden && e.classList.contains('quiet')), '« aucun son » reste là, en discret, avec la recherche en ligne');
+      await p.press('#search', 'Enter');
+      await p.waitForSelector('#dlg-stats[open]');
+      await p.keyboard.press('Escape');
+      assert.strictEqual(await p.inputValue('#search'), '');
+      await p.fill('#search', 'bruh');
+      assert.ok(!(await p.isVisible('#search-actions')), 'un nom de son ne propose pas d\'action');
+      await p.fill('#search', '');
+      // Volume dans Discord : appliqué à chaud, sans passer par les réglages.
+      await slide('#dock-volume', 0.5);
+      assert.deepStrictEqual(await calls('set_discord_volume'), [{ volume: 0.5 }]);
+      assert.strictEqual(await p.textContent('#dock-volume-value'), '50 %');
+      assert.strictEqual((await calls('update_settings')).length, 0);
+      // Thème : Nuit par défaut, changé tout de suite dans Réglages > Général.
+      assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'dark');
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.selectOption('#theme-select', 'light');
+      assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
+      assert.strictEqual(await p.evaluate(() => localStorage.getItem('soundboard.theme')), 'light');
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».
@@ -341,7 +390,7 @@ function fakeApp() {
       assert.strictEqual(s.emoji, '🔥');
     }),
     test('7 bis. ✕ garde ce qui est arrivé et arrête la suite', async ({ p, config }) => {
-      await p.click('#btn-online');
+      await viaAdd(p, 'Chercher en ligne');
       await p.fill('#link-form textarea', 'https://x.fr/un.mp3 https://x.fr/lent.mp3 https://x.fr/trois.mp3');
       await p.click('#link-form button');
       await p.waitForFunction(() => /2 sur 3/.test(document.querySelector('.import-label').textContent));
@@ -354,14 +403,14 @@ function fakeApp() {
       assert.strictEqual((await config()).sounds.some((s) => s.name === 'trois'), false);
     }),
     test('8. onglet choisi dans la fenêtre « En ligne », et nouvel onglet', async ({ p, config, shot }) => {
-      await p.click('#btn-online');
+      await viaAdd(p, 'Chercher en ligne');
       await p.fill('#online-form [name=q]', 'boom');
       await p.click('#online-form button');
       await p.selectOption('#online-tab', { label: '＋ Nouvel onglet…' });
       await p.fill('[name=tab_name]', 'Bruitages');
       await p.click('#dlg-tab button[value=save]');
       await p.waitForFunction(() => document.querySelector('#online-tab').value === 'Bruitages');
-      await p.click('#online-results .row:first-child .primary');
+      await p.click('#online-results .row:first-child button:has-text("+ Ajouter")');
       await eventually(async () => (await config()).sounds.some((s) => s.name === 'Vine boom' && s.category === 'Bruitages'), 'rangé');
       await shot('en-ligne-onglet');
       await p.click('#online-results .row:first-child button[title^="Changer"]');
@@ -447,7 +496,7 @@ function fakeApp() {
     }),
     test('13. faire le tri des sons jamais joués, puis Annuler', async ({ p, config, shot }) => {
       await p.evaluate(() => { window.app.find('a').plays = 4; window.app.emit('snapshot', window.app.snapshot()); });
-      await p.click('#btn-stats');
+      await viaMore(p, 'Statistiques');
       const chips = () => p.$$eval('#stats-never .chip', (l) => l.map((x) => x.textContent));
       assert.strictEqual((await chips()).length, 5);
       await p.click('#dlg-stats >> text=Faire le tri');
@@ -700,8 +749,100 @@ function fakeApp() {
       assert.strictEqual(await p.inputValue('#dlg-settings [name=room_code]'), 'QQQQ-2345-6789');
       await shot('invitation');
     }),
+    test('23. une nouvelle photo de l\'état garde les tuiles qui n\'ont pas changé', async ({ p }) => {
+      // Tuile au clavier : une photo arrivée entre-temps (salon, raccourci…)
+      // refaisait toute la grille et faisait perdre la place.
+      await p.focus('#grid .pad[data-id="c"]');
+      await p.evaluate(() => { window.kept = document.querySelector('#grid .pad[data-id="c"]'); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.evaluate(() => document.activeElement === window.kept && window.kept.isConnected), true, 'tuile gardée, toujours au clavier');
+      // Un son qui change a bien sa tuile refaite, les autres restent.
+      await p.evaluate(() => { window.app.find('a').favorite = true; window.app.find('a').name = 'Bruh 2'; window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.textContent('#grid .pad[data-id="a"] .name'), 'Bruh 2');
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="a"] .fav').classList.contains('on')), true, 'favori affiché');
+      assert.equal(await p.evaluate(() => document.activeElement === window.kept), true, 'les autres tuiles ne bougent pas');
+      // Fichier disparu : la tuile le dit, puis redevient normale.
+      await p.evaluate(() => window.app.emit('snapshot', { ...window.app.snapshot(), missing: ['c'] }));
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="c"]').classList.contains('missing')), true, 'fichier manquant signalé');
+      await p.evaluate(() => window.app.emit('snapshot', window.app.snapshot()));
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="c"]').classList.contains('missing')), false, 'fichier revenu');
+      // Un son qui joue garde sa tuile « en cours » quand une photo arrive.
+      await p.evaluate(() => { window.app.emit('playing', [{ id: 'd', elapsed_ms: 400, duration_ms: 3000, looping: false }]); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.evaluate(() => document.querySelector('#grid .pad[data-id="d"]').classList.contains('playing')), true, 'toujours en cours');
+      // Un son supprimé disparaît.
+      await p.evaluate(() => { window.app.config.sounds = window.app.config.sounds.filter((x) => x.id !== 'f'); window.app.emit('snapshot', window.app.snapshot()); });
+      assert.equal(await p.$('#grid .pad[data-id="f"]'), null);
+    }),
+    test('24. Signal : rien ne se chevauche, de la fenêtre étroite à la large, tout allumé ou non', async ({ p, shot }) => {
+      // Renvoie ce qui déborde de la fenêtre ou passe sur un voisin.
+      const problems = () => p.evaluate(() => {
+        const seen = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+        const name = (e) => e.id || e.className || e.tagName;
+        const els = [...document.querySelectorAll('.sg-top .brand, .sg-top .search-box, .sg-actions > button, .sg-tabs .tab, .sg-tools > *, #dock-now, #btn-stop, .dock-states .pill, #share-stop, #mic-toggle, .dock-vol, #cable-status, #btn-dock-more')].filter(seen);
+        const out = [];
+        const rects = els.map((e) => e.getBoundingClientRect());
+        rects.forEach((r, i) => {
+          if (r.left < -0.5 || r.right > innerWidth + 0.5) out.push(`${name(els[i])} sort de la fenêtre`);
+          for (let j = i + 1; j < rects.length; j++) {
+            const q = rects[j];
+            if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) out.push(`${name(els[i])} sur ${name(els[j])}`);
+          }
+        });
+        // Sur chaque tuile, le raccourci et la durée restent dans la tuile.
+        for (const pad of document.querySelectorAll('#grid .pad')) {
+          const box = pad.getBoundingClientRect();
+          for (const part of pad.querySelectorAll('.key, .dur, .left')) {
+            const r = part.getBoundingClientRect();
+            if (seen(part) && (r.right > box.right - 4 || r.left < box.left)) out.push(`${part.className} dépasse de la tuile ${pad.dataset.id}`);
+          }
+        }
+        const playing = document.querySelector('#dock-now:not(.idle) .dock-name');
+        if (playing && playing.getBoundingClientRect().width < 60) out.push('nom du son en cours illisible');
+        return out;
+      });
+      const dockHeight = () => p.$eval('#dock', (d) => d.offsetHeight);
+      const ready = (ok) => p.evaluate((on) => { window.app.config.settings.virtual_device = on ? 'CABLE Input' : null; window.app.emit('snapshot', window.app.snapshot()); }, ok);
+      const widths = [1280, 1100, 960, 800, 640];
+      // Au calme : Discord prêt, puis « Discord n'entend rien ».
+      for (const ok of [true, false]) {
+        await ready(ok);
+        for (const w of widths) {
+          await p.setViewportSize({ width: w, height: 680 });
+          assert.deepStrictEqual(await problems(), [], `au calme, ${ok ? 'prêt' : 'à réparer'}, ${w} px`);
+          // Taille d'origine de la fenêtre et plus large : la barre du bas tient sur une ligne.
+          if (w >= 960) assert.ok((await dockHeight()) <= 80, `barre du bas sur une ligne à ${w} px`);
+        }
+      }
+      await shot('signal-960-calme');
+      // Tout allumé : un son au long nom, partage en direct, Surprise, son programmé, salon, ne pas déranger.
+      await p.setViewportSize({ width: 1280, height: 680 });
+      await p.click('#btn-dock-more');
+      await p.click('#ctx-menu >> text=Partager une appli');
+      await p.waitForSelector('.share-app');
+      await p.click('.share-go');
+      await p.waitForSelector('#share-pill.live');
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => {
+        window.app.find('e').name = 'Musique calme pour les longues soirées entre potes';
+        window.app.find('a').hotkey = 'Ctrl+Shift+KeyK';
+        window.app.find('d').hotkey = 'Ctrl+Alt+Shift+F12';
+        window.app.config.settings.scheduled = [{ id: 'x', sound_id: 'a', at_ms: Date.now() + 3600e3 }];
+        window.app.emit('snapshot', { ...window.app.snapshot(), surprise_on: true });
+        document.querySelector('#dnd-toggle').classList.add('on');
+        window.app.emit('playing', [{ id: 'e', elapsed_ms: 12000, duration_ms: 95000, looping: false }]);
+      });
+      for (const w of widths) {
+        await p.setViewportSize({ width: w, height: 680 });
+        assert.deepStrictEqual(await problems(), [], `tout allumé, ${w} px`);
+        assert.ok((await dockHeight()) <= 130, `barre du bas : deux lignes au plus à ${w} px`);
+        // ✕ du partage : toujours cliquable (il passait sous le micro).
+        assert.equal(await p.$eval('#share-stop', (e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e.contains(hit); }), true, `✕ du partage cliquable à ${w} px`);
+        await shot(`signal-${w}-tout`);
+      }
+    }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
-      await p.click('#share-pill');
+      // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.
+      assert.ok(!(await p.isVisible('#share-pill')));
+      await viaMore(p, 'Partager une appli');
       await p.waitForSelector('.share-app');
       const list = await p.textContent('#share-pop');
       assert.match(list, /Spotify[\s\S]*Brave[\s\S]*VLC/, 'les applis, la plus forte d\'abord');
@@ -710,6 +851,7 @@ function fakeApp() {
       await shot('partage-appli-liste');
       await p.click('.share-go');
       await p.waitForSelector('#share-pill.live');
+      assert.ok(await p.isVisible('#share-pill'), 'en direct : visible en bas');
       assert.deepStrictEqual(await calls('app_share_start'), [{ exe: 'Spotify.exe', pid: 22900 }]);
       assert.match(await p.textContent('#share-pill'), /En direct · Spotify/);
       assert.ok(await p.isVisible('#share-stop'), '✕ pour couper');
@@ -734,13 +876,13 @@ function fakeApp() {
       assert.ok(!(await p.isVisible('#share-stop')));
       assert.ok(!(await p.isVisible('#share-pop')));
       // Deuxième fois : plus de rappel. Windows trop ancien : message clair.
-      await p.click('#share-pill');
+      await viaMore(p, 'Partager une appli');
       await p.waitForSelector('.share-app');
       assert.doesNotMatch(await p.textContent('#share-pop'), /usage personnel/);
       await p.keyboard.press('Escape');
       assert.ok(!(await p.isVisible('#share-pop')));
       await p.evaluate(() => { window.app.oldWindows = true; });
-      await p.click('#share-pill');
+      await viaMore(p, 'Partager une appli');
       await p.waitForSelector('.share-error');
       assert.match(await p.textContent('.share-error'), /trop ancien/);
       assert.ok(await p.$eval('.share-go', (b) => b.disabled));

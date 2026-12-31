@@ -268,6 +268,7 @@ function render(snapshot) {
   }
   state = snapshot;
   renderStatus();
+  renderDockVolume();
   renderMic();
   renderSurprise();
   renderSchedule();
@@ -364,6 +365,20 @@ function tabBadge(name) {
   return el;
 }
 
+/** Couleur d'un onglet qui n'en a pas : celle que portent le plus de ses sons. */
+function tabAutoColor(name) {
+  const seen = new Map();
+  let best = "";
+  let max = 0;
+  for (const s of state.config.sounds) {
+    if (s.category !== name || !s.color) continue;
+    const n = (seen.get(s.color) || 0) + 1;
+    seen.set(s.color, n);
+    if (n > max) [best, max] = [s.color, n];
+  }
+  return best || "var(--muted)";
+}
+
 /** Onglet à passer aux commandes (au hasard, export) : « Récents » vaut « Tous ». */
 function tabCategory() {
   return isSpecialTab(currentTab) ? null : currentTab;
@@ -394,7 +409,14 @@ function renderTabs() {
       b.append(badge);
       b.classList.add(tabStyle(value).emoji ? "has-emoji" : "has-color");
       if (tabStyle(value).color) b.style.setProperty("--tab-color", tabStyle(value).color);
-    } else if (iconName) b.append(svgIcon(iconName));
+    } else if (iconName === "folder") {
+      // Onglet sans couleur choisie : la couleur la plus présente parmi ses sons.
+      const dot = document.createElement("span");
+      dot.className = "tab-badge dot auto";
+      dot.style.setProperty("--tab-color", tabAutoColor(value));
+      dot.setAttribute("aria-hidden", "true");
+      b.append(dot);
+    }
     // Barre réduite : tes onglets montrent leurs 2 premières lettres au lieu du même dossier.
     if (iconName === "folder") {
       const ini = document.createElement("span");
@@ -433,17 +455,20 @@ function renderTabs() {
   document.body.classList.toggle("no-sounds", empty);
   const special = empty
     ? []
-    : [tab("Tous", null, "grid", state.config.sounds.length), tab("Récents", RECENT_TAB, "clock"), tab("Les plus joués", TOP_TAB, "chart"), tab("Favoris", FAV_TAB, "star", state.config.sounds.filter((s) => s.favorite).length), tab("Avec raccourci", KEY_TAB, "keyboard", state.config.sounds.filter((s) => s.hotkey).length)];
+    : [
+        tab("Tous", null, null, state.config.sounds.length),
+        tab("Favoris", FAV_TAB, null, state.config.sounds.filter((s) => s.favorite).length),
+        tab("Récents", RECENT_TAB, null),
+        tab("Les plus joués", TOP_TAB, null),
+        tab("Avec raccourci", KEY_TAB, null, state.config.sounds.filter((s) => s.hotkey).length),
+      ];
   if (special.length) {
-    special[2].title = "Tes 20 sons les plus joués";
+    special[3].title = "Tes 20 sons les plus joués";
     special[4].title = "Les sons que tu lances avec une touche du clavier";
   }
-  // Barre latérale : la bibliothèque, « Envoyer », puis tes onglets.
-  const head = document.createElement("div");
-  head.className = "side-head";
-  head.textContent = "Mes onglets";
+  // La bibliothèque d'abord, puis tes onglets, à la suite sur une ligne.
   const count = (c) => state.config.sounds.filter((s) => s.category === c).length;
-  $("#tabs").replaceChildren(...special, $("#tab-send"), ...(cats.length ? [head] : []), ...cats.map((c) => tab(c, c, "folder", count(c))));
+  $("#tabs").replaceChildren(...special, ...cats.map((c) => tab(c, c, "folder", count(c))));
   renderViewTitle();
   // « Récents » et « Les plus utilisés » ont leur propre ordre : le tri n'y sert à rien.
   $("#sort").hidden = currentTab === RECENT_TAB || currentTab === TOP_TAB;
@@ -458,8 +483,19 @@ function renderStatus() {
   const s = state.config.settings;
   const ok = s.virtual_device && state.devices.outputs.includes(s.virtual_device);
   pill.className = "pill " + (ok ? "ok" : "ko");
-  pill.textContent = ok ? "● Discord : actif" : "● Micro à configurer";
-  pill.title = ok ? "Discord : actif" : "Micro à configurer";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  const txt = document.createElement("span");
+  txt.className = "txt";
+  txt.textContent = ok ? "Discord prêt" : "Discord n'entend rien";
+  pill.replaceChildren(dot, txt);
+  if (!ok) {
+    const fix = document.createElement("span");
+    fix.className = "fix";
+    fix.textContent = "Réparer";
+    pill.append(fix);
+  }
+  pill.title = ok ? "Discord prêt : tes sons partent dans le câble. Clique pour le diagnostic." : "Discord n'entend pas tes sons : clique pour régler ça en trois étapes.";
 }
 
 /** Bouton adapté à chaque problème : on va droit à ce qui le corrige. */
@@ -531,7 +567,7 @@ function svgIcon(name) {
   return svg;
 }
 
-/** Pastille du bas de la barre latérale : une icône puis son texte. */
+/** Pastille de la barre du bas : une icône puis son texte. */
 function setPill(pill, icon, ...text) {
   const label = document.createElement("span");
   label.className = "pill-text";
@@ -593,6 +629,11 @@ function renderGrid() {
   if (q) sounds = rankSearch(sounds, q, words);
   // Oubli des sons sélectionnés qui n'existent plus.
   for (const id of selection) if (!soundById(id)) selection.delete(id);
+  // Pareil pour les tuiles gardées des sons supprimés.
+  if (padById.size > state.config.sounds.length) {
+    const ids = new Set(state.config.sounds.map((s) => s.id));
+    for (const id of padById.keys()) if (!ids.has(id)) padById.delete(id);
+  }
   const pads = [];
   // En liste, une ligne d'en-tête comme une playlist.
   if (viewMode === "list" && sounds.length) pads.push(listHeader());
@@ -615,6 +656,7 @@ function renderGrid() {
     pads.push(...sounds.map(padFor));
   }
   setChildren(grid, pads);
+  renderSearchActions(words);
   // Entrée dans la recherche joue ce son : on le montre.
   if (q) $("#grid .pad:not(.missing)")?.classList.add("first-hit");
   renderSelectionBar();
@@ -626,6 +668,8 @@ function renderGrid() {
   $("#fav-empty").hidden = !(currentTab === FAV_TAB && sounds.length === 0 && state.config.sounds.length > 0 && !q);
   $("#key-empty").hidden = !(currentTab === KEY_TAB && sounds.length === 0 && state.config.sounds.length > 0 && !q);
   $("#search-empty").hidden = !(q && sounds.length === 0 && state.config.sounds.length > 0);
+  // Une action répond déjà : le « aucun son » se fait discret, sur une ligne.
+  $("#search-empty").classList.toggle("quiet", !searchActions.hidden);
   $('#search-empty [data-action="search-online"] span').textContent = `Chercher « ${$("#search").value.trim()} » en ligne`;
   // Rien dans cet onglet, mais peut-être dans un autre : on le propose.
   const elsewhere = q && currentTab && sounds.length === 0 ? state.config.sounds.filter(matches).length : 0;
@@ -706,6 +750,13 @@ function groupHeader(group, open) {
   if (group.key === FAV_GROUP) name.append(svgIcon("star"));
   const badge = head.dataset.cat ? tabBadge(group.key) : null;
   if (badge) name.append(badge);
+  else if (head.dataset.cat) {
+    // Même pastille que sur l'onglet : la couleur la plus présente parmi ses sons.
+    const dot = document.createElement("span");
+    dot.className = "tab-badge dot auto";
+    dot.style.setProperty("--tab-color", tabAutoColor(group.key));
+    name.append(dot);
+  }
   name.append(group.label);
   const count = document.createElement("span");
   count.className = "group-count";
@@ -888,10 +939,13 @@ function ctxItem(icon, label, run, danger) {
   return b;
 }
 /** Affiche le menu près du point (x, y), sans sortir de la fenêtre. */
-function showCtxMenu(items, x, y) {
+function showCtxMenu(items, x, y, { above = false, alignRight = false } = {}) {
   ctxMenu.replaceChildren(...items);
   ctxMenu.hidden = false;
   const { width, height } = ctxMenu.getBoundingClientRect();
+  // `alignRight` : x est le bord droit du menu ; `above` : y est son bas.
+  if (alignRight) x -= width;
+  if (above) y -= height;
   ctxMenu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
   ctxMenu.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + "px";
   $("button, input", ctxMenu).focus();
@@ -931,6 +985,9 @@ function openPadMenu(sound, anchor, at = null) {
   const items = [
     ctxItem("pencil", "Modifier…", () => openSoundDialog(sound)),
     ctxItem(isPlaying ? "stop" : "volume", isPlaying ? "Arrêter" : "Jouer", () => (isPlaying ? stopSound(sound.id) : playSound(sound.id))),
+    ctxItem("headphones", "Écouter dans mon casque", () =>
+      call("preview_sound", { id: sound.id, startMs: sound.start_ms, endMs: sound.end_ms ?? null, cuts: sound.cuts ?? [], volume: sound.volume, fx: sound.fx }),
+    ),
     ctxItem("star", sound.favorite ? "Retirer des favoris" : "Mettre en favori", () => call("toggle_favorite", { id: sound.id })),
     ctxItem("send", "Partager à un pote…", () => openShareMenu(sound, anchor)),
     ctxItem("keyboard", sound.hotkey ? "Changer le raccourci" : "Choisir un raccourci", () => {
@@ -997,7 +1054,7 @@ async function shareWith(sound, m) {
     toast(`« ${sound.name} » partagé : ${m.name} n'a plus qu'à cliquer sur « Ajouter »`);
 }
 document.addEventListener("contextmenu", (e) => {
-  if (e.target.closest(".pad, dialog, input, textarea, .menu") || !e.target.closest("main, .tabbar, #tabs")) return;
+  if (e.target.closest(".pad, dialog, input, textarea, .menu") || !e.target.closest("main, .sg-tabs, #tabs")) return;
   e.preventDefault();
   const cat = e.target.closest("[data-cat]")?.dataset.cat || null;
   const item = ctxItem;
@@ -1183,8 +1240,11 @@ function renderPlaying() {
       ratio = p.looping ? (p.elapsed_ms % p.duration_ms) / p.duration_ms : Math.min(1, p.elapsed_ms / p.duration_ms);
     }
     pad.style.setProperty("--progress", ratio);
+    const leftText = p ? timeLeft(p) : "";
+    if (pad._left !== leftText) (pad._leftEl ??= $(".left", pad)).textContent = pad._left = leftText;
   });
   renderNow();
+  renderDock();
 }
 
 const stopSound = (id) => invoke("stop_sound", { id }).catch((e) => toast(String(e), true));
@@ -1380,7 +1440,7 @@ function canReorder() {
 
 function applyView() {
   $("#grid").classList.toggle("list", viewMode === "list");
-  $(".tabbar .size").hidden = viewMode === "list";
+  $(".sg-tabs .size").hidden = viewMode === "list";
   document.querySelectorAll(".view-toggle button").forEach((b) => b.classList.toggle("on", b.dataset.view === viewMode));
 }
 
@@ -1418,19 +1478,30 @@ function listHeader() {
 
 // Tuiles déjà construites, reprises telles quelles tant que le son n'a pas
 // changé : chaque lettre tapée dans la recherche refaisait toutes les tuiles
-// (plus d'un dixième de seconde par lettre avec 600 sons). Une nouvelle photo
-// de l'état apporte de nouveaux objets, donc des tuiles neuves.
+// (plus d'un dixième de seconde par lettre avec 600 sons).
 const padCache = new WeakMap();
+// Une nouvelle photo de l'état apporte de nouveaux objets pour les mêmes
+// sons : la tuile d'un son resté identique est reprise elle aussi. Sinon un
+// favori coché ou un volume changé refaisait toute la grille.
+const padById = new Map(); // id → { sig, entry }
+const padSig = (sound) => JSON.stringify(sound) + (state.missing?.includes(sound.id) ? "!" : "");
 /** Onglet déjà dit par l'onglet ouvert ou le groupe : pas répété sur la tuile. */
 let padTabShown = false;
 function padFor(sound, index) {
-  const hit = padCache.get(sound);
+  let hit = padCache.get(sound);
+  let sig = null;
+  if (!hit) {
+    sig = padSig(sound);
+    const same = padById.get(sound.id);
+    if (same && same.sig === sig) padCache.set(sound, (hit = same.entry));
+  }
   if (hit && hit.tabShown === padTabShown && !hit.pad.querySelector(".listening")) {
     const { pad, num } = hit;
     pad.classList.remove("first-hit", "drag-over", "preparing");
     // Sortie de la grille pendant qu'elle jouait : renderPlaying ne l'a pas
-    // vue s'arrêter. Il remettra ce qu'il faut si elle joue encore.
-    if (pad.classList.contains("playing")) {
+    // vue s'arrêter. Si elle joue encore, on n'y touche pas (son image
+    // animée repartirait du début).
+    if (pad.classList.contains("playing") && !playing.some((p) => p.id === sound.id)) {
       pad.classList.remove("playing");
       pad.querySelector("img.anim")?.remove();
       pad.style.setProperty("--progress", 0);
@@ -1441,7 +1512,9 @@ function padFor(sound, index) {
     return pad;
   }
   const pad = padElement(sound, index);
-  padCache.set(sound, { pad, num: pad.querySelector(".num"), tabShown: padTabShown });
+  const entry = { pad, num: pad.querySelector(".num"), tabShown: padTabShown };
+  padCache.set(sound, entry);
+  padById.set(sound.id, { sig: sig ?? padSig(sound), entry });
   return pad;
 }
 
@@ -1486,6 +1559,9 @@ function padElement(sound, index) {
   dur.className = "dur";
   const duration = playDuration(sound);
   dur.textContent = duration != null ? formatDuration(duration) : "";
+  // Temps restant, à la place de la durée pendant que le son joue.
+  const left = document.createElement("span");
+  left.className = "left";
   const key = document.createElement("span");
   key.className = "key";
   if (sound.background || sound.looping) {
@@ -1497,7 +1573,14 @@ function padElement(sound, index) {
   if (sound.hotkey) {
     const kbd = document.createElement("kbd");
     // « Ctrl+2 » plutôt que « Ctrl + 2 » : tient sur les petites tuiles.
-    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+");
+    // « ⇧ » pour Maj, comme sur la touche ; un raccourci long prend la place
+    // de la durée (le compte à rebours, lui, passe avant quand le son joue).
+    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+").replace("Shift", "⇧");
+    if (kbd.textContent.length > 6) {
+      key.classList.add("long");
+      // Petites tuiles : seule la dernière touche tient (« …V »).
+      kbd.dataset.short = "…" + kbd.textContent.split("+").pop();
+    }
     key.append(kbd);
   } else {
     // Visible au survol : poser un raccourci sans ouvrir la fiche.
@@ -1521,7 +1604,7 @@ function padElement(sound, index) {
   fav.title = sound.favorite ? "Retirer des favoris" : "Épingler en haut (favori)";
   const progress = document.createElement("span");
   progress.className = "progress";
-  pad.append(num, eq, icon, label, key, dur, fav, edit, more, progress);
+  pad.append(num, eq, icon, label, key, dur, left, fav, edit, more, progress);
 
   const missing = state.missing?.includes(sound.id);
   if (missing) {
@@ -2800,7 +2883,7 @@ const SETTING_WORDS = {
   launch_at_startup: "démarrer windows ouverture",
   close_to_tray: "croix fermer quitter",
   zoom: "agrandir texte gros",
-  tiles: "couleur look apparence",
+  theme: "couleur look apparence sombre clair nuit jour windows",
   contrast: "lisible",
   reduceMotion: "gif animation",
 };
@@ -2819,7 +2902,7 @@ function settingEntries() {
     while (head && head.tagName !== "H3") head = head.previousElementSibling;
     const tab = $(`.set-nav [data-tab="${pane.dataset.pane}"]`, dlgSettings).textContent.trim();
     const section = head?.textContent.trim() ?? "";
-    const words = SETTING_WORDS[control?.name || control?.dataset.pref] ?? "";
+    const words = SETTING_WORDS[control?.name || control?.dataset.pref || (control?.id === "theme-select" ? "theme" : "")] ?? "";
     const options = $$("option", el).length < 12 ? $$("option", el).map((o) => o.textContent).join(" ") : "";
     return [{ el, control, label, tab: pane.dataset.pane, where: section && section !== tab ? `${tab} › ${section}` : tab, name: fold(label), text: fold([label, $("small", el)?.textContent, section, tab, words, options].join(" ")) }];
   });
@@ -3306,8 +3389,7 @@ async function verifySetup() {
 // Préférences gardées sur ce PC (comme le thème).
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, tiles: "douces" };
-const TILE_STYLES = ["vives", "douces", "classiques"];
+const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false };
 const ZOOMS = ["0.9", "1", "1.1", "1.25", "1.5"];
 const prefs = { ...PREF_DEFAULTS };
 try {
@@ -3321,7 +3403,6 @@ function applyDisplay() {
   invoke("set_zoom", { scale: Number(prefs.zoom) || 1 }).catch(() => {});
   root.classList.toggle("contrast", !!prefs.contrast);
   root.classList.toggle("reduce-motion", reducedMotion());
-  root.dataset.tiles = TILE_STYLES.includes(prefs.tiles) ? prefs.tiles : PREF_DEFAULTS.tiles;
   for (const el of $$("[data-pref]", dlgSettings)) {
     if (el.type === "checkbox") el.checked = !!prefs[el.dataset.pref];
     else el.value = prefs[el.dataset.pref];
@@ -3428,33 +3509,32 @@ function labelIconButtons(root = document) {
 labelIconButtons();
 new MutationObserver(() => labelIconButtons()).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
 
-// « auto » suit le thème de Windows ; le choix est gardé sur ce PC.
-const THEMES = ["auto", "light", "dark"];
-const THEME_ICONS = { auto: "auto", light: "sun", dark: "moon" };
-const THEME_LABELS = { auto: "Thème : automatique (comme Windows)", light: "Thème : clair", dark: "Thème : nuit" };
+// Nuit par défaut ; « auto » suit le thème de Windows. Le choix (Réglages >
+// Général) est gardé sur ce PC.
+const THEMES = ["dark", "light", "auto"];
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-let theme = "auto";
+let theme = "dark";
 try {
-  theme = THEMES.includes(localStorage.getItem("soundboard.theme")) ? localStorage.getItem("soundboard.theme") : "auto";
+  theme = THEMES.includes(localStorage.getItem("soundboard.theme")) ? localStorage.getItem("soundboard.theme") : "dark";
 } catch {}
 
 function applyTheme() {
   const dark = theme === "dark" || (theme === "auto" && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  const btn = $("#btn-theme");
-  btn.replaceChildren(svgIcon(THEME_ICONS[theme]));
-  btn.title = THEME_LABELS[theme] + " — clique pour changer";
+  $("#theme-select").value = theme;
   if (dlgSound.open) drawTrim();
 }
-darkQuery.addEventListener("change", applyTheme);
-$("#btn-theme").addEventListener("click", () => {
-  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+function setTheme(value) {
+  if (!THEMES.includes(value)) return;
+  theme = value;
   try {
     localStorage.setItem("soundboard.theme", theme);
   } catch {}
   applyTheme();
-  toast(THEME_LABELS[theme]);
-});
+}
+darkQuery.addEventListener("change", applyTheme);
+// Appliqué tout de suite, sans attendre « Enregistrer ».
+$("#theme-select").addEventListener("change", (e) => setTheme(e.target.value));
 applyTheme();
 
 // ---------- Diagnostic ----------
@@ -3909,7 +3989,7 @@ function statBars(box, rows, unit) {
   for (const r of rows) {
     const row = document.createElement("div");
     row.className = "stat-row";
-    row.style.setProperty("--pad-color", r.color || "var(--accent)");
+    row.style.setProperty("--pad-color", r.color || "var(--muted)");
     const name = document.createElement("span");
     name.className = "stat-name";
     name.textContent = r.label;
@@ -4143,7 +4223,15 @@ $("#search").addEventListener("keydown", (e) => {
   } else if (e.key === "Enter") {
     // Entrée joue le premier son trouvé.
     const pad = $("#grid .pad.first-hit");
-    if (!pad) return;
+    if (!pad) {
+      // Aucun son trouvé : Entrée lance la première action proposée.
+      const action = $("#search-actions button");
+      if (action) {
+        e.preventDefault();
+        action.click();
+      }
+      return;
+    }
     e.preventDefault();
     flash(pad.dataset.id);
     playSound(pad.dataset.id);
@@ -4230,12 +4318,14 @@ $("#btn-import").addEventListener("click", () => importPack());
 {
   const root = document.documentElement;
   const sync = () => {
-    const top = $(".topbar").offsetHeight;
+    const top = $(".sg-top").offsetHeight;
     root.style.setProperty("--topbar-h", top + "px");
-    root.style.setProperty("--sticky-h", top + $(".tabbar").offsetHeight + "px");
+    root.style.setProperty("--sticky-h", top + $(".sg-tabs").offsetHeight + "px");
+    root.style.setProperty("--dock-h", $("#dock").offsetHeight + "px");
   };
-  new ResizeObserver(sync).observe($(".tabbar"));
-  new ResizeObserver(sync).observe($(".topbar"));
+  new ResizeObserver(sync).observe($(".sg-tabs"));
+  new ResizeObserver(sync).observe($(".sg-top"));
+  new ResizeObserver(sync).observe($("#dock"));
   sync();
 }
 
@@ -4266,6 +4356,175 @@ tabMoreMenu.addEventListener("keydown", (e) => {
     items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
   }
 });
+
+// ---------- Signal : menus « Ajouter » et « Plus », barre du bas ----------
+
+/** Ligne de menu sur deux lignes : ce que ça fait, puis une précision. */
+function menuItem(icon, label, sub, run) {
+  const b = ctxItem(icon, "", run);
+  b.classList.add("two");
+  b.append(el("span", { className: "mi-txt" }, el("b", {}, label), ...(sub ? [el("small", {}, sub)] : [])));
+  return b;
+}
+/** Ouvre un menu sous (ou au-dessus d') un bouton, bord droit aligné. */
+function menuUnder(btn, items, above = false) {
+  const r = btn.getBoundingClientRect();
+  showCtxMenu(items, r.right, above ? r.top - 8 : r.bottom + 6, { above, alignRight: true });
+}
+
+// « Ajouter » : toutes les façons de faire entrer un son.
+const addMenuBtn = $("#btn-add-menu");
+function addMenuItems() {
+  return [
+    menuItem("folder", "Des fichiers", "MP3, WAV, OGG… ou glisse-les dans la fenêtre (Ctrl+O)", () => addFiles("pick_sounds")),
+    menuItem("link", "Un lien", "YouTube, TikTok, Instagram, X, Spotify (ou Ctrl+V dans la fenêtre)", () => {
+      $("#btn-online").click();
+      $("#link-form textarea").focus();
+    }),
+    menuItem("globe", "Chercher en ligne", "Des milliers de sons prêts à jouer", () => $("#btn-online").click()),
+    menuItem("mic", "Enregistrer avec le micro", "Ta voix ou ce que tu entends", () => $("#btn-record").click()),
+    menuItem("speech", "Texte lu à voix haute", "Tape une phrase, elle devient un son", () => $("#btn-tts").click()),
+    document.createElement("hr"),
+    menuItem("download", "Un pack de sons", "Un fichier .zip partagé par un pote", () => $("#btn-import").click()),
+    menuItem("inbox", "Suivre le pack d'un pote", "Ses nouveaux sons arrivent tout seuls", () => $("#btn-follow").click()),
+  ];
+}
+addMenuBtn.addEventListener("click", () => (ctxMenu.hidden ? menuUnder(addMenuBtn, addMenuItems()) : closeCtxMenu()));
+
+// « Plus », en bas : ce qui part dans Discord en dehors des sons, et le reste.
+const dockMoreBtn = $("#btn-dock-more");
+function dockMenuItems() {
+  const s = state.config.settings;
+  const live = share.active && share.state === "live";
+  const scheduled = (s.scheduled || []).length;
+  const items = [
+    menuItem("volume", "Partager une appli", share.active ? (live ? `En direct : ${share.app}` : `En attente de ${share.app}`) : "Spotify, un jeu, une vidéo : tes potes entendent son son", () => $("#share-pill").click()),
+    menuItem("rewind", "Rejouer les 30 dernières secondes", "Ce qui vient de se dire, renvoyé dans Discord", () => $("#btn-replay").click()),
+    document.createElement("hr"),
+    menuItem("shuffle", "Un son au hasard", tabCategory() ? `Dans « ${tabCategory()} »` : "Parmi tous tes sons", () => $("#btn-random").click()),
+    menuItem("dice", "Mode Surprise", state.surprise_on ? "Activé : des sons partent tout seuls" : "Des sons qui partent tout seuls, au hasard", () => openSurprise()),
+    menuItem("clock", "Sons programmés", scheduled ? `${scheduled} en attente` : "Un son qui part tout seul à l'heure choisie", () => openSchedule()),
+  ];
+  if (s.room_code) {
+    items.push(
+      document.createElement("hr"),
+      menuItem("people", "Salon entre potes", room.connected ? `${room.members.length} en ligne : choisis chez qui jouer` : "Connexion…", () => $("#room-pill").click()),
+      menuItem("moon", "Ne pas déranger", dndOn ? "Activé : rien de tes potes ne passe chez toi" : "Plus aucun son ni extrait de tes potes chez toi", () => dndBtn.click()),
+    );
+  }
+  items.push(document.createElement("hr"), menuItem("chart", "Statistiques", "Tes sons les plus joués, et le tri de ceux jamais joués", () => openStats()));
+  return items;
+}
+dockMoreBtn.addEventListener("click", () => (ctxMenu.hidden ? menuUnder(dockMoreBtn, dockMenuItems(), true) : closeCtxMenu()));
+
+/** Temps restant d'un son en cours : « −3,2 » sous une minute, « −1:23 » au-delà. */
+function timeLeft(p) {
+  if (!p.duration_ms) return "";
+  const ms = p.looping ? p.duration_ms - (p.elapsed_ms % p.duration_ms) : Math.max(0, p.duration_ms - p.elapsed_ms);
+  if (ms >= 60000) return "−" + formatDuration(ms);
+  return "−" + (ms / 1000).toFixed(1).replace(".", ",");
+}
+
+// Barre du bas : le dernier son lancé, son temps restant, et combien d'autres
+// jouent avec lui. Rien n'est redessiné tant que le texte ne change pas.
+const dockNow = $("#dock-now");
+const dockParts = { badge: $(".dock-badge", dockNow), name: $(".dock-name", dockNow), sub: $(".dock-sub", dockNow), time: $(".dock-time", dockNow) };
+const dockShown = { id: null, sub: "", time: "" };
+function renderDock() {
+  const live = playing.filter((p) => p.id !== PREVIEW_ID);
+  // Le plus récent : celui qui a le moins avancé.
+  const p = live.reduce((a, b) => (a && a.elapsed_ms <= b.elapsed_ms ? a : b), null);
+  const id = p?.id ?? null;
+  if (id !== dockShown.id) {
+    dockShown.id = id;
+    dockNow.classList.toggle("idle", !p);
+    const sound = p && soundById(id);
+    const label = p ? nowName(id) : "";
+    // nowName commence par l'emoji : il va dans la pastille, le nom à côté.
+    const cut = label.indexOf(" ");
+    dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    dockParts.name.textContent = p ? label.slice(cut + 1) : "Rien ne joue";
+    dockNow.style.setProperty("--pad-color", sound?.color || "var(--muted)");
+  }
+  let sub = "Clique un son ou appuie sur sa touche";
+  if (p) {
+    const others = live.length - 1;
+    const target = room.members.find((m) => m.id === room.target);
+    sub = others ? `Et ${others} autre${others > 1 ? "s" : ""} son${others > 1 ? "s" : ""} en même temps` : p.looping ? "En boucle" : target ? `Joué chez ${target.name}` : "Joué dans Discord";
+  }
+  if (sub !== dockShown.sub) dockParts.sub.textContent = dockShown.sub = sub;
+  const time = p ? timeLeft(p) : "";
+  if (time !== dockShown.time) {
+    dockShown.time = time;
+    // Les chiffres gardent tous la même largeur (le compte à rebours ne
+    // tremble pas) ; les deux-points et la virgule, eux, restent serrés.
+    dockParts.time.replaceChildren(
+      ...time.split(/([:,])/).map((part, i) => (i % 2 ? Object.assign(document.createElement("i"), { textContent: part }) : part)),
+    );
+  }
+  let ratio = 0;
+  if (p && p.duration_ms) ratio = p.looping ? (p.elapsed_ms % p.duration_ms) / p.duration_ms : Math.min(1, p.elapsed_ms / p.duration_ms);
+  dockNow.style.setProperty("--progress", ratio);
+}
+
+// Volume des sons dans Discord, réglable sans ouvrir les réglages ni couper
+// les sons en cours.
+const dockVolume = $("#dock-volume");
+function renderDockVolume() {
+  if (document.activeElement !== dockVolume) dockVolume.value = state.config.settings.master_volume;
+  $("#dock-volume-value").textContent = Math.round(dockVolume.value * 100) + " %";
+}
+dockVolume.addEventListener("input", () => {
+  const volume = Number(dockVolume.value);
+  state.config.settings.master_volume = volume;
+  $("#dock-volume-value").textContent = Math.round(volume * 100) + " %";
+  invoke("set_discord_volume", { volume }).catch((e) => toast(String(e), true));
+});
+// La souris relâchée, le curseur rend la main : les touches rejouent des sons.
+dockVolume.addEventListener("change", () => dockVolume.blur());
+
+// La barre de recherche trouve aussi les actions (« lien », « micro », « stat »…).
+const SEARCH_ACTIONS = [
+  ["plus", "Ajouter des fichiers", "ajouter fichier mp3 wav importer", () => addFiles("pick_sounds")],
+  ["link", "Ajouter depuis un lien", "lien youtube tiktok instagram spotify url coller", () => addMenuItems()[1].click()],
+  ["globe", "Chercher un son en ligne", "en ligne internet myinstants freesound telecharger", () => $("#btn-online").click()],
+  ["mic", "Enregistrer avec le micro", "enregistrer micro voix", () => $("#btn-record").click()],
+  ["speech", "Texte lu à voix haute", "texte voix lire tts parler", () => $("#btn-tts").click()],
+  ["download", "Importer un pack de sons", "pack zip importer", () => $("#btn-import").click()],
+  ["inbox", "Suivre le pack d'un pote", "suivre pack pote abonnement", () => $("#btn-follow").click()],
+  ["send", "Envoyer un extrait à un pote", "envoyer extrait gif image video pote", () => openClipDialog()],
+  ["volume", "Partager une appli", "partager appli spotify musique jeu", () => $("#share-pill").click()],
+  ["rewind", "Rejouer les 30 dernières secondes", "rejouer 30 secondes replay", () => $("#btn-replay").click()],
+  ["shuffle", "Un son au hasard", "hasard aleatoire random", () => $("#btn-random").click()],
+  ["dice", "Mode Surprise", "surprise hasard tout seul", () => openSurprise()],
+  ["clock", "Sons programmés", "programmer heure minuit plus tard", () => openSchedule()],
+  ["chart", "Statistiques", "statistiques stats plus joues tri", () => openStats()],
+  ["check", "Sélectionner plusieurs sons", "selectionner plusieurs ranger supprimer", () => $("#btn-select").click()],
+  ["upload", "Exporter en pack", "exporter pack zip partager", () => $("#btn-export").click()],
+  ["folder", "Nouvel onglet", "onglet nouveau creer ranger", () => openTabDialog("new")],
+  ["mic", "Réglages du micro", "micro bruit voix calibrer reglage", () => openSettings().then(() => showSettingsTab("mic"))],
+  ["keyboard", "Raccourcis clavier", "raccourci touche clavier reglage", () => openSettings().then(() => showSettingsTab("keys"))],
+  ["sliders", "Réglages", "reglages parametres options theme nuit jour", () => openSettings()],
+].map(([icon, label, words, run]) => ({ icon, label, run, words: fold(label + " " + words).split(/[^\p{L}\p{N}]+/u).filter(Boolean) }));
+const searchActions = $("#search-actions");
+/** Actions qui répondent à ce qui est tapé (au plus 4), au-dessus des sons :
+ *  chaque mot tapé doit commencer un mot de l'action (« mi » trouve « micro »,
+ *  pas « image »). */
+function renderSearchActions(words) {
+  const hits = words.length && words.join("").length >= 2 ? SEARCH_ACTIONS.filter((a) => words.every((w) => a.words.some((p) => p.startsWith(w)))).slice(0, 4) : [];
+  searchActions.hidden = !hits.length;
+  searchActions.replaceChildren(
+    ...hits.map((a) => {
+      const b = el("button", { type: "button" }, svgIcon(a.icon), a.label);
+      b.addEventListener("click", () => {
+        $("#search").value = "";
+        renderGrid();
+        a.run();
+      });
+      return b;
+    }),
+  );
+}
 
 async function importPack(path) {
   const res = await call("import_pack", { path });
@@ -4910,7 +5169,6 @@ function resultRow(item) {
   name.title = item.name;
   const add = document.createElement("button");
   add.type = "button";
-  add.className = "primary";
   add.textContent = "+ Ajouter";
   row.append(play, name, add);
 
@@ -6781,7 +7039,7 @@ async function joinFromInvitation(code) {
     { label: "Rejoindre", value: "yes", kind: "primary" },
   ]);
   if (v !== "yes") return;
-  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient en bas à gauche");
+  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient dans la barre du bas");
 }
 
 // ---------- Quoi de neuf ----------
@@ -6908,10 +7166,11 @@ function renderSharePill() {
 }
 
 function placeSharePop() {
-  const r = sharePill.closest(".share-wrap").getBoundingClientRect();
-  const side = $(".sidebar").getBoundingClientRect();
-  sharePop.style.left = `${Math.round(side.right + 8)}px`;
-  sharePop.style.bottom = `${Math.max(8, Math.round(innerHeight - r.bottom))}px`;
+  // Au-dessus de la barre du bas, côté droit (là où se trouve « Plus »).
+  const dock = $("#dock").getBoundingClientRect();
+  sharePop.style.left = "auto";
+  sharePop.style.right = "16px";
+  sharePop.style.bottom = `${Math.max(8, Math.round(innerHeight - dock.top + 8))}px`;
 }
 
 function shareDuckText() {
