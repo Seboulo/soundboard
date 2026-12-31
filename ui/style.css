@@ -2427,6 +2427,10 @@ kbd { font-family: inherit; }
 .search-actions button { height: 36px; padding: 0 12px; border-radius: 10px; background: var(--panel); }
 .search-actions button:hover { background: var(--panel-2); }
 .search-actions .ico { width: 16px; height: 16px; color: var(--accent-ink); }
+#search-empty.quiet { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 10px; margin: 0; padding: 0; text-align: left; color: var(--muted); font-size: 13px; }
+#search-empty.quiet[hidden] { display: none; }
+#search-empty.quiet p { margin: 0; }
+#search-empty.quiet button { height: 32px; margin: 0; }
 
 /* --- Les onglets en ligne, l'affichage et le tri --- */
 .sg-tabs {
@@ -2498,7 +2502,7 @@ main { padding: 14px 20px 20px; }
 #grid:not(.list) .pad {
   --c: var(--pad-color, var(--muted));
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, auto);
   grid-template-rows: auto minmax(0, 1fr) auto;
   align-items: start;
   justify-items: start;
@@ -2559,7 +2563,8 @@ main { padding: 14px 20px 20px; }
   grid-area: 1 / 4;
   position: static;
   width: auto;
-  max-width: 76px;
+  max-width: 100%;
+  min-width: 0;
   min-height: 0;
   gap: 4px;
   justify-content: flex-end;
@@ -2660,6 +2665,21 @@ main { padding: 14px 20px 20px; }
 #grid.list .pad.playing .dur { display: none; }
 #grid.list .pad .eq i { background: var(--accent); }
 
+/* Raccourci long (Ctrl+⇧+V) ou « Touche ? » : il prend la place de la durée ;
+   pendant que le son joue, c'est le compte à rebours qui passe avant. */
+#grid:not(.list) .pad:has(.key.long) .dur, #grid:not(.list) .pad:has(.add-key.listening) .dur { display: none; }
+#grid:not(.list) .pad.playing .key.long { display: none; }
+#grid:not(.list) .pad .add-key.listening { white-space: nowrap; }
+#grid.compact:not(.list) .pad .key.long kbd { font-size: 0; }
+#grid.compact:not(.list) .pad .key.long kbd::after { content: attr(data-short); font-size: 11px; }
+/* Le jaune reste pour l'action principale et le direct : un choix parmi
+   plusieurs (source, vue) se montre en clair, sans couleur. */
+.segmented button.active { background: var(--panel-2); border-color: var(--text); color: var(--text); font-weight: 600; }
+.segmented button.active + button { border-left: 0; }
+.check.info .check-icon { background: var(--panel-2); color: var(--muted); }
+.menu .size .size-lbl { white-space: nowrap; }
+.menu .size { height: auto; min-height: 36px; }
+
 /* --- En bas : le direct --- */
 .sg-dock {
   position: fixed;
@@ -2722,8 +2742,10 @@ body:not(.is-playing) .sg-dock #btn-stop { background: var(--fill); border-color
 /* Un seul son : la barre du bas le montre déjà. */
 .now-bar:not(:has(.now-chip + .now-chip)) { display: none; }
 .toast, body:has(.now-bar:not([hidden])) .toast { bottom: calc(var(--dock-h, 76px) + 16px); }
+body:has(.now-bar:not([hidden]) .now-chip + .now-chip) .toast { bottom: calc(var(--dock-h, 76px) + 64px); }
 .import-bar:not(.inline), body:has(.now-bar:not([hidden])) .import-bar:not(.inline) { bottom: calc(var(--dock-h, 76px) + 16px); }
 body:has(.now-bar:not([hidden])) main { padding-bottom: 20px; }
+body:has(.now-bar:not([hidden]) .now-chip + .now-chip) main { padding-bottom: 72px; }
 .send-bar { left: 0; bottom: var(--dock-h, 76px); }
 body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
 .version { padding: 0 20px 10px; }

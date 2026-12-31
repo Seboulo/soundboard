@@ -272,7 +272,7 @@ function fakeApp() {
       // La barre de recherche trouve aussi les actions ; Entrée lance la première s'il n'y a pas de son.
       await p.fill('#search', 'stati');
       assert.match(await p.textContent('#search-actions'), /Statistiques/);
-      assert.ok(!(await p.isVisible('#search-empty')), 'pas de « aucun son » quand une action répond');
+      assert.ok(await p.$eval('#search-empty', (e) => !e.hidden && e.classList.contains('quiet')), '« aucun son » reste là, en discret, avec la recherche en ligne');
       await p.press('#search', 'Enter');
       await p.waitForSelector('#dlg-stats[open]');
       await p.keyboard.press('Escape');
@@ -410,7 +410,7 @@ function fakeApp() {
       await p.fill('[name=tab_name]', 'Bruitages');
       await p.click('#dlg-tab button[value=save]');
       await p.waitForFunction(() => document.querySelector('#online-tab').value === 'Bruitages');
-      await p.click('#online-results .row:first-child .primary');
+      await p.click('#online-results .row:first-child button:has-text("+ Ajouter")');
       await eventually(async () => (await config()).sounds.some((s) => s.name === 'Vine boom' && s.category === 'Bruitages'), 'rangé');
       await shot('en-ligne-onglet');
       await p.click('#online-results .row:first-child button[title^="Changer"]');
@@ -787,6 +787,14 @@ function fakeApp() {
             if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) out.push(`${name(els[i])} sur ${name(els[j])}`);
           }
         });
+        // Sur chaque tuile, le raccourci et la durée restent dans la tuile.
+        for (const pad of document.querySelectorAll('#grid .pad')) {
+          const box = pad.getBoundingClientRect();
+          for (const part of pad.querySelectorAll('.key, .dur, .left')) {
+            const r = part.getBoundingClientRect();
+            if (seen(part) && (r.right > box.right - 4 || r.left < box.left)) out.push(`${part.className} dépasse de la tuile ${pad.dataset.id}`);
+          }
+        }
         const playing = document.querySelector('#dock-now:not(.idle) .dock-name');
         if (playing && playing.getBoundingClientRect().width < 60) out.push('nom du son en cours illisible');
         return out;
@@ -815,6 +823,8 @@ function fakeApp() {
       await p.keyboard.press('Escape');
       await p.evaluate(() => {
         window.app.find('e').name = 'Musique calme pour les longues soirées entre potes';
+        window.app.find('a').hotkey = 'Ctrl+Shift+KeyK';
+        window.app.find('d').hotkey = 'Ctrl+Alt+Shift+F12';
         window.app.config.settings.scheduled = [{ id: 'x', sound_id: 'a', at_ms: Date.now() + 3600e3 }];
         window.app.emit('snapshot', { ...window.app.snapshot(), surprise_on: true });
         document.querySelector('#dnd-toggle').classList.add('on');

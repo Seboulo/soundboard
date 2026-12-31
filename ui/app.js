@@ -567,7 +567,7 @@ function svgIcon(name) {
   return svg;
 }
 
-/** Pastille du bas de la barre latérale : une icône puis son texte. */
+/** Pastille de la barre du bas : une icône puis son texte. */
 function setPill(pill, icon, ...text) {
   const label = document.createElement("span");
   label.className = "pill-text";
@@ -667,7 +667,9 @@ function renderGrid() {
   $("#recent-empty").hidden = !(currentTab === RECENT_TAB && sounds.length === 0 && state.config.sounds.length > 0 && !q);
   $("#fav-empty").hidden = !(currentTab === FAV_TAB && sounds.length === 0 && state.config.sounds.length > 0 && !q);
   $("#key-empty").hidden = !(currentTab === KEY_TAB && sounds.length === 0 && state.config.sounds.length > 0 && !q);
-  $("#search-empty").hidden = !(q && sounds.length === 0 && state.config.sounds.length > 0) || !searchActions.hidden;
+  $("#search-empty").hidden = !(q && sounds.length === 0 && state.config.sounds.length > 0);
+  // Une action répond déjà : le « aucun son » se fait discret, sur une ligne.
+  $("#search-empty").classList.toggle("quiet", !searchActions.hidden);
   $('#search-empty [data-action="search-online"] span').textContent = `Chercher « ${$("#search").value.trim()} » en ligne`;
   // Rien dans cet onglet, mais peut-être dans un autre : on le propose.
   const elsewhere = q && currentTab && sounds.length === 0 ? state.config.sounds.filter(matches).length : 0;
@@ -1571,7 +1573,14 @@ function padElement(sound, index) {
   if (sound.hotkey) {
     const kbd = document.createElement("kbd");
     // « Ctrl+2 » plutôt que « Ctrl + 2 » : tient sur les petites tuiles.
-    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+");
+    // « ⇧ » pour Maj, comme sur la touche ; un raccourci long prend la place
+    // de la durée (le compte à rebours, lui, passe avant quand le son joue).
+    kbd.textContent = hotkeyLabel(sound.hotkey).replaceAll(" + ", "+").replace("Shift", "⇧");
+    if (kbd.textContent.length > 6) {
+      key.classList.add("long");
+      // Petites tuiles : seule la dernière touche tient (« …V »).
+      kbd.dataset.short = "…" + kbd.textContent.split("+").pop();
+    }
     key.append(kbd);
   } else {
     // Visible au survol : poser un raccourci sans ouvrir la fiche.
@@ -3980,7 +3989,7 @@ function statBars(box, rows, unit) {
   for (const r of rows) {
     const row = document.createElement("div");
     row.className = "stat-row";
-    row.style.setProperty("--pad-color", r.color || "var(--accent)");
+    row.style.setProperty("--pad-color", r.color || "var(--muted)");
     const name = document.createElement("span");
     name.className = "stat-name";
     name.textContent = r.label;
@@ -5160,7 +5169,6 @@ function resultRow(item) {
   name.title = item.name;
   const add = document.createElement("button");
   add.type = "button";
-  add.className = "primary";
   add.textContent = "+ Ajouter";
   row.append(play, name, add);
 
@@ -7031,7 +7039,7 @@ async function joinFromInvitation(code) {
     { label: "Rejoindre", value: "yes", kind: "primary" },
   ]);
   if (v !== "yes") return;
-  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient en bas à gauche");
+  if (await call("update_settings", { settings: { ...state.config.settings, room_code: code }, takeHotkeys: [] })) toast("Salon rejoint : tes potes te voient dans la barre du bas");
 }
 
 // ---------- Quoi de neuf ----------
