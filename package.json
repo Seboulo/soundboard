@@ -6,7 +6,9 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "react:dev": "tauri dev --config src-tauri/tauri.react.conf.json",
+    "react:build": "tauri build --config src-tauri/tauri.react.conf.json"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.10.1"

@@ -1,0 +1,39 @@
+name: Prototype React
+
+# Construit l'installeur du prototype React (ui-react/) à côté de l'appli
+# actuelle : autre nom, autres données, rien n'est publié.
+on:
+  push:
+    paths: ["ui-react/**", "src-tauri/tauri.react.conf.json", ".github/workflows/prototype-react.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm --prefix ui-react ci && npm --prefix ui-react run build
+      - run: npm install --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
+      - run: node tests/react-proto.js
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci && npm --prefix ui-react ci
+      - run: npm run react:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soundboard-prototype-react
+          path: src-tauri/target/release/bundle/nsis/*.exe

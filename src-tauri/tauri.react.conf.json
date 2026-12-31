@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Soundboard React",
+  "identifier": "com.sebastien.soundboard.react",
+  "build": {
+    "frontendDist": "../ui-react/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm --prefix ui-react run dev",
+    "beforeBuildCommand": "npm --prefix ui-react run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Soundboard (prototype React)",
+        "width": 820,
+        "height": 520,
+        "minWidth": 600,
+        "minHeight": 420,
+        "visible": false
+      }
+    ],
+    "security": {
+      "devCsp": "default-src 'self' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173"
+    }
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}
