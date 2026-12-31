@@ -2112,20 +2112,6 @@ fn reset_stats(state: State<AppState>) -> Result<Snapshot, String> {
     Ok(state.snapshot())
 }
 
-/// Volume des sons dans Discord, depuis la barre de lecture : gardé dans les
-/// réglages et appliqué tout de suite, sans couper les sons en cours.
-#[tauri::command]
-fn set_discord_volume(state: State<AppState>, volume: f32) -> Result<(), String> {
-    let volume = if volume.is_finite() { volume.clamp(0.0, 1.5) } else { 1.0 };
-    {
-        let mut config = state.config.lock_ok();
-        config.settings.master_volume = volume;
-        state.save(&config)?;
-    }
-    state.audio.discord_volume(volume);
-    Ok(())
-}
-
 /// Bip test de l'assistant (dans Discord et le casque).
 #[tauri::command]
 fn test_chime(state: State<AppState>) -> Result<(), String> {
@@ -4043,7 +4029,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
-            set_discord_volume,
             app_share_apps,
             app_share_start,
             app_share_stop,
