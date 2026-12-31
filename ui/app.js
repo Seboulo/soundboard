@@ -4445,7 +4445,14 @@ function renderDock() {
   }
   if (sub !== dockShown.sub) dockParts.sub.textContent = dockShown.sub = sub;
   const time = p ? timeLeft(p) : "";
-  if (time !== dockShown.time) dockParts.time.textContent = dockShown.time = time;
+  if (time !== dockShown.time) {
+    dockShown.time = time;
+    // Les chiffres gardent tous la même largeur (le compte à rebours ne
+    // tremble pas) ; les deux-points et la virgule, eux, restent serrés.
+    dockParts.time.replaceChildren(
+      ...time.split(/([:,])/).map((part, i) => (i % 2 ? Object.assign(document.createElement("i"), { textContent: part }) : part)),
+    );
+  }
   let ratio = 0;
   if (p && p.duration_ms) ratio = p.looping ? (p.elapsed_ms % p.duration_ms) / p.duration_ms : Math.min(1, p.elapsed_ms / p.duration_ms);
   dockNow.style.setProperty("--progress", ratio);

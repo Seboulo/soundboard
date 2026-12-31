@@ -772,6 +772,63 @@ function fakeApp() {
       await p.evaluate(() => { window.app.config.sounds = window.app.config.sounds.filter((x) => x.id !== 'f'); window.app.emit('snapshot', window.app.snapshot()); });
       assert.equal(await p.$('#grid .pad[data-id="f"]'), null);
     }),
+    test('24. Signal : rien ne se chevauche, de la fenêtre étroite à la large, tout allumé ou non', async ({ p, shot }) => {
+      // Renvoie ce qui déborde de la fenêtre ou passe sur un voisin.
+      const problems = () => p.evaluate(() => {
+        const seen = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+        const name = (e) => e.id || e.className || e.tagName;
+        const els = [...document.querySelectorAll('.sg-top .brand, .sg-top .search-box, .sg-actions > button, .sg-tabs .tab, .sg-tools > *, #dock-now, #btn-stop, .dock-states .pill, #share-stop, #mic-toggle, .dock-vol, #cable-status, #btn-dock-more')].filter(seen);
+        const out = [];
+        const rects = els.map((e) => e.getBoundingClientRect());
+        rects.forEach((r, i) => {
+          if (r.left < -0.5 || r.right > innerWidth + 0.5) out.push(`${name(els[i])} sort de la fenêtre`);
+          for (let j = i + 1; j < rects.length; j++) {
+            const q = rects[j];
+            if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) out.push(`${name(els[i])} sur ${name(els[j])}`);
+          }
+        });
+        const playing = document.querySelector('#dock-now:not(.idle) .dock-name');
+        if (playing && playing.getBoundingClientRect().width < 60) out.push('nom du son en cours illisible');
+        return out;
+      });
+      const dockHeight = () => p.$eval('#dock', (d) => d.offsetHeight);
+      const ready = (ok) => p.evaluate((on) => { window.app.config.settings.virtual_device = on ? 'CABLE Input' : null; window.app.emit('snapshot', window.app.snapshot()); }, ok);
+      const widths = [1280, 1100, 960, 800, 640];
+      // Au calme : Discord prêt, puis « Discord n'entend rien ».
+      for (const ok of [true, false]) {
+        await ready(ok);
+        for (const w of widths) {
+          await p.setViewportSize({ width: w, height: 680 });
+          assert.deepStrictEqual(await problems(), [], `au calme, ${ok ? 'prêt' : 'à réparer'}, ${w} px`);
+          // Taille d'origine de la fenêtre et plus large : la barre du bas tient sur une ligne.
+          if (w >= 960) assert.ok((await dockHeight()) <= 80, `barre du bas sur une ligne à ${w} px`);
+        }
+      }
+      await shot('signal-960-calme');
+      // Tout allumé : un son au long nom, partage en direct, Surprise, son programmé, salon, ne pas déranger.
+      await p.setViewportSize({ width: 1280, height: 680 });
+      await p.click('#btn-dock-more');
+      await p.click('#ctx-menu >> text=Partager une appli');
+      await p.waitForSelector('.share-app');
+      await p.click('.share-go');
+      await p.waitForSelector('#share-pill.live');
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => {
+        window.app.find('e').name = 'Musique calme pour les longues soirées entre potes';
+        window.app.config.settings.scheduled = [{ id: 'x', sound_id: 'a', at_ms: Date.now() + 3600e3 }];
+        window.app.emit('snapshot', { ...window.app.snapshot(), surprise_on: true });
+        document.querySelector('#dnd-toggle').classList.add('on');
+        window.app.emit('playing', [{ id: 'e', elapsed_ms: 12000, duration_ms: 95000, looping: false }]);
+      });
+      for (const w of widths) {
+        await p.setViewportSize({ width: w, height: 680 });
+        assert.deepStrictEqual(await problems(), [], `tout allumé, ${w} px`);
+        assert.ok((await dockHeight()) <= 130, `barre du bas : deux lignes au plus à ${w} px`);
+        // ✕ du partage : toujours cliquable (il passait sous le micro).
+        assert.equal(await p.$eval('#share-stop', (e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e.contains(hit); }), true, `✕ du partage cliquable à ${w} px`);
+        await shot(`signal-${w}-tout`);
+      }
+    }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.
       assert.ok(!(await p.isVisible('#share-pill')));

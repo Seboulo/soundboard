@@ -2417,7 +2417,7 @@ kbd { font-family: inherit; }
 .sg-top .search-box .ico { left: 13px; width: 17px; height: 17px; }
 .sg-top #search { width: 100%; height: 40px; padding: 0 12px 0 40px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
 .sg-top #search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
-.sg-actions { flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-end; gap: 8px; }
+.sg-actions { flex: 1 0 auto; display: flex; justify-content: flex-end; gap: 8px; }
 .sg-actions button { flex: none; height: 40px; padding: 0 13px; border-radius: 10px; white-space: nowrap; }
 .sg-actions button .ico { width: 17px; height: 17px; }
 .sg-actions button:not(.primary) { background: var(--panel); }
@@ -2551,6 +2551,8 @@ main { padding: 14px 20px 20px; }
   pointer-events: none;
 }
 #grid:not(.list) .pad .left { display: none; color: var(--text); font-weight: 600; }
+/* Une durée ne bouge pas : chiffres normaux (les deux-points restent serrés). */
+#grid .pad .dur { font-variant-numeric: normal; }
 #grid:not(.list) .pad.playing .left { display: block; }
 #grid:not(.list) .pad.playing .dur { display: none; }
 #grid:not(.list) .pad .key {
@@ -2665,13 +2667,17 @@ main { padding: 14px 20px 20px; }
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 76px;
-  padding: 0 16px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 76px;
+  padding: 10px 16px;
   background: var(--panel);
   border-top: 1px solid var(--border);
 }
-.dock-now { flex: 0 1 370px; min-width: 120px; display: flex; align-items: center; gap: 12px; }
+/* Ce qui joue prend la place libre. Si tout ne tient pas sur une ligne
+   (fenêtre étroite, plusieurs états allumés), la suite passe dessous :
+   rien ne se chevauche jamais. */
+.dock-now { flex: 1 1 250px; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .dock-badge { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; font-size: 24px; line-height: 1; background: color-mix(in srgb, var(--pad-color, var(--muted)) 34%, var(--panel)); }
 .dock-now.idle .dock-badge { background: var(--fill); }
 .dock-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -2682,11 +2688,12 @@ main { padding: 14px 20px 20px; }
 .dock-now.idle .dock-bar { visibility: hidden; }
 .dock-time { flex: none; min-width: 86px; text-align: right; font-size: 28px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dock-now.idle .dock-time { display: none; }
+.dock-time i { font-style: normal; font-variant-numeric: normal; }
 .sg-dock #btn-stop { flex: none; height: 44px; padding: 0 14px; gap: 8px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
 .sg-dock #btn-stop kbd { padding: 0 5px; border: 1px solid currentColor; border-radius: 5px; font-size: 11px; font-weight: 500; line-height: 16px; opacity: .85; }
 body:not(.is-playing) .sg-dock #btn-stop { background: var(--fill); border-color: transparent; color: var(--muted); }
-.dock-states { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.dock-right { flex: none; display: flex; align-items: center; gap: 10px; }
+.dock-states { flex: none; display: flex; align-items: center; gap: 8px; }
+.dock-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .sg-dock .pill { flex: none; height: 40px; max-width: 220px; padding: 0 12px; gap: 8px; border-radius: 10px; font-size: 13px; font-weight: 500; white-space: nowrap; }
 .sg-dock .pill .ico { width: 16px; height: 16px; flex: none; }
 .sg-dock .pill .pill-text, .sg-dock .pill .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -2701,6 +2708,8 @@ body:not(.is-playing) .sg-dock #btn-stop { background: var(--fill); border-color
 .dock-vol { display: flex; flex-direction: column; gap: 3px; width: 168px; font-size: 12px; color: var(--muted); }
 .dock-vol-head { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
 .dock-vol-head b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.dock-vol-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dock-vol-head .short { display: none; }
 .dock-vol input { width: 100%; height: 16px; margin: 0; padding: 0; border: 0; background: transparent; }
 .sg-dock #cable-status .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .sg-dock #cable-status.ko { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--text); }
@@ -2722,30 +2731,35 @@ body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
 /* Fenêtre étroite : on garde l'essentiel, dans l'ordre d'importance. */
 @media (max-width: 1180px) {
   .sg-dock #btn-stop kbd { display: none; }
-  .dock-vol { width: 130px; }
+  .dock-vol { width: 160px; }
   .dock-time { font-size: 24px; min-width: 72px; }
   .dock-states .pill .pill-text, .dock-states .pill .lbl { display: none; }
   .dock-states .pill { padding: 0 11px; }
 }
 @media (max-width: 1000px) {
-  .dock-vol-head span { display: none; }
-  .dock-vol { width: 110px; }
-  .dock-now { flex-basis: 300px; }
+  .dock-now { flex-basis: 190px; }
+  .dock-badge { display: none; }
+  .dock-vol { width: 120px; }
+  .dock-vol-head .long { display: none; }
+  .dock-vol-head .short { display: inline; }
+  .sg-dock #mic-toggle .pill-text { display: none; }
   .sg-top h1 { display: none; }
   .sg-top .brand { flex: none; }
 }
 @media (max-width: 860px) {
-  .sg-dock { gap: 8px; padding: 0 10px; }
-  .dock-badge { display: none; }
+  .sg-dock { gap: 8px; padding: 10px; }
   .sg-dock #btn-stop .lbl { display: none; }
-  .sg-dock #mic-toggle .pill-text { display: none; }
   .sg-dock #cable-status .txt { display: none; }
+  .dock-vol { width: 100px; }
   .sg-actions #tab-send .lbl, .sg-actions #btn-settings .lbl { display: none; }
   .sg-tools #sort { max-width: 120px; }
 }
 @media (max-width: 720px) {
-  .dock-vol { display: none; }
   .sg-top { gap: 10px; padding: 0 12px; }
   .sg-tabs, main { padding-left: 12px; padding-right: 12px; }
+  /* Les onglets sur toute la largeur, l'affichage et le tri dessous. */
+  .sg-tabs { flex-wrap: wrap; gap: 6px 12px; }
+  .sg-tablist { flex-basis: 100%; }
+  .sg-tools { margin-left: auto; }
 }
 .sg-tools .view-toggle button { width: auto; height: 28px !important; padding: 0 11px; }
