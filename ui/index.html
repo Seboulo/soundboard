@@ -37,7 +37,7 @@
       <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
-      <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
+      <symbol id="i-logo" viewBox="0 0 64 64"><rect x="6" y="6" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="35" y="6" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="6" y="35" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="35" y="35" width="23" height="23" rx="6.5" fill="#f5b83d" stroke="none"/></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
       <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.3" fill="currentColor" stroke="none"/></symbol>
       <symbol id="i-rewind" viewBox="0 0 24 24"><path d="M11 7 5 12l6 5zM19 7l-6 5 6 5z"/></symbol>
@@ -48,49 +48,21 @@
       <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.5V6.5a3 3 0 0 0-5.6-1.5M9 9v2.5a3 3 0 0 0 4.6 2.5M5.5 11.5a6.5 6.5 0 0 0 10.6 5M18.5 11.5a6.5 6.5 0 0 1-.4 2.2M12 18v2.5M4 4l16 16"/></symbol>
       <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3 9h18M12 9v11M12 9c-1.5-3-5-4.5-5-2s3 2 5 2zM12 9c1.5-3 5-4.5 5-2s-3 2-5 2z"/></symbol>
       <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.2A4.8 4.8 0 0 1 21 19"/></symbol>
+      <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3" y="13.5" width="4.5" height="6.5" rx="1.8"/><rect x="16.5" y="13.5" width="4.5" height="6.5" rx="1.8"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
     </defs>
   </svg>
-  <aside class="sidebar" aria-label="Onglets">
-    <div class="brand"><span class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-logo"/></svg></span><h1>Soundboard</h1></div>
-    <nav class="side-nav">
-      <div id="tabs" class="tabs"></div>
-      <button id="tab-send" type="button" class="tab tab-send" title="Envoyer un GIF, une image ou une vidéo sur l'écran d'un pote du salon"><svg class="ico"><use href="#i-send"/></svg><span class="tab-name">Envoyer</span></button>
-      <button id="btn-new-tab" type="button" class="tab tab-add" title="Créer un onglet pour ranger tes sons"><svg class="ico"><use href="#i-plus"/></svg><span class="tab-name">Nouvel onglet</span></button>
-    </nav>
-    <div class="side-foot">
-      <button id="cable-status" class="pill" type="button" title="État du câble virtuel"></button>
-      <button id="mic-toggle" class="pill" type="button" hidden></button>
-      <div class="share-wrap">
-        <button id="share-pill" class="pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-pop" title="Partager le son d'une appli (Spotify…) dans le salon Discord"><svg class="ico"><use href="#i-volume"/></svg><span class="pill-text">Partager une appli</span></button>
-        <button id="share-stop" type="button" class="share-x" hidden aria-label="Couper le partage tout de suite" title="Couper le partage tout de suite"><svg class="ico"><use href="#i-x"/></svg></button>
-      </div>
-      <div class="room-wrap" hidden>
-      <button id="room-pill" class="pill" type="button" aria-haspopup="menu" aria-expanded="false" title="Salon entre potes : choisis chez qui tes sons sont joués"></button>
-      <div id="room-menu" class="menu" role="menu" hidden></div>
-    </div>
-      <button id="dnd-toggle" class="pill" type="button" aria-pressed="false" hidden></button>
-    </div>
-  </aside>
   <section id="share-pop" class="share-pop" role="dialog" aria-label="Partager une appli" tabindex="-1" hidden></section>
   <div class="app-main">
-  <header class="topbar">
-    <div class="view-toggle" role="group" aria-label="Affichage">
-      <button type="button" data-view="grid" title="Affichage en grille"><svg class="ico"><use href="#i-grid"/></svg></button>
-      <button type="button" data-view="list" title="Affichage en liste"><svg class="ico"><use href="#i-list"/></svg></button>
+  <!-- Signal : en haut, la marque, une seule barre pour chercher un son ou une action, et trois boutons. -->
+  <header class="sg-top">
+    <div class="brand"><span class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-logo"/></svg></span><h1>Soundboard</h1></div>
+    <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher un son ou une action (tape n'importe où)" title="Chercher un son ou une action (Ctrl+F, ou tape n'importe où dans la fenêtre). Entrée joue le premier son." autocomplete="off"></label>
+    <div class="sg-actions">
+      <button id="tab-send" type="button" title="Envoyer un GIF, une image ou une vidéo sur l'écran d'un pote du salon"><svg class="ico"><use href="#i-send"/></svg><span class="lbl">Envoyer</span></button>
+      <button id="btn-add-menu" type="button" class="primary" aria-haspopup="menu" title="Ajouter des sons : fichiers (Ctrl+O), lien, recherche en ligne, micro, texte lu, pack"><svg class="ico"><use href="#i-plus"/></svg><span class="lbl">Ajouter</span></button>
+      <button id="btn-settings" type="button" title="Réglages (Ctrl+,)"><svg class="ico"><use href="#i-sliders"/></svg><span class="lbl">Réglages</span></button>
     </div>
-    <button id="btn-random" type="button" title="Jouer un son au hasard de cet onglet"><svg class="ico"><use href="#i-shuffle"/></svg><span class="lbl">Au hasard</span></button>
-    <button id="surprise-toggle" type="button" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
-    <button id="schedule-pill" type="button" class="on" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span class="lbl"></span></button>
-    <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Stop</span></button>
-    <div class="spacer"></div>
-    <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher…" title="Rechercher un son (Ctrl+F, ou tape n'importe où dans la fenêtre)" autocomplete="off"></label>
-    <button id="btn-online" type="button" title="Chercher des sons sur internet"><svg class="ico"><use href="#i-globe"/></svg><span class="lbl">En ligne</span></button>
-    <button id="btn-add" type="button" class="primary" title="Ajouter des fichiers audio (Ctrl+O)"><svg class="ico"><use href="#i-plus"/></svg><span class="lbl">Ajouter</span></button>
-    <span class="tb-sep" aria-hidden="true"></span>
-    <button id="btn-stats" type="button" class="icon ghost" title="Statistiques"><svg class="ico"><use href="#i-chart"/></svg></button>
-    <button id="btn-theme" type="button" class="icon ghost"><svg class="ico"><use href="#i-auto"/></svg></button>
-    <button id="btn-settings" type="button" class="icon ghost" title="Réglages (Ctrl+,)"><svg class="ico"><use href="#i-sliders"/></svg></button>
   </header>
 
   <div id="update-banner" class="banner" hidden>
@@ -102,10 +74,19 @@
   </div>
   <div id="warnings" class="warnings" hidden></div>
 
-  <nav class="tabbar">
+  <!-- Les onglets en ligne, puis l'affichage et le tri. -->
+  <nav class="sg-tabs" aria-label="Onglets">
     <div class="view-title"><h2 id="view-title">Tous</h2><span id="view-count"></span></div>
-    <div class="spacer"></div>
-    <select id="sort" title="Ordre des sons">
+    <div class="sg-tablist">
+      <div id="tabs" class="tabs"></div>
+      <button id="btn-new-tab" type="button" class="tab tab-add" title="Créer un onglet pour ranger tes sons"><svg class="ico"><use href="#i-plus"/></svg><span class="tab-name">Onglet</span></button>
+    </div>
+    <div class="sg-tools">
+      <div class="view-toggle" role="group" aria-label="Affichage">
+        <button type="button" data-view="grid" title="Affichage en grille">Grille</button>
+        <button type="button" data-view="list" title="Affichage en liste">Liste</button>
+      </div>
+      <select id="sort" title="Ordre des sons">
       <option value="favorites">★ Favoris d'abord</option>
       <option value="manual">Mon ordre</option>
       <option value="name">Nom (A → Z)</option>
@@ -114,24 +95,32 @@
       <option value="duration">Les plus courts</option>
       <option value="color">Par couleur</option>
     </select>
-    <label class="size" title="Taille des pads"><svg class="ico sz-s" aria-hidden="true"><use href="#i-grid"/></svg><input id="pad-size" type="range" min="100" max="220" step="10" aria-label="Taille des pads"><svg class="ico sz-l" aria-hidden="true"><use href="#i-grid"/></svg></label>
-    <div class="more">
-      <button id="btn-more" type="button" class="icon" title="Plus d'actions" aria-haspopup="menu" aria-expanded="false"><svg class="ico"><use href="#i-more"/></svg></button>
-      <div id="more-menu" class="menu" role="menu" hidden>
-        <button id="btn-select" type="button" role="menuitem" title="Sélectionner plusieurs sons pour les ranger d'un coup (ou Ctrl + clic sur un son)"><svg class="ico"><use href="#i-check"/></svg>Sélectionner plusieurs sons</button>
-        <button id="btn-export" type="button" role="menuitem" title="Exporter : enregistrer les sons de cet onglet dans un .zip à partager"><svg class="ico"><use href="#i-upload"/></svg>Exporter en .zip</button>
-        <button id="btn-import" type="button" role="menuitem" title="Importer : ajouter les sons d'un pack .zip"><svg class="ico"><use href="#i-download"/></svg>Importer un pack .zip</button>
-        <hr>
-        <button id="btn-replay" type="button" role="menuitem" title="Fait un son de ce qui s'est dit dans Discord ces 30 dernières secondes (raccourci dans Réglages)"><svg class="ico" aria-hidden="true"><use href="#i-rewind"/></svg>Rejouer les 30 dernières secondes</button>
-        <button id="btn-record" type="button" role="menuitem" title="Enregistre un son avec ton micro"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg>Enregistrer au micro</button>
-        <button id="btn-tts" type="button" role="menuitem" title="Une voix de Windows lit ce que tu écris"><svg class="ico" aria-hidden="true"><use href="#i-speech"/></svg>Texte → voix</button>
-        <button id="btn-clip" type="button" role="menuitem" title="Une image, un GIF ou une vidéo qui s'affiche sur l'écran d'un pote du salon"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg>Envoyer un extrait à un pote</button>
-        <hr>
-        <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
-        <button id="btn-follow" type="button" role="menuitem" title="Colle le lien du pack d'un pote : ses nouveaux sons arrivent tout seuls"><svg class="ico" aria-hidden="true"><use href="#i-inbox"/></svg>Suivre le pack d'un pote</button>
+      <div class="more">
+        <button id="btn-more" type="button" class="icon" title="Plus d'actions sur ces sons" aria-haspopup="menu" aria-expanded="false"><svg class="ico"><use href="#i-more"/></svg></button>
+        <div id="more-menu" class="menu" role="menu" hidden>
+          <label class="size" title="Taille des tuiles"><span class="size-lbl">Taille des tuiles</span><svg class="ico sz-s" aria-hidden="true"><use href="#i-grid"/></svg><input id="pad-size" type="range" min="100" max="220" step="10" aria-label="Taille des pads"><svg class="ico sz-l" aria-hidden="true"><use href="#i-grid"/></svg></label>
+          <button id="btn-select" type="button" role="menuitem" title="Sélectionner plusieurs sons pour les ranger d'un coup (ou Ctrl + clic sur un son)"><svg class="ico"><use href="#i-check"/></svg>Sélectionner plusieurs sons</button>
+          <button id="btn-export" type="button" role="menuitem" title="Exporter : enregistrer les sons de cet onglet dans un .zip à partager"><svg class="ico"><use href="#i-upload"/></svg>Exporter en .zip</button>
+          <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
+        </div>
       </div>
     </div>
   </nav>
+
+  <!-- Boutons d'origine des actions rangées dans les menus « Ajouter » et « Plus » :
+       les menus cliquent dessus, leur câblage ne change pas. -->
+  <div id="actions-store" hidden>
+    <button id="btn-add" type="button">Ajouter</button>
+    <button id="btn-online" type="button">En ligne</button>
+    <button id="btn-import" type="button" role="menuitem" title="Importer : ajouter les sons d'un pack .zip"><svg class="ico"><use href="#i-download"/></svg>Importer un pack .zip</button>
+    <button id="btn-replay" type="button" role="menuitem" title="Fait un son de ce qui s'est dit dans Discord ces 30 dernières secondes (raccourci dans Réglages)"><svg class="ico" aria-hidden="true"><use href="#i-rewind"/></svg>Rejouer les 30 dernières secondes</button>
+    <button id="btn-record" type="button" role="menuitem" title="Enregistre un son avec ton micro"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg>Enregistrer au micro</button>
+    <button id="btn-tts" type="button" role="menuitem" title="Une voix de Windows lit ce que tu écris"><svg class="ico" aria-hidden="true"><use href="#i-speech"/></svg>Texte → voix</button>
+    <button id="btn-clip" type="button" role="menuitem" title="Une image, un GIF ou une vidéo qui s'affiche sur l'écran d'un pote du salon"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg>Envoyer un extrait à un pote</button>
+    <button id="btn-follow" type="button" role="menuitem" title="Colle le lien du pack d'un pote : ses nouveaux sons arrivent tout seuls"><svg class="ico" aria-hidden="true"><use href="#i-inbox"/></svg>Suivre le pack d'un pote</button>
+    <button id="btn-random" type="button">Au hasard</button>
+    <button id="btn-stats" type="button">Statistiques</button>
+  </div>
 
   <main>
     <div id="selection-bar" class="selection-bar" hidden>
@@ -151,6 +140,7 @@
       </div>
       <button id="selection-cancel" type="button" class="ghost">Terminé</button>
     </div>
+    <div id="search-actions" class="search-actions" role="group" aria-label="Actions trouvées" hidden></div>
     <div id="grid" class="grid"></div>
     <div id="search-empty" class="empty" hidden>
       <p>Aucun son ne correspond à ta recherche.</p>
@@ -342,6 +332,36 @@
   <datalist id="tick-100"><option value="1"></option></datalist>
   <footer id="version" class="version"></footer>
   </div>
+
+  <!-- Signal : le direct reste en bas. Ce qui joue et le temps restant, Tout arrêter,
+       le micro, le volume dans Discord, l'état de Discord, et le menu « Plus ». -->
+  <footer id="dock" class="sg-dock" aria-label="En direct">
+    <div id="dock-now" class="dock-now idle">
+      <span class="dock-badge" aria-hidden="true"></span>
+      <span class="dock-txt"><b class="dock-name">Rien ne joue</b><small class="dock-sub">Clique un son ou appuie sur sa touche</small><span class="dock-bar"><i></i></span></span>
+      <span class="dock-time" aria-live="off"></span>
+    </div>
+    <button id="btn-stop" type="button" class="danger" title="Tout arrêter (Échap)"><svg class="ico"><use href="#i-stop"/></svg><span class="lbl">Tout arrêter</span><kbd>Échap</kbd></button>
+    <div class="dock-states">
+      <button id="surprise-toggle" type="button" class="pill" title="Mode Surprise : des sons qui partent tout seuls, au hasard"><svg class="ico dice" aria-hidden="true"><use href="#i-dice"/></svg><span class="lbl">Surprise</span></button>
+      <button id="schedule-pill" type="button" class="pill on" hidden><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg><span class="lbl"></span></button>
+      <div class="share-wrap">
+        <button id="share-pill" class="pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-pop" title="Partager le son d'une appli (Spotify…) dans le salon Discord"><svg class="ico"><use href="#i-volume"/></svg><span class="pill-text">Partager une appli</span></button>
+        <button id="share-stop" type="button" class="share-x" hidden aria-label="Couper le partage tout de suite" title="Couper le partage tout de suite"><svg class="ico"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="room-wrap" hidden>
+        <button id="room-pill" class="pill" type="button" aria-haspopup="menu" aria-expanded="false" title="Salon entre potes : choisis chez qui tes sons sont joués"></button>
+        <div id="room-menu" class="menu" role="menu" hidden></div>
+      </div>
+      <button id="dnd-toggle" class="pill" type="button" aria-pressed="false" hidden></button>
+    </div>
+    <div class="dock-right">
+      <button id="mic-toggle" class="pill" type="button" hidden></button>
+      <label class="dock-vol" title="Volume de tes sons dans Discord"><span class="dock-vol-head"><span>Volume dans Discord</span><b id="dock-volume-value"></b></span><input id="dock-volume" type="range" min="0" max="1.5" step="0.05" aria-label="Volume des sons dans Discord"></label>
+      <button id="cable-status" class="pill" type="button" title="État du câble virtuel"></button>
+      <button id="btn-dock-more" type="button" class="icon" aria-haspopup="menu" title="Plus : partager une appli, rejouer les 30 dernières secondes, au hasard, Surprise, statistiques"><svg class="ico"><use href="#i-more"/></svg></button>
+    </div>
+  </footer>
 
   <div id="drop-overlay" class="drop-overlay" hidden><p>Lâche tes fichiers pour les ajouter</p></div>
   <div id="toast" class="toast" hidden></div>
@@ -737,8 +757,8 @@
           <div class="set-card">
           <label class="set-row"><span class="txt"><b>Taille de l'interface</b><small>Aussi avec Ctrl + et Ctrl − (Ctrl 0 pour revenir à 100 %).</small></span>
             <select data-pref="zoom"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option></select></label>
-          <label class="set-row"><span class="txt"><b>Style des tuiles</b><small>Douces : couleurs pastel. Vives : couleurs pleines. Classiques : l'ancien rendu, emoji au centre.</small></span>
-            <select data-pref="tiles"><option value="douces">Douces</option><option value="vives">Vives</option><option value="classiques">Classiques</option></select></label>
+          <label class="set-row"><span class="txt"><b>Thème</b><small>Nuit, Jour, ou comme Windows.</small></span>
+            <select id="theme-select" data-theme-choice><option value="dark">Nuit</option><option value="light">Jour</option><option value="auto">Comme Windows</option></select></label>
           <label class="set-row"><span class="txt"><b>Contraste renforcé</b><small>Texte plus foncé et bordures plus nettes.</small></span><input data-pref="contrast" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Réduire les animations</b><small>GIF figés et pas de clignotement. Suit aussi l'option de Windows « Afficher les animations ».</small></span><input data-pref="reduceMotion" type="checkbox" class="switch"></label>
           </div>

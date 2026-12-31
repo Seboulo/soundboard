@@ -142,6 +142,9 @@ enum Command {
     FadeStop(String),
     /// Nouveau volume d'un son, appliqué tout de suite s'il joue.
     SoundVolume(String, f32),
+    /// Nouveau volume des sons dans Discord (barre de lecture), appliqué
+    /// aussi aux sons en cours, sans rouvrir l'audio.
+    DiscordVolume(f32),
     StopPreview,
     SetMicMuted(bool),
     /// Bip de censure : vrai à l'appui de la touche, faux au relâchement.
@@ -301,6 +304,10 @@ impl AudioHandle {
     /// Change le volume (0–2) d'un son en cours, sans le relancer.
     pub fn sound_volume(&self, id: &str, volume: f32) {
         let _ = self.send(Command::SoundVolume(id.to_string(), volume));
+    }
+
+    pub fn discord_volume(&self, volume: f32) {
+        let _ = self.send(Command::DiscordVolume(volume));
     }
 
     pub fn listen_cable(&self, on: bool) -> Result<(), String> {
@@ -1211,6 +1218,21 @@ impl Engine {
                 for p in self.playing.iter().filter(|p| p.id == id && p.volume > 0.0) {
                     for (voice, level) in p.voices.iter().zip(&p.levels) {
                         voice.set_volume(level * volume / p.volume);
+                    }
+                }
+            }
+            Command::DiscordVolume(volume) => {
+                let old = self.settings.master_volume;
+                self.settings.master_volume = volume;
+                if old > 0.0 {
+                    for p in self.playing.iter_mut() {
+                        let monitor = p.monitor_voice;
+                        for (i, (voice, level)) in p.voices.iter().zip(p.levels.iter_mut()).enumerate() {
+                            if Some(i) != monitor {
+                                *level *= volume / old;
+                                voice.set_volume(*level);
+                            }
+                        }
                     }
                 }
             }
