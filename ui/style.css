@@ -2552,7 +2552,7 @@ main { padding: 14px 20px 20px; }
 }
 #grid:not(.list) .pad .left { display: none; color: var(--text); font-weight: 600; }
 /* Une durée ne bouge pas : chiffres normaux (les deux-points restent serrés). */
-#grid .pad .dur { font-variant-numeric: normal; }
+#grid:not(.list) .pad .dur, #grid.list .pad .dur { font-variant-numeric: normal; }
 #grid:not(.list) .pad.playing .left { display: block; }
 #grid:not(.list) .pad.playing .dur { display: none; }
 #grid:not(.list) .pad .key {
