@@ -721,6 +721,28 @@ function fakeApp() {
       await p.click('#dlg-stats >> text=Tout décocher');
       assert.strictEqual(await p.isDisabled('#dlg-stats [data-action="tidy-delete"]'), true);
     }),
+    test('sons en double d\'un pack ouvert deux fois : enlevés', async ({ p, config, toast, shot }) => {
+      await p.click('#btn-dock-more');
+      assert.strictEqual(await p.isVisible('#ctx-menu >> text=Enlever les sons en double'), false, 'rien à enlever : pas de ligne');
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => {
+        const a = window.app;
+        a.config.sounds.forEach((s) => { s.pack_key = 'k-' + s.id; });
+        // Le même pack rouvert : mêmes fichiers, sans raccourci (déjà pris).
+        for (const id of ['a', 'b']) a.config.sounds.push({ ...JSON.parse(JSON.stringify(a.find(id))), id: id + '2', hotkey: null });
+        a.find('b2').plays = 3;
+        a.emit('snapshot', a.snapshot());
+      });
+      await p.click('#btn-dock-more');
+      assert.match(await p.textContent('#ctx-menu'), /2 sons en trop/);
+      await shot('sons-en-double');
+      await p.click('#ctx-menu >> text=Enlever les sons en double');
+      await p.click('#dlg-ask button.danger');
+      await p.waitForFunction(() => window.app.config.sounds.length === 6);
+      // Le son au raccourci reste ; sinon le plus joué.
+      assert.deepStrictEqual((await config()).sounds.map((s) => s.id), ['a', 'c', 'd', 'e', 'f', 'b2']);
+      assert.match(await toast(), /2 sons en double enlevés/);
+    }),
     test('14. fin de l\'assistant : vérification avec le Diagnostic', async ({ p, config, calls, shot }) => {
       await p.evaluate(() => { window.app.micBroken = true; });
       await p.click('#btn-settings');

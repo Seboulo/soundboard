@@ -3687,8 +3687,10 @@ fn read_pack(
             }
         };
         let key = share::key_of(&data);
+        // Déjà sur le PC, ou deux fois dans ce pack : pas de son en double.
+        let twice = keys.contains(&key);
         keys.push(key.clone());
-        if skip.contains(&key) {
+        if skip.contains(&key) || twice {
             continue;
         }
         total += data.len() as u64;
@@ -3798,6 +3800,8 @@ async fn export_pack(
 #[derive(Serialize)]
 struct ImportResult {
     added: usize,
+    /// Sons du pack déjà dans la soundboard (pack ouvert deux fois) : pas remis.
+    skipped: usize,
     errors: Vec<String>,
     snapshot: Snapshot,
 }
@@ -3818,19 +3822,36 @@ async fn import_pack(app: AppHandle, path: Option<String>) -> Result<Option<Impo
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
     let sounds_dir = state.sounds_dir.clone();
-    let (added, errors, _) =
-        tauri::async_runtime::spawn_blocking(move || read_pack(&src, &config, &sounds_dir, &Default::default()))
-        .await
-        .map_err(|e| e.to_string())??;
-    let count = added.len();
-    {
+    // Le même pack ouvert deux fois ne met pas tous ses sons en double.
+    let have: std::collections::HashSet<String> = config.sounds.iter().filter_map(|s| s.pack_key.clone()).collect();
+    let (added, errors, mut skipped) = tauri::async_runtime::spawn_blocking(move || {
+        let (added, errors, keys) = read_pack(&src, &config, &sounds_dir, &have)?;
+        let mut seen = std::collections::HashSet::new();
+        let skipped = keys.iter().filter(|k| have.contains(*k) || !seen.insert(*k)).count();
+        Ok::<_, String>((added, errors, skipped))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let count = {
         let mut config = state.config.lock_ok();
+        // Deux imports du même pack en même temps (double-clic) : le second
+        // n'ajoute rien.
+        let (added, late): (Vec<Sound>, Vec<Sound>) = added
+            .into_iter()
+            .partition(|s| !config.sounds.iter().any(|c| c.pack_key.is_some() && c.pack_key == s.pack_key));
+        for s in &late {
+            let _ = fs::remove_file(&s.path);
+        }
+        skipped += late.len();
+        let count = added.len();
         config.sounds.extend(added);
         state.save(&config)?;
-    }
+        count
+    };
     register_hotkeys(&app);
     Ok(Some(ImportResult {
         added: count,
+        skipped,
         errors,
         snapshot: state.snapshot(),
     }))
@@ -4345,6 +4366,53 @@ mod tests {
         assert_eq!(phone_match(&sounds, "u-new000000", Some("k1")), Some(("a".into(), true)));
         assert_eq!(phone_match(&sounds, "u-new000000", Some("k9")), None);
         assert_eq!(phone_match(&sounds, "u-new000000", None), None);
+    }
+
+    /// Un pack ouvert deux fois (ou qui contient deux fois le même fichier)
+    /// ne met pas ses sons en double.
+    #[test]
+    fn same_pack_twice_adds_nothing() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("sb-pack-twice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // WAV mono 16 bits, 0,1 s de silence.
+        let samples = 4410u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + samples * 2).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(44100u32.to_le_bytes());
+        wav.extend(88200u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((samples * 2).to_le_bytes());
+        wav.extend(vec![0u8; samples as usize * 2]);
+        let zip_path = dir.join("pack.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("sounds/0.wav", opts).unwrap();
+        zip.write_all(&wav).unwrap();
+        zip.start_file("sounds/1.wav", opts).unwrap();
+        zip.write_all(&wav).unwrap();
+        zip.start_file("pack.json", opts).unwrap();
+        let json = r#"{"sounds":[{"name":"A","file":"sounds/0.wav"},{"name":"A bis","file":"sounds/1.wav"}]}"#;
+        zip.write_all(json.as_bytes()).unwrap();
+        zip.finish().unwrap();
+
+        let sounds_dir = dir.join("sounds");
+        let config = Config::default();
+        let (added, errors, keys) = super::read_pack(&zip_path, &config, &sounds_dir, &Default::default()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((added.len(), keys.len()), (1, 2));
+        let have = added.iter().filter_map(|s| s.pack_key.clone()).collect();
+        let (again, _, _) = super::read_pack(&zip_path, &config, &sounds_dir, &have).unwrap();
+        assert!(again.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     use super::{old_sound_entries, orphan_files, surprise_delay, phone_match, take_due, take_sounds, Scheduled, Sound, SoundPatch};
