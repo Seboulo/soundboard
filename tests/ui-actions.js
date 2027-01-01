@@ -1330,6 +1330,8 @@ function fakeApp() {
     }),
     test('27. image de fond réduite ; préférences abîmées ou anciennes', async ({ p, toast, shot }) => {
       const boot = async (ls, file, broken) => {
+        // L'écriture du fichier attend un peu : elle ne doit pas tomber après le ménage.
+        await p.waitForTimeout(400);
         await p.evaluate(([l, f, b]) => {
           for (const k of Object.keys(localStorage)) if (!k.includes('seenVersion')) localStorage.removeItem(k);
           sessionStorage.clear();
@@ -1349,6 +1351,15 @@ function fakeApp() {
       await p.setInputFiles('#display-panel input[type=file]', { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(big) });
       await eventually(async () => /1920 × 1152/.test(await p.textContent('#display-panel [data-info]')), 'réduite');
       await eventually(() => p.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage.startsWith('url("data:image/jpeg')), 'affichée');
+      // Et vraiment visible : un coin vide de la page n'est plus de la couleur du thème.
+      const corner = async () => (await p.screenshot({ clip: { x: 4, y: 560, width: 8, height: 8 } })).toString('base64');
+      const withImage = await corner();
+      await p.evaluate(() => Display.set('back', 'degrade'));
+      const withGradient = await corner();
+      await p.evaluate(() => Display.set('back', 'uni'));
+      const plain = await corner();
+      assert.ok(withImage !== plain && withGradient !== plain && withImage !== withGradient, 'image et dégradé visibles');
+      await p.evaluate(() => Display.set('back', 'image'));
       await shot('affichage-image');
       await p.setInputFiles('#display-panel input[type=file]', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('pas une image') });
       await eventually(async () => /illisible/.test(await toast()), 'fichier qui n\'est pas une image');

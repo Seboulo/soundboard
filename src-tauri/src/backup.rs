@@ -133,9 +133,12 @@ pub fn read(src: &Path, sounds_dir: &Path, images_dir: &Path) -> Result<Config, 
     Ok(config)
 }
 
+/// Images de fond : leur id et leurs octets.
+pub type Images = Vec<(String, Vec<u8>)>;
+
 /// Affichage gardé dans une sauvegarde, avec ses images de fond (id, octets).
 /// Rien pour une sauvegarde faite avant la page « Affichage ».
-pub fn read_display(src: &Path) -> Option<(String, Vec<(String, Vec<u8>)>)> {
+pub fn read_display(src: &Path) -> Option<(String, Images)> {
     let mut zip = zip::ZipArchive::new(fs::File::open(src).ok()?).ok()?;
     let mut text = String::new();
     zip.by_name(crate::display::FILE).ok()?.take(MAX_CONFIG).read_to_string(&mut text).ok()?;

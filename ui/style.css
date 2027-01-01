@@ -2357,7 +2357,7 @@ main { padding: calc(14px * var(--dn)) 20px 20px; }
 .menu.ctx-menu:has(button.two) { width: 330px; max-width: calc(100vw - 16px); }
 
 /* --- Les sons : tuile neutre, l'image sur la couleur du son --- */
-#grid:not(.list) { grid-template-columns: repeat(auto-fill, minmax(min(var(--pad-size), 100%), 1fr)); gap: calc(10px * var(--dn)); }
+#grid:not(.list) { grid-template-columns: repeat(auto-fill, minmax(min(calc(var(--pad-size) * max(1, var(--fs))), 100%), 1fr)); gap: calc(10px * var(--dn)); }
 #grid:not(.list) .pad {
   --c: var(--pad-color, var(--muted));
   display: grid;
@@ -2574,7 +2574,7 @@ main { padding: calc(14px * var(--dn)) 20px 20px; }
 body:not(.is-playing) .sg-dock #btn-stop { background: var(--fill); border-color: transparent; color: var(--muted); }
 .dock-states { flex: none; display: flex; align-items: center; gap: 8px; }
 .dock-right { flex: none; margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.sg-dock .pill { flex: none; height: 40px; max-width: 220px; padding: 0 12px; gap: 8px; border-radius: 10px; font-size: calc(13px * var(--fs)); font-weight: 500; white-space: nowrap; }
+.sg-dock .pill { flex: none; height: 40px; max-width: calc(220px * var(--fs)); padding: 0 12px; gap: 8px; border-radius: 10px; font-size: calc(13px * var(--fs)); font-weight: 500; white-space: nowrap; }
 .sg-dock .pill .ico { width: 16px; height: 16px; flex: none; }
 .sg-dock .pill .pill-text, .sg-dock .pill .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sg-dock .pill.on, .sg-dock .pill.dnd.on { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); border-color: var(--accent-line); color: var(--text); }

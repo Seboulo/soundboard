@@ -109,7 +109,7 @@ pub fn backup_files(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Remet l'affichage d'une sauvegarde. Une sauvegarde d'avant cette version
 /// n'en a pas : l'affichage actuel reste.
-pub fn restore(dir: &Path, text: &str, images: Vec<(String, Vec<u8>)>) {
+pub fn restore(dir: &Path, text: &str, images: crate::backup::Images) {
     if !valid(text) {
         return;
     }

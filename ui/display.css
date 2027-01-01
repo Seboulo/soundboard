@@ -10,15 +10,19 @@
   background: var(--bg) center / cover no-repeat;
 }
 :root[data-back="degrade"] body::before { background-image: linear-gradient(var(--bg) 20%, color-mix(in srgb, var(--accent) 26%, var(--bg))); }
+:root:is([data-back="degrade"], [data-back="image"]) body { background: none; }
 /* Un texte posé sur le fond garde un support uni : toujours lisible. */
-:root:is([data-back="degrade"], [data-back="image"]) :is(.group-head, .list-head, .version) { background: var(--panel); border-radius: 8px; }
+:root:is([data-back="degrade"], [data-back="image"]) :is(.group-head, .list-head, .version, .group-empty) { background: var(--panel); border-radius: 8px; }
 :root:is([data-back="degrade"], [data-back="image"]) .group-head { justify-self: start; align-self: flex-start; padding-right: 10px; }
 :root:is([data-back="degrade"], [data-back="image"]) main > .empty:not([hidden]) { background: var(--panel); border-radius: 14px; }
-:root:is([data-back="degrade"], [data-back="image"]) body.send-mode main { background: var(--bg); }
+:root:is([data-back="degrade"], [data-back="image"]) body.send-mode { background: var(--bg); }
 .version { width: fit-content; }
 
 /* ---------- Cartes ---------- */
 #grid .pad { --pad-ink: #15171a; }
+/* Seules les cartes à l'écran sont calculées : avec 1 000 sons, changer de
+   thème ou glisser un curseur reste immédiat. */
+#grid .pad { content-visibility: auto; contain-intrinsic-size: auto 1px; }
 :root[data-fill="teinte"] #grid .pad {
   --pad-bg: color-mix(in srgb, var(--c) 24%, var(--pad-solid));
   --pad-bd: color-mix(in srgb, var(--c) 45%, var(--pad-solid));
@@ -27,6 +31,7 @@
 :root[data-fill="plein"] #grid .pad {
   --pad-bg: var(--c);
   --pad-bd: transparent;
+  --muted: var(--pad-ink);
   color: var(--pad-ink);
 }
 :root[data-fill="plein"] #grid .pad :is(.name, .meta, .dur, .left, .num, .key, .key b) { color: var(--pad-ink); }
@@ -54,7 +59,7 @@
 }
 .no-dur #grid .pad .dur, .no-dur .list-head .dur { display: none; }
 .no-key #grid .pad .key kbd { display: none; }
-.no-key #grid .pad .key:not(:has(b, .listening, .missing-tag)), .no-key .list-head .key { display: none; }
+.no-key .list-head .key { display: none; }
 
 /* Sans image ni emoji : le nom d'abord. */
 :root[data-pic="rien"] #grid .pad .icon { display: none; }
@@ -78,7 +83,6 @@
 :root[data-shape="etroite"] #grid:not(.list) .pad .edit.more { top: calc(50% - 12px); }
 :root[data-shape="etroite"] #grid:not(.list) .pad .fav.on { left: 33px; top: 3px; }
 :root[data-shape="etroite"][data-pic="rien"] #grid:not(.list) .pad .fav.on { left: 1px; top: 1px; }
-:root[data-pic="rien"]:not([data-shape="carree"]):not([data-shape="etroite"]) #grid:not(.list) .pad:has(.fav.on) { padding-top: calc(10px * var(--dn)); }
 
 /* ---------- Animations coupées ---------- */
 :root[data-motion="off"] #grid .pad .progress, :root[data-motion="off"] .dock-bar, :root[data-motion="off"] #grid .pad .eq { display: none; }
@@ -95,7 +99,7 @@ body.send-mode :is(#top-online, #top-random) { display: none; }
 .sg-top .views-switch[hidden] { display: none; }
 .sg-top .views-switch button { width: auto; height: 34px !important; padding: 0 11px; border-radius: 8px; background: transparent; font-size: calc(12.5px * var(--fs)); }
 .sg-top .views-switch button.on { background: var(--panel); }
-#views-select { flex: none; height: 40px; max-width: 150px; border-radius: 10px; }
+#views-select { flex: none; width: 140px; height: 40px; border-radius: 10px; }
 #views-select.few { display: none; }
 :root.contrast .view-toggle button.on, :root.contrast .sg-tabs .tab.active { background: var(--text); color: var(--bg); }
 :root.contrast .sg-tabs .tab.active .tab-count { color: var(--bg); }
@@ -103,7 +107,7 @@ body.send-mode :is(#top-online, #top-random) { display: none; }
 @media (max-width: 920px) {
   .views-switch { display: none; }
   #views-select.few:not([hidden]) { display: block; }
-  #views-select { max-width: 110px; }
+  #views-select { width: 110px; }
 }
 @media (max-width: 720px) { .sg-actions { gap: 6px; } .sg-top .search-box { min-width: 90px; } }
 
