@@ -38,11 +38,12 @@
       <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
-      <symbol id="i-logo" viewBox="0 0 64 64"><rect x="6" y="6" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="35" y="6" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="6" y="35" width="23" height="23" rx="6.5" fill="currentColor" fill-opacity=".55" stroke="none"/><rect x="35" y="35" width="23" height="23" rx="6.5" fill="#f5b83d" stroke="none"/></symbol>
+      <symbol id="i-logo" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="#26292f" stroke="none"/><rect x="13" y="13" width="38" height="38" rx="10" fill="#f5b83d" stroke="none"/><path d="M23 26v12M29 21v22M35 24v16M41 28v8" fill="none" stroke="#1b1d21" stroke-width="3.6" stroke-linecap="round"/></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5 20 4"/></symbol>
       <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.3" fill="currentColor" stroke="none"/></symbol>
       <symbol id="i-rewind" viewBox="0 0 24 24"><path d="M11 7 5 12l6 5zM19 7l-6 5 6 5z"/></symbol>
       <symbol id="i-speech" viewBox="0 0 24 24"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 16h-7l-4.5 3.5V16H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5z"/><path d="M8 9.5h8M8 12.5h5"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17.5 5-5 4 4 2.5-2.5 5 4.5"/></symbol>
       <symbol id="i-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17M3.5 15h17M8 5v4M16 5v4M8 15v4M16 15v4"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
       <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13.5 6.5 6h11l2.5 7.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13.5h4.5l1.5 2h4l1.5-2H20"/></symbol>
@@ -82,6 +83,7 @@
       <div id="tabs" class="tabs"></div>
       <button id="btn-new-tab" type="button" class="tab tab-add" title="Créer un onglet pour ranger tes sons"><svg class="ico"><use href="#i-plus"/></svg><span class="tab-name">Onglet</span></button>
     </div>
+    <div id="side-resize" class="side-resize" role="separator" aria-orientation="vertical" aria-label="Largeur de la barre des onglets" tabindex="0" title="Glisse pour élargir ou rétrécir la barre (double-clic : taille d'origine)"></div>
     <div class="sg-tools">
       <div class="view-toggle" role="group" aria-label="Affichage">
         <button type="button" data-view="grid" title="Affichage en grille">Grille</button>
@@ -103,6 +105,7 @@
           <button id="btn-select" type="button" role="menuitem" title="Sélectionner plusieurs sons pour les ranger d'un coup (ou Ctrl + clic sur un son)"><svg class="ico"><use href="#i-check"/></svg>Sélectionner plusieurs sons</button>
           <button id="btn-export" type="button" role="menuitem" title="Exporter : enregistrer les sons de cet onglet dans un .zip à partager"><svg class="ico"><use href="#i-upload"/></svg>Exporter en .zip</button>
           <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
+          <button id="btn-side-tabs" type="button" role="menuitem" title="Range tes onglets dans une colonne à gauche (ou remets-les en haut). Aussi dans Réglages › Général."><svg class="ico"><use href="#i-folder"/></svg><span id="side-tabs-lbl">Onglets à gauche</span></button>
         </div>
       </div>
     </div>
@@ -277,10 +280,12 @@
                 <div class="tl-row tl-tools">
                   <button type="button" data-action="set-start" title="Le passage commence là où tu en es">⇤ Début ici</button>
                   <button type="button" data-action="set-end" title="Le passage finit là où tu en es">Fin ici ⇥</button>
+                  <button type="button" data-action="clip-cut" title="Enlève un morceau au milieu de la vidéo : règle-le ensuite avec ses bords rouges">✂ Enlever un passage</button>
                   <span class="tl-len"><span class="muted">Durée</span>
                     <button type="button" data-len="5">5 s</button><button type="button" data-len="10">10 s</button><button type="button" data-len="15">15 s</button><button type="button" data-len="30">30 s</button>
                   </span>
                 </div>
+                <div class="tl-cuts" role="group" aria-label="Passages enlevés" hidden></div>
                 <small class="hint">Glisse les deux poignées jaunes pour choisir le passage à envoyer (30 s au plus).</small>
               </div>
             </div>
@@ -713,13 +718,32 @@
               <input name="room_name" maxlength="32" autocomplete="off" placeholder="Ton pseudo">
             </label>
             <label class="set-row"><span class="txt"><b>Mes potes peuvent jouer des sons chez moi</b><small>30 secondes au plus par son. « Tout arrêter » les coupe aussi.</small></span><input name="room_accept" type="checkbox" class="switch"></label>
-            <label class="set-row"><span class="txt"><b>Extraits des potes sur mon écran</b><small>Image, GIF ou vidéo dans un coin de l'écran, 30 secondes au plus, sans quitter le jeu. Ferme-le avec ✕ ou « Tout arrêter ».</small></span>
+            <label class="set-row"><span class="txt"><b>Extraits des potes sur mon écran</b><small>Image, GIF ou vidéo sur ton écran, 30 secondes au plus, sans quitter le jeu. Ferme-le avec ✕ ou « Tout arrêter ».</small></span>
               <select name="clips_mode">
                 <option value="ask">Me demander</option>
                 <option value="auto">Afficher direct</option>
                 <option value="off">Refuser</option>
               </select>
             </label>
+            <div class="set-row clips-look"><span class="txt"><b>Où et en quelle taille</b><small>Sur l'écran du jeu. « Essayer » montre une carte d'essai, sans rien envoyer.</small></span>
+              <span class="clips-look-ctrl">
+                <select name="clips_place" aria-label="Place des extraits">
+                  <option value="bas-droite">En bas à droite</option>
+                  <option value="bas-milieu">En bas au milieu</option>
+                  <option value="bas-gauche">En bas à gauche</option>
+                  <option value="haut-droite">En haut à droite</option>
+                  <option value="haut-milieu">En haut au milieu</option>
+                  <option value="haut-gauche">En haut à gauche</option>
+                </select>
+                <select name="clips_size" aria-label="Taille des extraits">
+                  <option value="petite">Petite</option>
+                  <option value="normale">Normale</option>
+                  <option value="grande">Grande</option>
+                  <option value="tres-grande">Très grande</option>
+                </select>
+                <button type="button" data-action="clips-try">Essayer</button>
+              </span>
+            </div>
             <p class="hint" id="room-state"></p>
             <div class="set-row"><span class="txt"><b>Volume de chaque pote</b><small>Baisse celui qui envoie toujours trop fort : ses sons et ses extraits chez toi. « Bloquer » : plus rien ne te parvient, sans le prévenir.</small></span><button type="button" data-action="played">Sons joués chez moi</button></div>
             <div id="block-list" class="link-list"></div>
@@ -765,6 +789,7 @@
             <select data-pref="zoom"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option></select></label>
           <label class="set-row"><span class="txt"><b>Thème</b><small>Nuit, Jour, ou comme Windows.</small></span>
             <select id="theme-select" data-theme-choice><option value="dark">Nuit</option><option value="light">Jour</option><option value="auto">Comme Windows</option></select></label>
+          <label class="set-row"><span class="txt"><b>Onglets dans une barre à gauche</b><small>Tes onglets en colonne sur le côté, avec leur nom en entier, au lieu d'une ligne en haut. Glisse son bord droit pour l'élargir ou la rétrécir.</small></span><input data-pref="sideTabs" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Contraste renforcé</b><small>Texte plus foncé et bordures plus nettes.</small></span><input data-pref="contrast" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Réduire les animations</b><small>GIF figés et pas de clignotement. Suit aussi l'option de Windows « Afficher les animations ».</small></span><input data-pref="reduceMotion" type="checkbox" class="switch"></label>
           </div>
@@ -787,6 +812,7 @@
           </label>
           <p class="hint">Gratuite : crée un compte développeur GIPHY puis <a href="#" data-action="giphy-key">crée une clé ici</a> (type « API », copie la clé). Sans clé, chaque son reçoit un emoji choisi d'après son nom.</p>
           <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
+          <div class="set-row"><span class="txt"><b>Refaire les images automatiques</b><small>Relance la recherche améliorée pour les images trouvées toutes seules. Celles que tu as choisies toi-même ne bougent pas.</small></span><button type="button" data-action="redo-images">Refaire</button></div>
           </div>
           <h3>Mises à jour et diagnostic</h3>
           <div class="set-card">
@@ -1087,12 +1113,12 @@
   <dialog id="dlg-wizard">
     <div class="form wizard">
       <section data-step="1">
-        <h2>1. Installer le micro virtuel</h2>
+        <h2>1. Tout préparer</h2>
         <p>Pour que Discord entende les sons, l'app les joue dans un « micro virtuel » gratuit : <b>VB-Audio Virtual Cable</b>.</p>
         <div class="status" data-cable></div>
         <div data-install>
-          <p class="hint">Clique sur « Installer VB-Cable » : l'app télécharge le pack officiel sur le site de VB-Audio et lance son installeur. Réponds « Oui » à Windows, puis clique sur <i>Install Driver</i>. Si le câble n'apparaît pas tout de suite, redémarre ton PC.</p>
-          <p class="hint">VB-Cable est un logiciel de VB-Audio, gratuit en donationware : si tu l'aimes, tu peux les soutenir sur leur site.</p>
+          <p class="hint">« Tout préparer » télécharge et installe VB-Cable, puis met CABLE Output comme micro par défaut de Windows pour que Discord le prenne (l'app garde ton vrai micro, et ça se remet comme avant à l'étape 3). Réponds juste « Oui » quand Windows demande l'autorisation, et « Installer » s'il demande pour le pilote. S'il faut redémarrer, la soundboard se rouvre toute seule et finit.</p>
+          <p class="hint">VB-Cable est un logiciel de VB-Audio Software (Vincent Burel), distribué en donationware : si tu l'aimes, tu peux les soutenir sur leur site.</p>
           <details>
             <summary>L'installer à la main</summary>
             <ol>
@@ -1103,7 +1129,9 @@
           </details>
         </div>
         <div class="actions">
-          <button type="button" class="primary" data-action="install-vb">Installer VB-Cable</button>
+          <button type="button" class="primary" data-action="prepare">Tout préparer</button>
+          <button type="button" class="primary" data-action="restart" hidden>Redémarrer maintenant</button>
+          <button type="button" data-action="vb-window" hidden>Ouvrir l'installeur</button>
           <button type="button" data-action="open-vb">Site officiel</button>
           <div class="spacer"></div>
           <button type="button" class="primary" data-next>Suivant</button>
@@ -1111,6 +1139,7 @@
       </section>
       <section data-step="2" hidden>
         <h2>2. Choisir ton casque et ton micro</h2>
+        <div class="status" data-prepared hidden></div>
         <label>Ton casque
           <select name="monitor_device"></select>
         </label>

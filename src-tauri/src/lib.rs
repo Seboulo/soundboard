@@ -93,6 +93,8 @@ struct AppState {
     phone: Mutex<Option<phone::PhoneServer>>,
     /// Sons en cours (pour la page du téléphone).
     playing_ids: Mutex<Vec<String>>,
+    /// Les mêmes, avec leur avancée (temps restant affiché sur le téléphone).
+    playing_now: Mutex<Vec<audio::PlayingStatus>>,
     /// Un seul téléchargement YouTube à la fois.
     youtube_busy: AtomicBool,
     /// Ajouts par lien en cours : ✕ les arrête (voir `LinkImport`).
@@ -213,6 +215,8 @@ fn apply_phone(app: &AppHandle) {
     let handler: phone::Handler = std::sync::Arc::new(move |req| match req {
         phone::Request::Sound(id) => phone_sound(&handle, &id),
         phone::Request::Image(id) => phone_image(&handle, &id),
+        phone::Request::SoundPreview(id, set) => phone_preview(&handle, &id, set),
+        phone::Request::ClipMedia(media, sound) => clip::phone_media(&handle, &media, sound).map(phone::Reply::File),
         phone::Request::Clip(id) => clip::phone_file(&handle, &id, false).map(phone::Reply::File),
         phone::Request::ClipImage(id) => clip::phone_file(&handle, &id, true).map(phone::Reply::File),
         req => phone_request(&handle, req).map(phone::Reply::Json),
@@ -256,6 +260,22 @@ fn phone_sound(app: &AppHandle, id: &str) -> Result<phone::Reply, String> {
     Ok(phone::Reply::Wav(cuts::phone_wav(&sound)?))
 }
 
+/// Durée au plus d'une écoute dans l'éditeur du téléphone : au-delà, le WAV
+/// met trop longtemps à arriver. Toucher plus loin dans l'onde écoute la suite.
+const PHONE_PREVIEW_MS: u64 = 30_000;
+
+/// Éditeur du téléphone : le son avec des réglages pas encore enregistrés,
+/// joué une fois (pas de boucle). Le volume est réglé par le téléphone.
+fn phone_preview(app: &AppHandle, id: &str, set: phone::SoundSet) -> Result<phone::Reply, String> {
+    let mut sound = find_sound(&app.state::<AppState>(), id)?;
+    let total = sound.analysis.map_or(u64::MAX, |a| a.duration_ms);
+    let end = set.end_ms.unwrap_or(total).min(total).min(set.start_ms.saturating_add(PHONE_PREVIEW_MS));
+    set_passage(&mut sound, set.start_ms, Some(end), set.cuts, set.fx);
+    sound.looping = false;
+    sound.background = false;
+    Ok(phone::Reply::Wav(cuts::phone_wav(&sound)?))
+}
+
 fn phone_image(app: &AppHandle, id: &str) -> Result<phone::Reply, String> {
     let path = find_sound(&app.state::<AppState>(), id)?.image_still.ok_or("ce son n'a pas d'image")?;
     let file = fs::File::open(&path).map_err(|e| format!("image introuvable ({e})"))?;
@@ -288,12 +308,20 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                         "img": s.image_still.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy()),
                         "v": phone_sound_version(s), "gain": gain * s.volume * level,
                         "loop": s.looping || s.background, "keep": s.keep_playing || s.background,
+                        "ms": s.play_duration_ms(),
                     })
                 })
                 .collect();
             let stop_previous = config.settings.stop_previous;
             let tabs = config.categories.clone();
+            let tab_styles = config.tab_styles.clone();
             let playing = state.playing_ids.lock_ok().clone();
+            let now: Vec<_> = state
+                .playing_now
+                .lock_ok()
+                .iter()
+                .map(|p| serde_json::json!({ "id": p.id, "at": p.elapsed_ms, "ms": p.duration_ms, "loop": p.looping }))
+                .collect();
             let in_room = !config.settings.room_code.trim().is_empty();
             let giphy = config.settings.giphy_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             drop(config);
@@ -309,7 +337,7 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                 .collect();
             Ok(serde_json::json!({
                 "version": app.package_info().version.to_string(),
-                "sounds": sounds, "tabs": tabs, "playing": playing, "stop_previous": stop_previous,
+                "sounds": sounds, "tabs": tabs, "tab_styles": tab_styles, "playing": playing, "now": now, "stop_previous": stop_previous,
                 "clips": clips, "in_room": in_room, "giphy": giphy, "room": room,
             }))
         }
@@ -342,8 +370,8 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             let pick = tauri::async_runtime::block_on(clip::clip_from_gif(app.clone(), url))?;
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
-        phone::Request::ClipLink(url) => {
-            let pick = tauri::async_runtime::block_on(clip::clip_from_link(app.clone(), url, None, None))?;
+        phone::Request::ClipLink(url, start) => {
+            let pick = tauri::async_runtime::block_on(clip::clip_from_link(app.clone(), url, start, None))?;
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
         phone::Request::ClipUpload { ext, file } => {
@@ -352,13 +380,13 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             let pick = pick?;
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
-        phone::Request::ClipSend { media, title, to, start, sound } => {
-            tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
+        phone::Request::ClipSend { media, title, to, start, end, sound } => {
+            tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, end, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
         phone::Request::ClipResend { id, title, to } => {
             let r = clip::phone_clip(&state, &id)?.clip;
-            let send = clip::send_clip(app.clone(), r.path, r.sound_id, title, to, r.start_s, r.end_s, r.volume, Some(r.style));
+            let send = clip::send_clip(app.clone(), r.path, r.sound_id, title, to, r.start_s, r.end_s, r.volume, Some(r.style), Some(r.cuts));
             tauri::async_runtime::block_on(send)?;
             Ok(serde_json::json!({ "ok": true }))
         }
@@ -368,7 +396,7 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             res
         }
         phone::Request::SoundLink { uid, url, name, category } => phone_add_link(app, &uid, &url, name, category),
-        phone::Request::SoundEdit { id, name, emoji, category } => {
+        phone::Request::SoundEdit { id, name, emoji, category, set } => {
             {
                 let mut config = state.config.lock_ok();
                 let sound = config.sounds.iter_mut().find(|s| s.id == id).ok_or("son introuvable")?;
@@ -381,10 +409,28 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                 if category.is_some() {
                     sound.category = clean_category(category);
                 }
+                if let Some(set) = set {
+                    if set.volume.is_finite() {
+                        sound.volume = set.volume.clamp(0.0, 2.0);
+                    }
+                    set_passage(sound, set.start_ms, set.end_ms, set.cuts, set.fx);
+                }
                 state.save(&config)?;
             }
+            measure_segments(app.clone());
             let _ = app.emit("snapshot", state.snapshot());
             Ok(serde_json::json!({ "ok": true }))
+        }
+        phone::Request::SoundInfo(id) => {
+            let peaks = tauri::async_runtime::block_on(get_waveform(app.clone(), id.clone()))?;
+            let s = find_sound(&state, &id)?;
+            let gain = if state.config.lock_ok().settings.normalize { s.normalize_gain(PHONE_LUFS) } else { 1.0 };
+            // Deux décimales suffisent à dessiner, et la réponse est deux fois plus courte.
+            let peaks: Vec<f64> = peaks.iter().map(|p| (*p as f64 * 100.0).round() / 100.0).collect();
+            Ok(serde_json::json!({
+                "duration_ms": s.analysis.map(|a| a.duration_ms), "start_ms": s.start_ms, "end_ms": s.end_ms,
+                "cuts": s.cuts, "volume": s.volume, "fx": s.fx, "gain": gain, "peaks": peaks,
+            }))
         }
         phone::Request::SoundRemove(id) => {
             // Seulement un son venu du téléphone : l'appli ne peut pas vider la soundboard.
@@ -401,8 +447,11 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
         }
         // Traités avant d'arriver ici (phone.rs, `apply_phone`).
         phone::Request::Icon
+        | phone::Request::Font
         | phone::Request::Manifest
         | phone::Request::Sound(_)
+        | phone::Request::SoundPreview(..)
+        | phone::Request::ClipMedia(..)
         | phone::Request::Image(_)
         | phone::Request::Clip(_)
         | phone::Request::ClipImage(_) => Err("introuvable".into()),
@@ -1511,6 +1560,17 @@ async fn replace_sound_file(app: AppHandle, id: String) -> Result<Option<Snapsho
     Ok(Some(state.snapshot()))
 }
 
+/// Découpe, passages enlevés et effets venus d'un éditeur (PC ou téléphone),
+/// ramenés dans les bornes du son.
+fn set_passage(sound: &mut Sound, start_ms: u64, end_ms: Option<u64>, cuts: Vec<cuts::Cut>, fx: sound_fx::SoundFx) {
+    sound.fx = fx.sanitized();
+    let total = sound.analysis.map_or(u64::MAX, |a| a.duration_ms);
+    sound.start_ms = start_ms.min(total);
+    // Une fin au bout du fichier revient à « pas de découpe ».
+    sound.end_ms = end_ms.filter(|&e| e < total).map(|e| e.max(sound.start_ms + 50));
+    sound.cuts = cuts::clean(cuts, sound.start_ms, sound.end_ms.unwrap_or(total));
+}
+
 #[tauri::command]
 fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound, take_hotkey: Option<bool>) -> Result<Snapshot, String> {
     {
@@ -1540,15 +1600,7 @@ fn update_sound(app: AppHandle, state: State<AppState>, sound: Sound, take_hotke
             .magic_word
             .map(|w| w.trim().chars().take(40).collect::<String>())
             .filter(|w| !w.is_empty());
-        existing.fx = sound.fx.sanitized();
-        let total = existing.analysis.map(|a| a.duration_ms).unwrap_or(u64::MAX);
-        existing.start_ms = sound.start_ms.min(total);
-        // Une fin au bout du fichier revient à « pas de découpe ».
-        existing.end_ms = sound
-            .end_ms
-            .filter(|&e| e < total)
-            .map(|e| e.max(existing.start_ms + 50));
-        existing.cuts = cuts::clean(sound.cuts, existing.start_ms, existing.end_ms.unwrap_or(total));
+        set_passage(existing, sound.start_ms, sound.end_ms, sound.cuts, sound.fx);
         state.save(&config)?;
     }
     register_hotkeys(&app);
@@ -1936,6 +1988,7 @@ fn store_image(
     id: &str,
     anim: (Vec<u8>, &str),
     still: Option<(Vec<u8>, &str)>,
+    origin: &str,
 ) -> Result<(), String> {
     let dir = images_dir(state);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1960,6 +2013,7 @@ fn store_image(
     let old = sound.clone();
     sound.image = Some(anim_path);
     sound.image_still = Some(still_path);
+    sound.image_origin = Some(origin.to_string());
     state.save(&config)?;
     drop(config);
     remove_image_files(state, &old);
@@ -1978,7 +2032,7 @@ async fn set_sound_image(app: AppHandle, id: String, still: String, anim: String
     let anim_file = giphy::download(&anim).await?;
     let still_file = if still != anim { Some(giphy::download(&still).await?) } else { None };
     let state = app.state::<AppState>();
-    store_image(&state, &id, anim_file, still_file)?;
+    store_image(&state, &id, anim_file, still_file, "chosen")?;
     Ok(state.snapshot())
 }
 
@@ -2001,7 +2055,7 @@ async fn pick_sound_image(app: AppHandle, id: String) -> Result<Snapshot, String
     }
     let data = fs::read(&path).map_err(|e| e.to_string())?;
     let ext = giphy::image_ext(&data).ok_or("ce fichier n'est pas une image")?;
-    store_image(&state, &id, (data, ext), None)?;
+    store_image(&state, &id, (data, ext), None, "chosen")?;
     Ok(state.snapshot())
 }
 
@@ -2013,6 +2067,7 @@ fn clear_sound_image(state: State<AppState>, id: String) -> Result<Snapshot, Str
         let old = sound.clone();
         sound.image = None;
         sound.image_still = None;
+        sound.image_origin = None;
         state.save(&config)?;
         old
     };
@@ -2020,15 +2075,12 @@ fn clear_sound_image(state: State<AppState>, id: String) -> Result<Snapshot, Str
     Ok(state.snapshot())
 }
 
-/// Donne une image GIPHY (la première trouvée avec son nom) aux sons
+/// Donne une image GIPHY (celle dont le titre ressemble le plus au nom) aux sons
 /// demandés (ou à tous) qui n'en ont pas. Renvoie le nombre de sons illustrés.
 #[tauri::command]
 async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, String> {
-    let state = app.state::<AppState>();
-    let Some(key) = giphy_key(&state) else {
-        return Ok(0);
-    };
-    let todo: Vec<(String, String)> = state
+    let todo: Vec<(String, String)> = app
+        .state::<AppState>()
         .config
         .lock_ok()
         .sounds
@@ -2036,31 +2088,86 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
         .filter(|s| s.image.is_none() && ids.as_ref().is_none_or(|ids| ids.contains(&s.id)))
         .map(|s| (s.id.clone(), s.name.clone()))
         .collect();
+    illustrate(&app, todo).await
+}
+
+/// Image d'avant la 4.2 qui a pu être trouvée toute seule : un GIF de GIPHY
+/// (gardé en deux fichiers, animé et fixe). Une image du PC ou d'un extrait
+/// n'a qu'un fichier.
+fn maybe_auto_image(s: &Sound) -> bool {
+    s.image_origin.is_none() && s.image.is_some() && s.image != s.image_still
+}
+
+/// Sons dont l'image serait refaite : trouvée toute seule, et celles d'avant
+/// la 4.2 dont on ne sait pas d'où elles viennent.
+#[derive(Serialize)]
+struct RedoCount {
+    auto: usize,
+    unknown: usize,
+}
+
+#[tauri::command]
+fn redo_images_count(state: State<AppState>) -> RedoCount {
+    let config = state.config.lock_ok();
+    RedoCount {
+        auto: config.sounds.iter().filter(|s| s.image.is_some() && s.image_origin.as_deref() == Some("auto")).count(),
+        unknown: config.sounds.iter().filter(|s| maybe_auto_image(s)).count(),
+    }
+}
+
+/// Refait, avec la recherche améliorée, les images trouvées toutes seules
+/// (et celles d'avant la 4.2 si `unknown`). Celles choisies à la main ne
+/// bougent pas ; un son pour lequel rien n'est trouvé garde la sienne.
+#[tauri::command]
+async fn redo_auto_images(app: AppHandle, unknown: bool) -> Result<usize, String> {
+    let todo: Vec<(String, String)> = app
+        .state::<AppState>()
+        .config
+        .lock_ok()
+        .sounds
+        .iter()
+        .filter(|s| {
+            s.image.is_some() && (s.image_origin.as_deref() == Some("auto") || (unknown && maybe_auto_image(s)))
+        })
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect();
+    illustrate(&app, todo).await
+}
+
+/// Cherche et garde une image pour chaque son (id, nom).
+async fn illustrate(app: &AppHandle, todo: Vec<(String, String)>) -> Result<usize, String> {
+    let state = app.state::<AppState>();
+    let Some(key) = giphy_key(&state) else {
+        return Ok(0);
+    };
     let mut done = 0;
     let mut searched = false;
     let mut failed = None;
     for (id, name) in todo {
         // Une recherche ratée pour un son ne doit pas bloquer les autres ; seuls
         // les soucis de clé ou de quota valent la peine d'être signalés.
-        let results = match giphy::search(&name, &key, 1).await {
+        let picked = match giphy::auto_pick(&name, &key).await {
             Ok(r) => {
                 searched = true;
                 r
             }
-            Err(e) if e.contains("clé GIPHY") || e.contains("trop de recherches") => return Err(e),
+            Err(e) if e.contains("clé GIPHY") || e.contains("trop de recherches") => {
+                // Ce qui est déjà fait reste fait : on le dit avec l'erreur.
+                return if done > 0 { Err(format!("{done} image(s) refaite(s), puis : {e}")) } else { Err(e) };
+            }
             Err(e) => {
                 failed.get_or_insert(e);
                 continue;
             }
         };
-        let Some(first) = results.into_iter().next() else {
+        let Some(first) = picked else {
             continue;
         };
         let Ok(anim) = giphy::download(&first.anim).await else {
             continue;
         };
         let still = if first.still != first.anim { giphy::download(&first.still).await.ok() } else { None };
-        if store_image(&state, &id, anim, still).is_ok() {
+        if store_image(&state, &id, anim, still, "auto").is_ok() {
             done += 1;
             let _ = app.emit("snapshot", state.snapshot());
         }
@@ -2071,6 +2178,14 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
         Some(e) if !searched => Err(e),
         _ => Ok(done),
     }
+}
+
+/// Quelques images pour un son, les plus proches de son nom d'abord.
+#[tauri::command]
+async fn suggest_images(app: AppHandle, name: String) -> Result<Vec<giphy::GifResult>, String> {
+    let key = giphy_key(&app.state::<AppState>())
+        .ok_or("Ajoute ta clé GIPHY dans les réglages (⚙ → Général) pour chercher des images.")?;
+    giphy::suggest(&name, &key, 12).await
 }
 
 #[tauri::command]
@@ -2530,6 +2645,7 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
         settings.discord_undo = config.settings.discord_undo.clone();
+        settings.setup_resume = config.settings.setup_resume.clone();
         // Volume et baisse du partage d'une appli : changés à chaud par
         // `app_share_tune` (la copie de l'interface peut être en retard).
         settings.app_share_volume = config.settings.app_share_volume;
@@ -3034,13 +3150,26 @@ async fn clip_to_sound(
     name: String,
     category: Option<String>,
     force: bool,
+    cuts: Option<Vec<cuts::Cut>>,
 ) -> Result<ClipSound, String> {
     let src = PathBuf::from(&media);
     if !src.is_file() {
         return Err("vidéo introuvable : choisis-la à nouveau".into());
     }
     let state = app.state::<AppState>();
-    let origin = clip_origin(&media, start_s, end_s);
+    let start = start_s.max(0.0);
+    let dur = if end_s > start { end_s - start } else { 30.0 };
+    // Passages enlevés de la vidéo : le son les garde en réglage, donc on
+    // peut encore les remettre dans sa fiche.
+    let start_ms = (start * 1000.0) as u64;
+    let cuts: Vec<cuts::Cut> = cuts::clean(cuts.unwrap_or_default(), start_ms, start_ms + (dur * 1000.0) as u64)
+        .into_iter()
+        .map(|c| cuts::Cut { from_ms: c.from_ms - start_ms, to_ms: c.to_ms - start_ms })
+        .collect();
+    let mut origin = clip_origin(&media, start_s, end_s);
+    if !cuts.is_empty() {
+        origin.push_str(&format!("-c{:x}", cuts::fingerprint(&cuts)));
+    }
     if !force {
         let found = state.config.lock_ok().sounds.iter().find(|s| s.clip_origin.as_deref() == Some(origin.as_str())).map(|s| s.id.clone());
         if let Some(id) = found {
@@ -3056,8 +3185,6 @@ async fn clip_to_sound(
     fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
     let stamp = uuid::Uuid::new_v4().simple().to_string();
     let (out, frame) = (work_dir.join(format!("{stamp}.m4a")), work_dir.join(format!("{stamp}.jpg")));
-    let start = start_s.max(0.0);
-    let dur = if end_s > start { end_s - start } else { 30.0 };
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
     let name = match name.trim() {
@@ -3087,12 +3214,13 @@ async fn clip_to_sound(
         config.sounds.push(Sound {
             category: clean_category(category),
             clip_origin: Some(origin),
+            cuts,
             ..sound
         });
         state.save(&config)?;
     }
     if let Some(jpg) = image {
-        if let Err(e) = store_image(&state, &id, (jpg, "jpg"), None) {
+        if let Err(e) = store_image(&state, &id, (jpg, "jpg"), None, "chosen") {
             journal::write(&format!("Son tiré d'un extrait : image non gardée ({e})"));
         }
     }
@@ -3502,8 +3630,9 @@ fn write_pack(dest: &Path, sounds: &[Sound]) -> Result<usize, String> {
 }
 
 /// Lit un pack et range ses sons. Les raccourcis déjà pris sont ignorés.
-/// Sons ajoutés, erreurs, empreintes de tous les sons du pack.
-type PackRead = (Vec<Sound>, Vec<String>, Vec<String>);
+/// Sons ajoutés, erreurs, empreintes de tous les sons du pack, nombre de sons
+/// pas remis en double.
+type PackRead = (Vec<Sound>, Vec<String>, Vec<String>, usize);
 
 /// `skip` : sons déjà présents (empreintes), pas réimportés. Renvoie aussi
 /// les empreintes de tous les sons du pack.
@@ -3545,6 +3674,8 @@ fn read_pack(
     let mut added = Vec::new();
     let mut errors = Vec::new();
     let mut keys = Vec::new();
+    let mut skipped = 0;
+    let mut seen = std::collections::HashSet::new();
     let mut total = 0u64;
     for (i, p) in pack.sounds.into_iter().enumerate() {
         let ext = Path::new(&p.file)
@@ -3572,8 +3703,13 @@ fn read_pack(
             }
         };
         let key = share::key_of(&data);
+        // Déjà sur le PC, ou deux fois dans ce pack : pas de son en double.
+        // Le même fichier sous un autre nom ou avec une autre découpe est un
+        // autre son : il reste.
+        let same = serde_json::json!([key, p.name, p.start_ms, p.end_ms, p.cuts, p.fx]).to_string();
         keys.push(key.clone());
-        if skip.contains(&key) {
+        if skip.contains(&key) || !seen.insert(same) {
+            skipped += 1;
             continue;
         }
         total += data.len() as u64;
@@ -3607,7 +3743,7 @@ fn read_pack(
             Err(e) => errors.push(format!("{} : {e}", p.name)),
         }
     }
-    Ok((added, errors, keys))
+    Ok((added, errors, keys, skipped))
 }
 
 /// Raccourci sans Ctrl, Alt ni Win sur une touche d'écriture : il bloquerait
@@ -3683,6 +3819,8 @@ async fn export_pack(
 #[derive(Serialize)]
 struct ImportResult {
     added: usize,
+    /// Sons du pack déjà dans la soundboard (pack ouvert deux fois) : pas remis.
+    skipped: usize,
     errors: Vec<String>,
     snapshot: Snapshot,
 }
@@ -3703,19 +3841,35 @@ async fn import_pack(app: AppHandle, path: Option<String>) -> Result<Option<Impo
     let state = app.state::<AppState>();
     let config = state.config.lock_ok().clone();
     let sounds_dir = state.sounds_dir.clone();
-    let (added, errors, _) =
-        tauri::async_runtime::spawn_blocking(move || read_pack(&src, &config, &sounds_dir, &Default::default()))
-        .await
-        .map_err(|e| e.to_string())??;
-    let count = added.len();
-    {
+    // Le même pack ouvert deux fois ne met pas tous ses sons en double.
+    // Un son dont le fichier a disparu ne compte pas : le pack le ramène.
+    let have: std::collections::HashSet<String> =
+        config.sounds.iter().filter(|s| s.path.exists()).filter_map(|s| s.pack_key.clone()).collect();
+    let known: std::collections::HashSet<String> = config.sounds.iter().map(|s| s.id.clone()).collect();
+    let (added, errors, _, mut skipped) =
+        tauri::async_runtime::spawn_blocking(move || read_pack(&src, &config, &sounds_dir, &have))
+            .await
+            .map_err(|e| e.to_string())??;
+    let count = {
         let mut config = state.config.lock_ok();
+        // Deux imports du même pack en même temps (double-clic) : le second
+        // n'ajoute rien.
+        let (added, late): (Vec<Sound>, Vec<Sound>) = added
+            .into_iter()
+            .partition(|s| !config.sounds.iter().any(|c| !known.contains(&c.id) && c.pack_key.is_some() && c.pack_key == s.pack_key));
+        for s in &late {
+            let _ = fs::remove_file(&s.path);
+        }
+        skipped += late.len();
+        let count = added.len();
         config.sounds.extend(added);
         state.save(&config)?;
-    }
+        count
+    };
     register_hotkeys(&app);
     Ok(Some(ImportResult {
         added: count,
+        skipped,
         errors,
         snapshot: state.snapshot(),
     }))
@@ -3914,6 +4068,7 @@ pub fn run() {
                             .filter(|s| s.id != audio::PREVIEW_ID)
                             .map(|s| s.id.clone())
                             .collect();
+                        *state.playing_now.lock_ok() = status.iter().filter(|s| s.id != audio::PREVIEW_ID).cloned().collect();
                     }
                     let _ = handle.emit("playing", status);
                 }
@@ -3964,6 +4119,7 @@ pub fn run() {
                 devices: Mutex::new(devices),
                 waveforms: Mutex::new(HashMap::new()),
                 playing_ids: Mutex::new(Vec::new()),
+                playing_now: Mutex::new(Vec::new()),
                 last_random: Mutex::new(None),
                 trash: Mutex::new(Vec::new()),
                 surprise_on: AtomicBool::new(false),
@@ -4012,7 +4168,8 @@ pub fn run() {
 
             // Lancé avec Windows : on reste discret près de l'horloge, sans
             // même charger la fenêtre (voir `create_main_window`).
-            if !std::env::args().any(|a| a == MINIMIZED_ARG) {
+            // Sauf pour finir « Tout préparer » après le redémarrage.
+            if !std::env::args().any(|a| a == MINIMIZED_ARG) || vbcable::resume_pending(app.handle()) {
                 reveal(&create_main_window(app.handle())?);
             }
             Ok(())
@@ -4086,6 +4243,8 @@ pub fn run() {
             relaunch_as_admin,
             measure_delay,
             vbcable::install_vb_cable,
+            vbcable::restart_windows,
+            vbcable::take_setup_resume,
             discord::setup_discord,
             discord::undo_discord,
             discord::open_discord_voice,
@@ -4098,6 +4257,9 @@ pub fn run() {
             pick_sound_image,
             clear_sound_image,
             auto_images,
+            redo_images_count,
+            redo_auto_images,
+            suggest_images,
             import_play_counts,
             reset_stats,
             listen_cable,
@@ -4171,6 +4333,7 @@ pub fn run() {
             clip::send_clip,
             clip::clip_pending,
             clip::clip_fit,
+            clip::clip_try,
             clip::clip_close,
         ])
         .build(tauri::generate_context!())
@@ -4192,6 +4355,21 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edited_passage_stays_inside_the_sound() {
+        use crate::{config, cuts, set_passage, sound_fx};
+        use std::path::PathBuf;
+        let analysis: config::Analysis = serde_json::from_str(r#"{"duration_ms":2000,"peak":0.5,"rms":0.1}"#).unwrap();
+        let mut s = Sound::new("a".into(), "a".into(), PathBuf::from("a.wav"), analysis);
+        let cut = |from_ms, to_ms| cuts::Cut { from_ms, to_ms };
+        set_passage(&mut s, 500, Some(1500), vec![cut(0, 700), cut(900, 1000)], sound_fx::SoundFx { speed: 9.0, ..Default::default() });
+        assert_eq!((s.start_ms, s.end_ms, s.fx.speed), (500, Some(1500), 2.0));
+        assert_eq!(s.cuts, vec![cut(500, 700), cut(900, 1000)]);
+        // Jusqu'au bout : pas de découpe de fin.
+        set_passage(&mut s, 0, Some(5000), vec![], Default::default());
+        assert!(s.segment_key().is_none());
+    }
+
     /// Un son envoyé deux fois par le téléphone (réponse perdue), ou déjà sur
     /// le PC, n'est pas ajouté une deuxième fois. Les anciens réglages se lisent.
     #[test]
@@ -4210,6 +4388,53 @@ mod tests {
         assert_eq!(phone_match(&sounds, "u-new000000", Some("k1")), Some(("a".into(), true)));
         assert_eq!(phone_match(&sounds, "u-new000000", Some("k9")), None);
         assert_eq!(phone_match(&sounds, "u-new000000", None), None);
+    }
+
+    /// Un pack ouvert deux fois (ou qui contient deux fois le même fichier)
+    /// ne met pas ses sons en double.
+    #[test]
+    fn same_pack_twice_adds_nothing() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("sb-pack-twice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // WAV mono 16 bits, 0,1 s de silence.
+        let samples = 4410u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + samples * 2).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(44100u32.to_le_bytes());
+        wav.extend(88200u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((samples * 2).to_le_bytes());
+        wav.extend(vec![0u8; samples as usize * 2]);
+        let zip_path = dir.join("pack.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("sounds/0.wav", opts).unwrap();
+        zip.write_all(&wav).unwrap();
+        zip.start_file("sounds/1.wav", opts).unwrap();
+        zip.write_all(&wav).unwrap();
+        zip.start_file("pack.json", opts).unwrap();
+        let json = r#"{"sounds":[{"name":"A","file":"sounds/0.wav"},{"name":"A","file":"sounds/1.wav"},{"name":"A, la fin","file":"sounds/1.wav","start_ms":50}]}"#;
+        zip.write_all(json.as_bytes()).unwrap();
+        zip.finish().unwrap();
+
+        let sounds_dir = dir.join("sounds");
+        let config = Config::default();
+        let (added, errors, keys, skipped) = super::read_pack(&zip_path, &config, &sounds_dir, &Default::default()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((added.len(), keys.len(), skipped), (2, 3, 1));
+        let have = added.iter().filter_map(|s| s.pack_key.clone()).collect();
+        let (again, _, _, skipped) = super::read_pack(&zip_path, &config, &sounds_dir, &have).unwrap();
+        assert_eq!((again.len(), skipped), (0, 3));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     use super::{old_sound_entries, orphan_files, surprise_delay, phone_match, take_due, take_sounds, Scheduled, Sound, SoundPatch};

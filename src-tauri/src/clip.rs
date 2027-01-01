@@ -8,6 +8,7 @@
 //! afficher direct.
 
 use super::*;
+use crate::cuts::Cut;
 use crate::room::Msg;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -64,6 +65,10 @@ pub struct ClipShow {
     /// Discord. Envoyé à tous, chacun l'entend chez soi : s'il partait dans
     /// Discord chez chacun, on l'entendrait plusieurs fois.
     pub direct: bool,
+    /// « Essayer » dans les réglages : place et taille pas encore
+    /// enregistrées, à utiliser à la place des réglages.
+    #[serde(skip)]
+    pub look: Option<(String, String)>,
 }
 
 /// Un extrait envoyé récemment (pour le renvoyer en un clic).
@@ -97,6 +102,9 @@ pub struct Recent {
     /// « Mes extraits » : l'extrait de l'historique dont il vient.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Vidéo : passages enlevés au milieu (ms dans la vidéo).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Cut>,
 }
 
 /// Vidéo reçue par son lien : l'appli la télécharge elle-même.
@@ -237,7 +245,7 @@ fn clips_for_phone(kept: Vec<Recent>, mut history: Vec<Recent>, settings: impl F
         .filter_map(|(kept, clip)| {
             let name = Path::new(&clip.path).file_name()?.to_string_lossy().into_owned();
             let id = crate::share::key_of(name.as_bytes());
-            let key = serde_json::json!([clip.start_s, clip.end_s, clip.volume, settings(&clip)]);
+            let key = serde_json::json!([clip.start_s, clip.end_s, clip.volume, clip.cuts, settings(&clip)]);
             seen.insert(name).then(|| PhoneClip { id, version: crate::share::key_of(key.to_string().as_bytes()), kept, clip })
         })
         .collect()
@@ -296,6 +304,15 @@ pub(crate) fn phone_file(app: &AppHandle, id: &str, image: bool) -> Result<fs::F
     fs::File::open(&out).map_err(|e| e.to_string())
 }
 
+/// La vidéo préparée pour un envoi, ou sa piste audio à part : le téléphone la
+/// montre pour choisir le passage.
+pub(crate) fn phone_media(app: &AppHandle, media: &str, sound: bool) -> Result<fs::File, String> {
+    let state = app.state::<AppState>();
+    let media = sendable(&state, media)?;
+    let file = if sound { video_sound(media.parent().unwrap_or(Path::new("")), &media) } else { media };
+    fs::File::open(&file).map_err(|_| "cette vidéo n'est plus sur le PC".into())
+}
+
 /// Réglages de ffmpeg pour préparer un extrait pour le téléphone (dans
 /// `dir/en-cours`), avec le son que l'on entend sur le PC.
 fn phone_args(state: &AppState, clip: &Recent, dir: &Path) -> Result<Vec<std::ffi::OsString>, String> {
@@ -309,7 +326,8 @@ fn phone_args(state: &AppState, clip: &Recent, dir: &Path) -> Result<Vec<std::ff
     if clip.kind != "image" {
         let side = video_sound(media.parent().unwrap_or(Path::new("")), media);
         let side = (side != media).then_some(side.as_path());
-        return Ok(youtube::phone_args(media, side, passage, lufs, volume, &out));
+        let cuts = rel_cuts(&clip.cuts, start_ms, end_ms);
+        return Ok(youtube::phone_args(media, side, passage, &cuts, lufs, volume, &out));
     }
     // Photo ou GIF : le son d'un pad, celui reçu avec, ou rien.
     let pad = clip.sound_id.as_deref().and_then(|id| find_sound(state, id).ok());
@@ -854,6 +872,22 @@ fn video_end(start_ms: u64, end_s: Option<f64>) -> Option<u64> {
     (end_ms > start_ms).then(|| end_ms.min(start_ms + 30_000))
 }
 
+/// Passages enlevés d'une vidéo, rangés et gardés dans le passage envoyé.
+fn video_cuts(cuts: Option<Vec<Cut>>, start_ms: u64, end_ms: Option<u64>) -> Vec<Cut> {
+    crate::cuts::clean(cuts.unwrap_or_default(), start_ms, end_ms.unwrap_or(start_ms + 30_000))
+}
+
+/// Les mêmes passages, en secondes depuis le début du passage (pour ffmpeg).
+fn rel_cuts(cuts: &[Cut], start_ms: u64, end_ms: Option<u64>) -> Vec<(f64, f64)> {
+    video_cuts(Some(cuts.to_vec()), start_ms, end_ms)
+        .iter()
+        .map(|c| ((c.from_ms - start_ms) as f64 / 1000.0, (c.to_ms - start_ms) as f64 / 1000.0))
+        .collect()
+}
+
+/// Message quand ffmpeg manque pour recoller une vidéo coupée.
+const NEED_FFMPEG_FOR_CUTS: &str = "pour enlever un passage de la vidéo, l'appli installe son outil vidéo : réessaie dans une minute";
+
 /// Le son d'une vidéo prête à l'envoi : à part (« <nom>-son.m4a ») ou dans la vidéo.
 pub(crate) fn video_sound(dir: &Path, media: &Path) -> PathBuf {
     let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
@@ -871,6 +905,7 @@ pub async fn clip_listen(
     end_s: Option<f64>,
     volume: Option<f32>,
     at_s: Option<f64>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let media = sendable(&state, &media)?;
@@ -883,7 +918,8 @@ pub async fn clip_listen(
         }
         None if kind_of(&ext) == Some("video") => {
             let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
-            (video_sound(&dir, &media), start_ms, video_end(start_ms, end_s), volume.unwrap_or(1.0), Vec::new())
+            let end_ms = video_end(start_ms, end_s);
+            (video_sound(&dir, &media), start_ms, end_ms, volume.unwrap_or(1.0), video_cuts(cuts, start_ms, end_ms))
         }
         None => return Err("pas de son à écouter".into()),
     };
@@ -898,7 +934,8 @@ const READY_KEEP: usize = 10;
 /// `youtube::normalize_clip`). `None` : ffmpeg pas encore là (installé en
 /// arrière-plan pour les prochains envois), conversion ratée ou trop
 /// lourde : la vidéo part alors telle quelle, comme avant.
-async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Option<f64>, end_s: Option<f64>, with_sound: bool) -> Option<PathBuf> {
+/// `cuts` : passages enlevés au milieu (ms dans la vidéo), recollés ici.
+async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Option<f64>, end_s: Option<f64>, with_sound: bool, cuts: &[Cut]) -> Option<PathBuf> {
     let state = app.state::<AppState>();
     let data_dir = state.data_dir();
     let tools = data_dir.join("tools");
@@ -914,17 +951,19 @@ async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Optio
     let start_ms = if with_sound { (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64 } else { 0 };
     let end_ms = if with_sound { video_end(start_ms, end_s) } else { None };
     let dur_ms = end_ms.map(|e| e - start_ms).unwrap_or(30_000);
+    let rel = if with_sound { rel_cuts(cuts, start_ms, end_ms) } else { Vec::new() };
     let side = video_sound(dir, media);
     let side = (side != media).then_some(side);
     let ready_dir = clips_dir(&state).join("pret");
     fs::create_dir_all(&ready_dir).ok()?;
     let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("video");
-    let out = ready_dir.join(format!("{stem}-{start_ms}-{dur_ms}{}.mp4", if with_sound { "" } else { "-muet" }));
+    let cut_tag = if rel.is_empty() { String::new() } else { format!("-c{:x}", crate::cuts::fingerprint(&video_cuts(Some(cuts.to_vec()), start_ms, end_ms))) };
+    let out = ready_dir.join(format!("{stem}-{start_ms}-{dur_ms}{cut_tag}{}.mp4", if with_sound { "" } else { "-muet" }));
     if !out.exists() {
         let (media, out2) = (media.to_path_buf(), out.clone());
         let t = Instant::now();
         let res = tauri::async_runtime::spawn_blocking(move || {
-            youtube::normalize_clip(&ff, &media, side.as_deref(), start_ms as f64 / 1000.0, dur_ms as f64 / 1000.0, with_sound, &out2)
+            youtube::normalize_clip(&ff, &media, side.as_deref(), start_ms as f64 / 1000.0, dur_ms as f64 / 1000.0, with_sound, &rel, &out2)
         })
         .await
         .map_err(|e| e.to_string())
@@ -1142,6 +1181,7 @@ pub async fn send_clip(
     end_s: Option<f64>,
     volume: Option<f32>,
     style: Option<String>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let style = text_style(style.as_deref().unwrap_or(""));
@@ -1150,6 +1190,13 @@ pub async fn send_clip(
     let dir = clips_dir(&state).join("envoi");
     let media_ext = media.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     kind_of(&media_ext).ok_or("format non pris en charge")?;
+    // Passages enlevés au milieu d'une vidéo : elle part recollée, en fichier.
+    let cuts = if kind_of(&media_ext) == Some("video") {
+        let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
+        video_cuts(cuts, start_ms, video_end(start_ms, end_s))
+    } else {
+        Vec::new()
+    };
     let path_key = media.to_string_lossy().into_owned();
     // Par lien seulement si tous ceux qui reçoivent ont une appli qui sait
     // le faire : une version d'avant ne recevrait rien (envoi muet).
@@ -1158,6 +1205,7 @@ pub async fn send_clip(
         .then(|| link_for(&state, &path_key))
         .flatten()
         .filter(|(l, _)| youtube::is_shareable_link(l))
+        .filter(|_| cuts.is_empty())
         .filter(|(_, cut)| match cut {
             Some(_) => state.extras.room.cut_links_ok(receivers),
             None => state.extras.room.links_ok(receivers),
@@ -1207,6 +1255,7 @@ pub async fn send_clip(
             cut_ms,
             style: recent_style,
             origin: None,
+            cuts: Vec::new(),
         });
         return Ok(());
     }
@@ -1260,6 +1309,7 @@ pub async fn send_clip(
             cut_ms: None,
             style: recent_style,
             origin: None,
+            cuts: Vec::new(),
         });
         return Ok(());
     }
@@ -1267,11 +1317,14 @@ pub async fn send_clip(
     // lit sans à-coup chez le pote et commence à 0. Sinon, telle quelle.
     // Une photo lourde est allégée de la même façon.
     let ready = match kind_of(&media_ext) {
-        Some("video") => prepare_video(&app, &dir, &media, start_s, end_s, !pad_sound).await,
+        Some("video") => prepare_video(&app, &dir, &media, start_s, end_s, !pad_sound, &cuts).await,
         Some("image") => prepare_image(&app, &media, &media_ext).await,
         _ => None,
     };
     let video_ready = ready.is_some() && kind_of(&media_ext) == Some("video");
+    if !cuts.is_empty() && !video_ready {
+        return Err(NEED_FFMPEG_FOR_CUTS.into());
+    }
     let media_data = fs::read(ready.as_deref().unwrap_or(&media)).map_err(|_| "image ou vidéo introuvable, choisis-la à nouveau".to_string())?;
     let media_ext = match &ready {
         Some(p) => p.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase(),
@@ -1371,6 +1424,7 @@ pub async fn send_clip(
         cut_ms: None,
         style: recent_style,
         origin: None,
+        cuts,
     });
     Ok(())
 }
@@ -1567,6 +1621,7 @@ pub async fn receive(
         ask: mode != "auto",
         preview: false,
         direct,
+        look: None,
     };
     add_to_list(&received_file(&state), Recent {
         path: show.media.clone(),
@@ -1583,6 +1638,7 @@ pub async fn receive(
         cut_ms,
         style: show.style.clone(),
         origin: None,
+        cuts: Vec::new(),
     });
     if quiet {
         journal::write(&format!("Extrait de {} gardé dans l'historique (ne pas déranger)", show.from));
@@ -1623,24 +1679,79 @@ fn target_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
     app.primary_monitor().ok().flatten()
 }
 
-/// Coin en bas à droite de l'écran du jeu, au-dessus de la barre des
-/// tâches (en pixels logiques).
-fn corner(app: &AppHandle, (width, height): (f64, f64)) -> Option<(f64, f64)> {
-    let m = target_monitor(app)?;
+/// Agrandissement de l'extrait pour la taille choisie dans les réglages.
+fn size_factor(size: &str) -> f64 {
+    match size {
+        "petite" => 0.75,
+        "grande" => 1.35,
+        "tres-grande" => 1.75,
+        _ => 1.0,
+    }
+}
+
+/// Place et taille choisies : celles de l'essai en cours, sinon les réglages.
+fn look(app: &AppHandle) -> (String, String) {
+    let state = app.state::<AppState>();
+    if let Some(l) = state.clips.pending.lock_ok().as_ref().and_then(|c| c.look.clone()) {
+        return l;
+    }
+    let s = &state.config.lock_ok().settings;
+    (s.clips_place.clone(), s.clips_size.clone())
+}
+
+/// Écart entre la carte et le bord de l'écran.
+const EDGE: f64 = 20.0;
+
+/// Taille et position de la carte dans `area` (x, y, largeur, hauteur de la
+/// zone utile de l'écran, en pixels logiques). La carte agrandie garde sa
+/// forme et ne dépasse jamais de l'écran.
+fn layout(area: (f64, f64, f64, f64), base: (f64, f64), place: &str, factor: f64) -> ((f64, f64), (f64, f64)) {
+    let (ax, ay, aw, ah) = area;
+    let (mut w, mut h) = (base.0 * factor, base.1 * factor);
+    let room = ((aw - 2.0 * EDGE) / w).min((ah - 2.0 * EDGE) / h);
+    if room < 1.0 && room > 0.0 {
+        w *= room;
+        h *= room;
+    }
+    let (w, h) = (w.round(), h.round());
+    let (vert, horiz) = place.split_once('-').unwrap_or(("bas", "droite"));
+    let x = match horiz {
+        "gauche" => ax + EDGE,
+        "milieu" => ax + (aw - w) / 2.0,
+        _ => ax + aw - w - EDGE,
+    };
+    let y = if vert == "haut" { ay + EDGE } else { ay + ah - h - EDGE };
+    ((w, h), (x.round(), y.round()))
+}
+
+/// Taille et place de la carte sur l'écran du jeu, au-dessus de la barre
+/// des tâches (en pixels logiques). La petite carte « Afficher / Refuser »
+/// garde sa taille : seule la place compte pour elle.
+fn spot(app: &AppHandle, base: (f64, f64), ask: bool) -> ((f64, f64), Option<(f64, f64)>) {
+    let (place, size) = look(app);
+    let factor = if ask { 1.0 } else { size_factor(&size) };
+    let Some(m) = target_monitor(app) else {
+        return ((base.0 * factor, base.1 * factor), None);
+    };
     let scale = m.scale_factor();
-    let area = m.work_area();
-    let x = (area.position.x as f64 + area.size.width as f64) / scale - width - 20.0;
-    let y = (area.position.y as f64 + area.size.height as f64) / scale - height - 20.0;
-    Some((x, y))
+    let a = m.work_area();
+    let area = (
+        a.position.x as f64 / scale,
+        a.position.y as f64 / scale,
+        a.size.width as f64 / scale,
+        a.size.height as f64 / scale,
+    );
+    let (size, pos) = layout(area, base, &place, factor);
+    (size, Some(pos))
 }
 
 /// Taille et place de la fenêtre déjà ouverte. (Pas de show/hide après la
 /// création : sous Windows, `show()` active la fenêtre et sortirait le
 /// pote de son jeu ; on ferme la fenêtre à la fin et on la recrée.)
-fn place(app: &AppHandle, w: &tauri::WebviewWindow, size: (f64, f64)) {
-    let (width, height) = size;
+fn place(app: &AppHandle, w: &tauri::WebviewWindow, base: (f64, f64), ask: bool) {
+    let ((width, height), pos) = spot(app, base, ask);
     let _ = w.set_size(LogicalSize::new(width, height));
-    if let Some((x, y)) = corner(app, size) {
+    if let Some((x, y)) = pos {
         let _ = w.set_position(tauri::LogicalPosition::new(x, y));
     }
 }
@@ -1799,8 +1910,7 @@ fn show_now(app: &AppHandle, show: ClipShow) -> Result<(), String> {
     // en train de se fermer.
     let label = format!("{WINDOW_PREFIX}{}", state.clips.counter.fetch_add(1, Ordering::SeqCst) + 1);
     warm_level(app, &show);
-    let size = if ask { ASK_SIZE } else { SHOW_SIZE };
-    let (width, height) = size;
+    let ((width, height), pos) = spot(app, if ask { ASK_SIZE } else { SHOW_SIZE }, ask);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("clip.html".into()))
         .title("Soundboard — extrait")
         .inner_size(width, height)
@@ -1818,7 +1928,7 @@ fn show_now(app: &AppHandle, show: ClipShow) -> Result<(), String> {
         // la page soit chargée.
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .visible(true);
-    if let Some((x, y)) = corner(app, size) {
+    if let Some((x, y)) = pos {
         builder = builder.position(x, y);
     }
     // La fenêtre se charge puis lit l'extrait en attente (clip_pending).
@@ -1983,16 +2093,32 @@ pub async fn clip_preview(
     end_s: Option<f64>,
     volume: Option<f32>,
     style: Option<String>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let media = sendable(&state, &media)?;
+    let mut media = sendable(&state, &media)?;
     let dir = clips_dir(&state).join("envoi");
     if !media.exists() {
         return Err("choisis d'abord une image ou une vidéo".into());
     }
     let ext = media.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let kind = kind_of(&ext).ok_or("format non pris en charge")?;
-    let (sound, start_ms, end_ms, volume) = if kind == "video" {
+    // Passages enlevés : l'aperçu montre la vidéo recollée, comme le pote la verra.
+    let cut_video = if kind == "video" {
+        let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
+        let cuts = video_cuts(cuts, start_ms, video_end(start_ms, end_s));
+        if cuts.is_empty() {
+            None
+        } else {
+            Some(prepare_video(&app, &dir, &media, start_s, end_s, true, &cuts).await.ok_or(NEED_FFMPEG_FOR_CUTS)?)
+        }
+    } else {
+        None
+    };
+    let (sound, start_ms, end_ms, volume) = if let Some(ready) = cut_video {
+        media = ready;
+        (None, 0, None, volume.unwrap_or(1.0).clamp(0.0, 2.0))
+    } else if kind == "video" {
         let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
         let side = video_sound(&dir, &media);
         let sound = (side != media).then(|| side.to_string_lossy().into_owned());
@@ -2039,6 +2165,41 @@ pub async fn clip_preview(
         ask: false,
         preview: true,
         direct: false,
+        look: None,
+    };
+    show_window(&app, show)
+}
+
+/// Image de l'essai (« Essayer » dans Réglages › Potes).
+const TRY_IMAGE: &[u8] = include_bytes!("../assets/essai-extrait.png");
+
+/// « Essayer » : une carte d'essai s'affiche à la place et à la taille
+/// choisies (pas encore enregistrées), comme un extrait de pote.
+/// (Le nom « Essai » avec `preview` dit à la fenêtre que c'est l'essai.)
+#[tauri::command]
+pub fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let dir = clips_dir(&state).join("envoi");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let media = dir.join("essai-extrait.png");
+    fs::write(&media, TRY_IMAGE).map_err(|e| e.to_string())?;
+    // L'extrait d'un pote en cours n'est pas perdu : il repasse après l'essai.
+    let show = ClipShow {
+        from: "Essai".into(),
+        title: String::new(),
+        style: String::new(),
+        kind: "image",
+        media: media.to_string_lossy().into_owned(),
+        sound: None,
+        start_ms: 0,
+        end_ms: None,
+        volume: 1.0,
+        gain: 1.0,
+        from_id: String::new(),
+        ask: false,
+        preview: true,
+        direct: false,
+        look: Some((place, size)),
     };
     show_window(&app, show)
 }
@@ -2080,7 +2241,7 @@ pub async fn clip_keep(app: AppHandle) -> Result<String, String> {
     if c.kind == "image" {
         if let Ok(img) = fs::read(&media) {
             if let Some(ext) = giphy::image_ext(&img) {
-                let _ = store_image(&state, &id, (img, ext), None);
+                let _ = store_image(&state, &id, (img, ext), None, "chosen");
             }
         }
     }
@@ -2103,8 +2264,9 @@ pub fn clip_fit(app: AppHandle, window: tauri::WebviewWindow, ask: Option<bool>,
     if !is_clip_window(window.label()) {
         return;
     }
-    let size = if ask == Some(true) { ASK_SIZE } else { fit_size(width.unwrap_or(0.0), height.unwrap_or(0.0)) };
-    place(&app, &window, size);
+    let ask = ask == Some(true);
+    let base = if ask { ASK_SIZE } else { fit_size(width.unwrap_or(0.0), height.unwrap_or(0.0)) };
+    place(&app, &window, base, ask);
 }
 
 /// Mesure à l'avance le niveau du son de l'extrait (pendant que la fenêtre
@@ -2197,6 +2359,29 @@ mod tests {
     }
 
     #[test]
+    fn clip_card_goes_where_asked_and_stays_on_screen() {
+        // Écran 1920 × 1040 utile (barre des tâches en bas).
+        let area = (0.0, 0.0, 1920.0, 1040.0);
+        let base = (498.0, 340.0);
+        assert_eq!(layout(area, base, "bas-droite", 1.0), ((498.0, 340.0), (1402.0, 680.0)));
+        assert_eq!(layout(area, base, "haut-gauche", 1.0), ((498.0, 340.0), (20.0, 20.0)));
+        assert_eq!(layout(area, base, "bas-milieu", 1.0).1, (711.0, 680.0));
+        assert_eq!(layout(area, base, "haut-milieu", 1.0).1 .1, 20.0);
+        // Réglage inconnu : en bas à droite, comme avant.
+        assert_eq!(layout(area, base, "", 1.0), layout(area, base, "bas-droite", 1.0));
+        // Plus grande : même forme.
+        let ((w, h), _) = layout(area, base, "bas-droite", size_factor("tres-grande"));
+        assert_eq!((w, h), (872.0, 595.0));
+        // Sur un petit écran, la très grande carte rétrécit pour tenir.
+        let small = (0.0, 0.0, 800.0, 560.0);
+        let ((w, h), (x, y)) = layout(small, (438.0, 490.0), "bas-droite", 1.75);
+        assert!(h <= 520.0 && w <= 760.0 && x >= 20.0 && y >= 20.0, "{w}×{h} à {x},{y}");
+        assert!(((w / h) - 438.0 / 490.0).abs() < 0.01);
+        // Deuxième écran à gauche (coordonnées négatives).
+        assert_eq!(layout((-1280.0, 0.0, 1280.0, 984.0), base, "haut-gauche", 1.0).1, (-1260.0, 20.0));
+    }
+
+    #[test]
     fn friend_clip_comes_back_after_my_own_preview() {
         let clip = |preview: bool| ClipShow {
             from: String::new(),
@@ -2213,6 +2398,7 @@ mod tests {
             ask: false,
             preview,
             direct: false,
+            look: None,
         };
         // Mon aperçu passe devant l'extrait d'un pote : il repassera après.
         assert!(comes_back(&clip(false), &clip(true)));
@@ -2329,6 +2515,18 @@ mod tests {
         youtube::run_ffmpeg(ff, youtube::frame_args(&mute, 1.0, &frame), &frame).unwrap();
         assert!(probe(&frame, "stream=width").contains("width=320"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn video_cuts_stay_inside_the_sent_passage() {
+        let cut = |from_ms, to_ms| Cut { from_ms, to_ms };
+        // Passage de 10 s à 20 s : ce qui dépasse est ignoré, le reste est
+        // compté depuis le début du passage.
+        let cuts = [cut(15_000, 16_500), cut(8_000, 11_000), cut(25_000, 26_000)];
+        assert_eq!(rel_cuts(&cuts, 10_000, Some(20_000)), [(0.0, 1.0), (5.0, 6.5)]);
+        assert!(rel_cuts(&[], 10_000, None).is_empty());
+        // Tout enlever ne veut rien dire : la vidéo reste entière.
+        assert!(rel_cuts(&[cut(0, 60_000)], 10_000, Some(20_000)).is_empty());
     }
 
     #[test]

@@ -17,3 +17,4 @@ jobs:
       - run: node tests/ui-smoke.js
       - run: node tests/ui-actions.js
       - run: node tests/phone-add.js
+      - run: node tests/phone-edit.js

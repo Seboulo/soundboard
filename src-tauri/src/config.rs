@@ -53,6 +53,11 @@ pub struct Sound {
     /// Version fixe de l'image, affichée quand le son ne joue pas.
     #[serde(default)]
     pub image_still: Option<PathBuf>,
+    /// D'où vient l'image : « auto » (trouvée toute seule d'après le nom),
+    /// « chosen » (choisie à la main, ou celle d'un extrait). Rien pour les
+    /// images d'avant la 4.2, dont on ne sait pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_origin: Option<String>,
     /// Statistiques : nombre de lectures, temps joué, dernière lecture
     /// (secondes depuis 1970, 0 si jamais joué).
     #[serde(default)]
@@ -111,6 +116,7 @@ impl Sound {
             added_at: 0,
             image: None,
             image_still: None,
+            image_origin: None,
             plays: 0,
             played_ms: 0,
             last_played: 0,
@@ -307,6 +313,21 @@ pub struct DiscordUndo {
     pub ducking: Option<u32>,
 }
 
+/// « Tout préparer » commencé : ce qu'il faut pour finir, même après un
+/// redémarrage. L'installeur de VB-Cable peut prendre la place du casque et
+/// du micro par défaut de Windows : on les note avant.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SetupResume {
+    /// Vrai micro par défaut (identifiant Windows et nom).
+    pub mic_id: Option<String>,
+    pub mic_name: Option<String>,
+    /// Identifiant Windows du casque par défaut.
+    pub output_id: Option<String>,
+    /// VB-Cable vient d'être installé : rouvrir l'assistant au prochain lancement.
+    pub reopen: bool,
+}
+
 /// Un son qui partira tout seul à une heure donnée (une seule fois).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Scheduled {
@@ -382,6 +403,8 @@ pub struct Settings {
     pub scheduled: Vec<Scheduled>,
     /// « Régler Discord pour moi » : ce qu'il y avait avant, pour tout remettre.
     pub discord_undo: Option<DiscordUndo>,
+    /// « Tout préparer » en attente du câble (souvent : d'un redémarrage).
+    pub setup_resume: Option<SetupResume>,
     /// Garder les 30 dernières secondes pour « Rejouer ».
     pub replay_enabled: bool,
     /// Raccourci qui fait un son des 30 dernières secondes.
@@ -430,6 +453,11 @@ pub struct Settings {
     pub room_accept: bool,
     /// Extraits des potes sur mon écran : "off", "ask" (demander) ou "auto".
     pub clips_mode: String,
+    /// Où s'affichent les extraits reçus : "bas-droite" (par défaut),
+    /// "bas-milieu", "bas-gauche", "haut-droite", "haut-milieu", "haut-gauche".
+    pub clips_place: String,
+    /// Taille des extraits reçus : "petite", "normale", "grande", "tres-grande".
+    pub clips_size: String,
     /// Potes bloqués : leurs sons et extraits sont ignorés.
     pub room_blocked: Vec<BlockedFriend>,
     /// Volume choisi pour chaque pote (sons et extraits qu'il envoie chez
@@ -527,6 +555,7 @@ impl Default for Settings {
             surprise_max_minutes: 60,
             scheduled: Vec::new(),
             discord_undo: None,
+            setup_resume: None,
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,
@@ -550,6 +579,8 @@ impl Default for Settings {
             room_id: String::new(),
             room_accept: true,
             clips_mode: "ask".into(),
+            clips_place: "bas-droite".into(),
+            clips_size: "normale".into(),
             room_blocked: Vec::new(),
             friend_volumes: Vec::new(),
             subscriptions: Vec::new(),

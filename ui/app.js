@@ -468,7 +468,15 @@ function renderTabs() {
   }
   // La bibliothèque d'abord, puis tes onglets, à la suite sur une ligne.
   const count = (c) => state.config.sounds.filter((s) => s.category === c).length;
-  $("#tabs").replaceChildren(...special, ...cats.map((c) => tab(c, c, "folder", count(c))));
+  // Titre « Mes onglets » : visible seulement quand les onglets sont à gauche.
+  const sep = [];
+  if (special.length && cats.length) {
+    const h = document.createElement("span");
+    h.className = "tab-sep";
+    h.textContent = "Mes onglets";
+    sep.push(h);
+  }
+  $("#tabs").replaceChildren(...special, ...sep, ...cats.map((c) => tab(c, c, "folder", count(c))));
   renderViewTitle();
   // « Récents » et « Les plus utilisés » ont leur propre ordre : le tri n'y sert à rien.
   $("#sort").hidden = currentTab === RECENT_TAB || currentTab === TOP_TAB;
@@ -996,6 +1004,7 @@ function openPadMenu(sound, anchor, at = null) {
       else openSoundDialog(sound);
     }),
   ];
+  items.push(ctxItem("image", sound.image ? "Changer d'image…" : "Choisir une image…", () => openImageMenu(sound, anchor, at)));
   items.push(ctxItem("clock", "Programmer à une heure…", () => openSchedule(sound)));
   items.unshift(items.shift(), volumeRow([sound]));
   const isArrival = state.config.settings.arrival_sound === sound.id;
@@ -1014,6 +1023,56 @@ function openPadMenu(sound, anchor, at = null) {
   const r = anchor.getBoundingClientRect();
   if (at) showCtxMenu(items, at.x, at.y);
   else showCtxMenu(items, r.left, r.bottom + 4);
+}
+/** « Changer d'image… » : quelques GIF proches du nom, un clic pour choisir. */
+function openImageMenu(sound, anchor, at) {
+  const hasKey = !!state.config.settings.giphy_key;
+  const title = el("div", { className: "room-menu-title" }, `Images pour « ${sound.name} »`);
+  const grid = hasKey
+    ? el("div", { className: "ctx-images" }, "Recherche…")
+    : el("div", { className: "empty-note" }, "Ajoute ta clé GIPHY gratuite dans Réglages → Général pour avoir des propositions.");
+  const items = [title, grid, document.createElement("hr")];
+  items.push(
+    ctxItem("search", "Chercher avec d'autres mots…", () => {
+      openSoundDialog(sound);
+      $("#image-search").hidden = false;
+      $("#image-query").select();
+      searchImages();
+    }),
+  );
+  if (sound.image) items.push(ctxItem("trash", "Enlever l'image", () => call("clear_sound_image", { id: sound.id })));
+  const place = () => {
+    const r = anchor.getBoundingClientRect();
+    if (at) showCtxMenu(items, at.x, at.y);
+    else showCtxMenu(items, r.left, r.bottom + 4);
+  };
+  place();
+  if (!hasKey) return;
+  invoke("suggest_images", { name: sound.name }).then(
+    (found) => {
+      if (ctxMenu.hidden || !ctxMenu.contains(grid)) return;
+      grid.textContent = found.length ? "" : "Aucune image trouvée avec ce nom.";
+      for (const r of found.slice(0, 9)) {
+        const b = el("button", { type: "button", title: r.title, role: "menuitem" });
+        const img = el("img", { alt: r.title, loading: "lazy", src: r.still || r.anim });
+        // Animé au survol seulement : neuf GIF qui tournent ensemble, c'est beaucoup.
+        b.addEventListener("pointerenter", () => (img.src = r.anim));
+        b.addEventListener("pointerleave", () => (img.src = r.still || r.anim));
+        b.append(img);
+        b.addEventListener("click", async () => {
+          b.classList.add("busy");
+          const res = await call("set_sound_image", { id: sound.id, still: r.still, anim: r.anim });
+          closeCtxMenu();
+          if (res) toast(`Nouvelle image pour « ${sound.name} »`);
+        });
+        grid.append(b);
+      }
+      place();
+    },
+    (e) => {
+      if (ctxMenu.contains(grid)) grid.textContent = String(e);
+    },
+  );
 }
 /** « Partager à un pote… » : les potes du salon (en un clic), ou un fichier. */
 function openShareMenu(sound, anchor) {
@@ -1850,7 +1909,9 @@ async function searchImages() {
   results.textContent = "Recherche…";
   let found = [];
   try {
-    found = await invoke("search_images", { query });
+    // Le nom du son tel quel : la recherche des images automatiques (nom
+    // nettoyé, les plus proches d'abord) ; sinon les mots tapés.
+    found = query === editing.name ? await invoke("suggest_images", { name: query }) : await invoke("search_images", { query });
   } catch (e) {
     results.textContent = String(e);
     return;
@@ -2879,6 +2940,8 @@ const SETTING_WORDS = {
   app_share_hotkey: "spotify musique partager appli couper",
   room_accept: "salon amis autoriser",
   clips_mode: "vidéo image gif meme",
+  clips_place: "extrait vidéo place coin position écran haut bas gauche droite",
+  clips_size: "extrait vidéo taille grand petit agrandir",
   phone_enabled: "télécommande android qr code wifi mobile",
   launch_at_startup: "démarrer windows ouverture",
   close_to_tray: "croix fermer quitter",
@@ -2992,21 +3055,24 @@ const FEATURES = [
     ["Texte lu à voix haute", "Tape une phrase : une voix de Windows la lit, tout de suite ou gardée en son.", OPEN, leaveSettings(() => $("#btn-tts").click())],
     ["Importer un pack", "Un fichier .zip de sons donné par un pote.", OPEN, leaveSettings(() => $("#btn-import").click())],
     ["Suivre le pack d'un pote", "Colle son lien : ses nouveaux sons arrivent tout seuls dans un onglet à son nom.", OPEN, leaveSettings(() => $("#btn-follow").click())],
-    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite. « Refaire » relance la recherche pour celles trouvées toutes seules.", SEE, seeSetting("general", "Illustrer les sons sans image")],
   ]],
   ["Ranger et retrouver", [
     ["Chercher", "Tape n'importe où dans la fenêtre. Entrée joue le premier son trouvé. La barre trouve aussi les actions (« lien », « micro », « stat »…)."],
     ["Onglets", "« + Onglet » crée un onglet. Glisse un son dessus pour l'y ranger. Clic droit sur un onglet pour son nom, son emoji et sa couleur.", "Nouvel onglet", leaveSettings(() => openTabDialog("new"))],
+    ["Onglets dans une barre à gauche", "En colonne sur le côté, avec leur nom en entier. Glisse son bord droit pour changer sa largeur.", SEE, seeSetting("general", "Onglets dans une barre à gauche")],
     ["Favoris, Récents, Les plus joués, Avec raccourci", "Les premiers onglets, toujours là. L'étoile d'un son le met dans les favoris."],
     ["Grille ou liste, tri, taille des tuiles", "À droite des onglets. La taille des tuiles est dans le « ⋯ » juste à côté."],
     ["Plusieurs sons d'un coup", "Ctrl + clic sur les sons, puis favori, couleur, volume, onglet, export ou suppression en une fois.", "Sélectionner", leaveSettings(() => $("#btn-select").click())],
     ["Changer l'ordre", "Glisse une tuile sur une autre (avec le tri « Mon ordre »)."],
     ["Statistiques et tri", "Tes sons les plus joués, et ceux jamais joués à supprimer d'un coup.", OPEN, leaveSettings(() => openStats())],
+    ["Enlever les sons en double", "Garde un seul exemplaire de chaque son. Aussi dans le « ⋯ » de la barre du bas quand il y en a.", "Chercher", leaveSettings(() => removeDuplicates())],
     ["Annuler une suppression", "Juste après avoir supprimé, le message en bas propose « Annuler »."],
   ]],
   ["Modifier un son", [
     ["La fiche du son", "Clic droit, « Modifier… » : nom, emoji, image, couleur, onglet, raccourci, volume et effets. « Enregistrer » garde, « Annuler » oublie."],
     ["Découper", "Dans la fiche : glisse les deux poignées pour couper le début et la fin, ou enlève un passage au milieu."],
+    ["Changer l'image", "Clic droit, « Changer d'image… » : neuf GIF proches du nom, un clic suffit (avec ta clé GIPHY gratuite). Une image de ton PC se choisit dans la fiche."],
     ["Donner un raccourci", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche. Le pavé numérique évite les conflits avec les jeux."],
   ]],
   ["Ta voix et ton micro", [
@@ -3020,7 +3086,7 @@ const FEATURES = [
   ["Discord", [
     ["Vérifier que Discord t'entend", "En bas à droite : « Discord prêt », ou « Discord n'entend rien » avec le bouton « Réparer »."],
     ["Diagnostic", "Vérifie VB-Cable, le micro, Discord et les raccourcis, et dit quoi régler.", "Lancer", () => openDiagnostics()],
-    ["Assistant de configuration", "Installe VB-Cable et règle Discord pas à pas.", OPEN, () => $('[data-action="wizard"]', dlgSettings).click()],
+    ["Assistant de configuration", "« Tout préparer » installe VB-Cable et règle ton micro pour Discord en un clic, puis vérifie avec toi.", OPEN, () => $('[data-action="wizard"]', dlgSettings).click()],
     ["Écouter comme Discord", "Tu entends dans ton casque ce que tes potes reçoivent.", SEE, seeSetting("sound", "🎧 Écouter comme Discord")],
     ["Partager une appli", "Le son de Spotify ou d'un jeu part dans le salon Discord, avec son volume et son niveau automatique. Bouton « ⋯ » de la barre du bas.", OPEN, leaveSettings(() => $("#share-pill").click())],
     ["Laisser les touches au jeu", "Dans un jeu en plein écran, tes raccourcis ne lancent plus de son et la touche sert au jeu.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
@@ -3028,7 +3094,8 @@ const FEATURES = [
   ["Avec tes potes", [
     ["Salon entre potes", "Le même code pour tout le monde. « Copier l'invitation » donne un message à coller dans Discord.", SEE, seeSetting("friends")],
     ["Jouer un son chez un pote", "Le bouton du salon, dans la barre du bas, choisit chez qui tes sons sont joués."],
-    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier.", OPEN, leaveSettings(() => openClipDialog())],
+    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier. Pour une vidéo, choisis le passage, et enlève un morceau au milieu si tu veux.", OPEN, leaveSettings(() => openClipDialog())],
+    ["Place et taille des extraits reçus", "Choisis le coin de l'écran et la taille. « Essayer » montre le résultat tout de suite.", SEE, seeSetting("friends", "Où et en quelle taille")],
     ["Donner un son à un pote", "Clic droit sur le son, « Partager à un pote… » : il l'ajoute en un clic."],
     ["Exporter un pack", "Les sons de l'onglet dans un .zip : « ⋯ » à droite des onglets, « Exporter »."],
     ["Partager un onglet par lien", "Tes potes reçoivent tes nouveaux sons tout seuls. Ouvre l'onglet, puis « ⋯ » à droite des onglets.", SEE, seeSetting("friends", "Onglets que je partage")],
@@ -3038,6 +3105,8 @@ const FEATURES = [
   ]],
   ["Téléphone", [
     ["Jouer les sons depuis mon téléphone", "Scanne le QR code, sur le même Wi-Fi. Une appli Android garde aussi tes sons dans le téléphone.", SEE, seeSetting("remote", "Jouer les sons depuis mon téléphone")],
+    ["Modifier un son depuis l'appli Android", "Appui long sur un son : le couper au doigt, régler son volume et ses effets, l'écouter sur le téléphone, puis « Enregistrer ». Le PC doit être allumé."],
+    ["Envoyer une vidéo depuis le téléphone", "Choisis le passage au doigt sur la barre de temps, et regarde-le avant d'envoyer."],
   ]],
   ["L'appli", [
     ["Thème Nuit, Jour ou comme Windows", "Et la taille de l'interface (Ctrl + et Ctrl -).", SEE, seeSetting("general", "Thème")],
@@ -3049,6 +3118,7 @@ const FEATURES = [
 ];
 const HELP = [
   ["Pour commencer", [
+    ["Comment régler Discord ?", "« Tout préparer », dans l'assistant, installe VB-Cable et règle ton micro. Réponds « Oui » quand Windows demande l'autorisation. S'il faut redémarrer, l'appli se rouvre toute seule et finit.", "Ouvrir l'assistant", () => $('[data-action="wizard"]', dlgSettings).click()],
     ["Comment ajouter un son ?", "Clique « Ajouter » en haut et choisis des fichiers, un lien ou la recherche en ligne. Tu peux aussi glisser des fichiers dans la fenêtre, ou copier un lien YouTube et faire Ctrl+V.", "Chercher un son en ligne", leaveSettings(() => $("#btn-online").click())],
     ["Comment lancer un son avec une touche ?", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche voulue. Elle marche même quand un jeu est devant. Le pavé numérique évite de gêner tes jeux."],
     ["Comment ranger mes sons ?", "Crée un onglet avec « + Onglet », puis glisse tes sons dessus. Pour en ranger plusieurs, Ctrl + clic sur chacun puis « Ranger dans »."],
@@ -3061,6 +3131,9 @@ const HELP = [
     ["Un raccourci ne marche pas dans un jeu", "Si le jeu tourne en administrateur, l'appli te propose de se relancer en administrateur : accepte. Regarde aussi si « Dans un jeu, laisser les touches au jeu » est coché.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
     ["Mes sons sont trop forts ou trop faibles", "Pour tous les sons : le curseur « Volume dans Discord » en bas. Pour un seul : clic droit dessus. « Égaliser le volume des sons » met tous les sons au même niveau.", SEE, seeSetting("sound", "Égaliser le volume des sons")],
     ["La musique que je partage est trop faible", "Pendant le partage, clique sur sa pastille en bas : « Niveau automatique » la remonte toute seule, et le curseur va jusqu'à 200 %."],
+    ["Les extraits de mes potes cachent mon jeu", "Change leur place et leur taille, et clique « Essayer » pour voir. Tu peux aussi demander à les accepter un par un, ou les refuser.", SEE, seeSetting("friends", "Où et en quelle taille")],
+    ["J'ai des sons en double", "L'appli garde un seul exemplaire de chacun. Un pack ouvert deux fois ne crée plus de doublons.", "Chercher les doublons", leaveSettings(() => removeDuplicates())],
+    ["VB-Cable ne s'installe pas", "Redémarre d'abord ton PC. S'il manque toujours, rouvre l'assistant : « Ouvrir l'installeur » montre la fenêtre officielle, puis clique sur Install Driver.", "Ouvrir l'assistant", () => $('[data-action="wizard"]', dlgSettings).click()],
     ["Un lien ne s'ajoute pas", "La vidéo est peut-être privée, retirée, ou dure plus de 20 minutes. Réessaie une fois : l'outil de téléchargement se met à jour tout seul."],
     ["La mise à jour ne s'installe pas", "Quitte vraiment l'appli (clic droit sur son icône près de l'horloge, « Quitter »), puis relance-la et refais « Mettre à jour »."],
     ["Je veux tout vérifier d'un coup", "Le diagnostic contrôle VB-Cable, le micro, Discord et les raccourcis. Son bouton « Copier le rapport » donne un texte à envoyer pour demander de l'aide.", "Lancer le diagnostic", () => openDiagnostics()],
@@ -3280,6 +3353,51 @@ $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e
   }
 });
 
+$('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  if (!state.config.settings.giphy_key) {
+    toast("Colle ta clé GIPHY puis enregistre avant de refaire les images.", true);
+    return;
+  }
+  const count = await call("redo_images_count");
+  if (!count) return;
+  const { auto, unknown } = count;
+  if (!auto && !unknown) {
+    toast("Aucune image trouvée toute seule à refaire.");
+    return;
+  }
+  const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+  let choice;
+  if (unknown) {
+    choice = await ask(
+      "Refaire les images automatiques ?",
+      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
+      [
+        { label: "Annuler", value: "no" },
+        ...(auto ? [{ label: auto > 1 ? `Seulement les ${auto} automatiques` : "Seulement l'automatique", value: "auto" }] : []),
+        { label: auto ? `Refaire les ${auto + unknown}` : `Les refaire`, value: "all" },
+      ],
+    );
+  } else {
+    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Un son pour lequel rien de mieux n'est trouvé garde la sienne.`, [
+      { label: "Annuler", value: "no" },
+      { label: "Refaire", value: "auto" },
+    ]);
+  }
+  if (choice === "no") return;
+  button.disabled = true;
+  button.textContent = "Recherche…";
+  try {
+    const n = await invoke("redo_auto_images", { unknown: choice === "all" });
+    toast(n ? `${plural(n, "image")} refaite${n > 1 ? "s" : ""}` : "Rien n'a été trouvé : les images restent comme avant.");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Refaire";
+  }
+});
+
 $('[data-action="freesound-key"]', dlgSettings).addEventListener("click", (e) => {
   e.preventDefault();
   call("open_freesound_key_page");
@@ -3341,6 +3459,8 @@ dlgSettings.addEventListener("close", () => {
     room_name: f.room_name.value.trim(),
     room_accept: f.room_accept.checked,
     clips_mode: f.clips_mode.value,
+    clips_place: f.clips_place.value,
+    clips_size: f.clips_size.value,
   }, takeHotkeys).then(() => {
     if (phoneJustOn && state.config.settings.phone_enabled) openSettings().then(() => showSettingsTab("remote"));
   });
@@ -3386,44 +3506,115 @@ function fillWizardDevices() {
 function renderWizardCable() {
   const el = $("[data-cable]", dlgWizard);
   const found = state.devices.vb_cable;
+  // Câble là et déjà micro par défaut de Windows : plus rien à préparer.
+  const ready = !!found && cableIsDefault();
+  const busy = prepare === "install" || prepare === "search" || prepare === "discord";
   el.className = "status " + (found ? "ok" : "ko");
-  el.textContent = found
-    ? `✓ VB-Cable est installé (${found}). Tu peux passer à la suite.`
-    : "VB-Cable n'est pas encore détecté sur ce PC.";
+  el.textContent =
+    prepare === "install"
+      ? "Installation de VB-Cable… réponds « Oui » quand Windows demande l'autorisation."
+      : prepare === "search"
+        ? "Je cherche VB-Cable…"
+        : prepare === "discord"
+          ? "Réglage du micro pour Discord…"
+          : found
+            ? `✓ VB-Cable est installé (${found}).${ready ? " Tu peux passer à la suite." : " Il reste à régler ton micro pour Discord."}`
+            : prepare === "restart"
+              ? "Installation terminée, il faut redémarrer ton PC. La soundboard se rouvrira toute seule et finira les réglages. Enregistre d'abord ce que tu as en cours."
+              : prepare === "missing"
+                ? "VB-Cable n'apparaît pas encore. Si tu n'as pas redémarré depuis l'installation, redémarre ton PC. Sinon, clique sur « Ouvrir l'installeur », puis sur Install Driver."
+                : "VB-Cable n'est pas encore détecté sur ce PC.";
+  const installed = prepare === "restart" || prepare === "missing";
   // Déjà installé : on cache la marche à suivre pour l'installer.
-  $("[data-install]", dlgWizard).hidden = !!found;
-  $('[data-action="open-vb"]', dlgWizard).hidden = !!found;
-  $('[data-action="install-vb"]', dlgWizard).hidden = !!found;
-  // Un seul bouton bleu : « Installer » tant que le câble manque.
-  $("[data-next]", steps[0]).classList.toggle("primary", !!found);
-  if (!found && vbInstalling) el.textContent = vbInstalling;
+  $("[data-install]", dlgWizard).hidden = !!found || installed;
+  $('[data-action="open-vb"]', dlgWizard).hidden = !!found || installed;
+  const go = $('[data-action="prepare"]', dlgWizard);
+  go.hidden = ready || (installed && !found);
+  go.disabled = busy;
+  $('[data-action="restart"]', dlgWizard).hidden = !!found || !installed;
+  $('[data-action="vb-window"]', dlgWizard).hidden = !!found || !installed;
+  // Un seul bouton bleu : la suite logique.
+  $("[data-next]", steps[0]).classList.toggle("primary", ready);
 }
 
-// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
-// son installeur ; le câble est repéré tout seul une fois installé.
-let vbInstalling = "";
-async function installVbCable() {
-  const btn = $('[data-action="install-vb"]', dlgWizard);
-  btn.disabled = true;
-  vbInstalling = "Téléchargement de VB-Cable…";
+const cableIsDefault = () => /CABLE Output/.test(state.devices.default_input ?? "");
+
+// « Tout préparer » : télécharge et installe VB-Cable sans sa fenêtre, puis
+// règle le micro pour Discord. S'il faut redémarrer, l'app se rouvre toute
+// seule (voir `vbcable.rs`) et reprend ici.
+// null, "install", "search", "restart", "missing" ou "discord".
+let prepare = null;
+function setPrepare(v) {
+  prepare = v;
   renderWizardCable();
+}
+
+async function prepareAll() {
+  if (!state.devices.vb_cable) {
+    setPrepare("install");
+    if (!(await installVbCable(true))) return setPrepare(null);
+    if (!(await findCable(4))) return waitForCable("restart");
+  }
+  await finishPrepare();
+}
+
+async function installVbCable(silent) {
   let ok = true;
-  await call("install_vb_cable", undefined, {
+  await call("install_vb_cable", { silent }, {
     onError: (e) => {
       ok = false;
       toast(e, true);
     },
   });
-  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
-  btn.disabled = false;
-  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
-  renderWizardCable();
+  return ok;
+}
+
+// Windows met un instant à montrer le câble (plus long juste après l'allumage).
+async function findCable(tries) {
+  setPrepare("search");
+  for (let i = 0; i < tries && dlgWizard.open; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1500));
+    await refreshDevices();
+    if (state.devices.vb_cable) return true;
+  }
+  return false;
+}
+
+// Le câble peut encore arriver sans redémarrer : `watchCable` continue alors.
+function waitForCable(why) {
+  setPrepare(why);
   watchCable(step === 0);
+}
+
+async function finishPrepare() {
+  watchCable(false);
+  setPrepare("discord");
+  let error = null;
+  await call("setup_discord", undefined, { onError: (e) => (error = e) });
+  await refreshDevices();
+  setPrepare(null);
+  if (!dlgWizard.open) return;
+  showStep(1);
+  const el = $("[data-prepared]", dlgWizard);
+  el.hidden = false;
+  el.className = "status " + (error ? "ko" : "ok");
+  el.textContent = error
+    ? `VB-Cable est installé, mais le micro n'a pas pu être réglé pour Discord : ${error}. Choisis ton micro ici, puis « Régler pour moi » à l'étape suivante.`
+    : "✓ VB-Cable est installé et ton micro est réglé pour Discord. Vérifie ton casque et ton micro, puis continue.";
+}
+
+// Après le redémarrage (ou à la réouverture) : on reprend où on en était.
+async function resumePrepare() {
+  await openWizard();
+  if (await findCable(12)) return finishPrepare();
+  if (dlgWizard.open) waitForCable("missing");
+  else prepare = null;
 }
 
 async function openWizard() {
   await refreshDevices();
-  dlgWizard.showModal();
+  $("[data-prepared]", dlgWizard).hidden = true;
+  if (!dlgWizard.open) dlgWizard.showModal();
   showStep(0);
 }
 
@@ -3432,7 +3623,7 @@ async function openWizard() {
 // baisse du son de Windows. Le reste se règle dans Discord.
 function renderDiscordAuto() {
   // D'après Windows (le micro par défaut a pu être changé à la main depuis).
-  const done = /CABLE Output/.test(state.devices.default_input ?? "");
+  const done = cableIsDefault();
   const el = $("[data-discord]", dlgWizard);
   el.className = done ? "status ok" : "hint";
   el.textContent = done
@@ -3459,7 +3650,9 @@ function watchCable(on) {
     await refreshDevices();
     if (state.devices.vb_cable) {
       watchCable(false);
-      renderWizardCable();
+      // Attendu par « Tout préparer » : on finit les réglages.
+      if (prepare === "restart" || prepare === "missing") finishPrepare();
+      else renderWizardCable();
     }
   }, 3000);
 }
@@ -3510,7 +3703,15 @@ dlgWizard.addEventListener("cancel", (e) => {
 dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("click", () => showStep(step + 1)));
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
-$('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
+$('[data-action="prepare"]', dlgWizard).addEventListener("click", prepareAll);
+$('[data-action="restart"]', dlgWizard).addEventListener("click", () => call("restart_windows"));
+// En secours : la fenêtre officielle de l'installeur.
+$('[data-action="vb-window"]', dlgWizard).addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  if (await installVbCable(false)) toast("Installeur ouvert : clique sur Install Driver, puis redémarre ton PC.");
+  btn.disabled = false;
+});
 $('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -3578,7 +3779,7 @@ async function verifySetup() {
 // Préférences gardées sur ce PC (comme le thème).
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false };
+const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, sideTabs: false, sideTabsW: 220 };
 const ZOOMS = ["0.9", "1", "1.1", "1.25", "1.5"];
 const prefs = { ...PREF_DEFAULTS };
 try {
@@ -3586,12 +3787,20 @@ try {
 } catch {}
 const reducedMotion = () => prefs.reduceMotion || motionQuery.matches;
 
+// Largeur de la barre des onglets à gauche, glissée à la souris.
+const SIDE_W = { min: 150, max: 380, base: 220 };
+const clampSideW = (w) => Math.round(Math.min(SIDE_W.max, Math.max(SIDE_W.min, Number(w) || SIDE_W.base)));
 function applyDisplay() {
   const root = document.documentElement;
   // Zoom de la fenêtre elle-même (comme Ctrl + dans un navigateur).
   invoke("set_zoom", { scale: Number(prefs.zoom) || 1 }).catch(() => {});
   root.classList.toggle("contrast", !!prefs.contrast);
   root.classList.toggle("reduce-motion", reducedMotion());
+  // Onglets en colonne à gauche, pour qui préfère une barre latérale.
+  root.classList.toggle("side-tabs", !!prefs.sideTabs);
+  root.style.setProperty("--side-tabs-user", clampSideW(prefs.sideTabsW) + "px");
+  const sideLbl = document.getElementById("side-tabs-lbl");
+  if (sideLbl) sideLbl.textContent = prefs.sideTabs ? "Onglets en haut" : "Onglets à gauche";
   for (const el of $$("[data-pref]", dlgSettings)) {
     if (el.type === "checkbox") el.checked = !!prefs[el.dataset.pref];
     else el.value = prefs[el.dataset.pref];
@@ -4537,6 +4746,40 @@ function setTabMoreMenu(open) {
   if (open) $("button", tabMoreMenu).focus();
 }
 tabMoreBtn.addEventListener("click", () => setTabMoreMenu(tabMoreMenu.hidden));
+{
+  const grip = $("#side-resize");
+  const root = document.documentElement;
+  const live = (w) => root.style.setProperty("--side-tabs-user", clampSideW(w) + "px");
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("dragging");
+    const move = (ev) => live(ev.clientX);
+    const up = (ev) => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      grip.classList.remove("dragging");
+      setPref("sideTabsW", clampSideW(ev.clientX));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+  grip.addEventListener("dblclick", () => setPref("sideTabsW", SIDE_W.base));
+  grip.addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 20 : e.key === "ArrowLeft" ? -20 : 0;
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPref("sideTabsW", clampSideW(prefs.sideTabsW + step));
+  });
+}
+$("#btn-side-tabs").addEventListener("click", () => {
+  setPref("sideTabs", !prefs.sideTabs);
+  toast(prefs.sideTabs ? "Onglets à gauche. Pour les remettre en haut : ⋯" : "Onglets en haut");
+});
 // Une action choisie referme le menu.
 tabMoreMenu.addEventListener("click", (e) => e.target.closest("button") && setTabMoreMenu(false));
 document.addEventListener("pointerdown", (e) => {
@@ -4610,6 +4853,8 @@ function dockMenuItems() {
       menuItem("moon", "Ne pas déranger", dndOn ? "Activé : rien de tes potes ne passe chez toi" : "Plus aucun son ni extrait de tes potes chez toi", () => dndBtn.click()),
     );
   }
+  const dups = duplicateSounds().length;
+  if (dups) items.push(document.createElement("hr"), menuItem("trash", "Enlever les sons en double", `${plural(dups, "son")} en trop (un pack ouvert deux fois ?)`, () => removeDuplicates()));
   items.push(document.createElement("hr"), menuItem("chart", "Statistiques", "Tes sons les plus joués, et le tri de ceux jamais joués", () => openStats()));
   return items;
 }
@@ -4640,7 +4885,18 @@ function renderDock() {
     const label = p ? nowName(id) : "";
     // nowName commence par l'emoji : il va dans la pastille, le nom à côté.
     const cut = label.indexOf(" ");
-    dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    // Le son a une image : elle prend la pastille (animée pendant qu'il
+    // joue, fixe si les animations sont réduites), sinon son emoji.
+    const image = sound?.image && (reducedMotion() ? sound.image_still || sound.image : sound.image);
+    dockParts.badge.classList.toggle("has-image", !!image);
+    if (image && !reducedMotion()) {
+      const img = Object.assign(document.createElement("img"), { alt: "", draggable: false, src: fileSrc(image) });
+      dockParts.badge.replaceChildren(img);
+    } else if (image) {
+      dockParts.badge.replaceChildren(stillCanvas(image));
+    } else {
+      dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    }
     dockParts.name.textContent = p ? label.slice(cut + 1) : "Rien ne joue";
     dockNow.style.setProperty("--pad-color", sound?.color || "var(--muted)");
   }
@@ -4697,11 +4953,13 @@ const SEARCH_ACTIONS = [
   ["dice", "Mode Surprise", "surprise hasard tout seul", () => openSurprise()],
   ["clock", "Sons programmés", "programmer heure minuit plus tard", () => openSchedule()],
   ["chart", "Statistiques", "statistiques stats plus joues tri", () => openStats()],
+  ["trash", "Enlever les sons en double", "double doublon doublons deux fois pack nettoyer", () => removeDuplicates()],
   ["check", "Sélectionner plusieurs sons", "selectionner plusieurs ranger supprimer", () => $("#btn-select").click()],
   ["upload", "Exporter en pack", "exporter pack zip partager", () => $("#btn-export").click()],
   ["folder", "Nouvel onglet", "onglet nouveau creer ranger", () => openTabDialog("new")],
   ["mic", "Réglages du micro", "micro bruit voix calibrer reglage", () => openSettings().then(() => showSettingsTab("mic"))],
   ["keyboard", "Raccourcis clavier", "raccourci touche clavier reglage", () => openSettings().then(() => showSettingsTab("keys"))],
+  ["folder", "Onglets à gauche ou en haut", "barre laterale gauche cote colonne onglets haut menu", () => setPref("sideTabs", !prefs.sideTabs)],
   ["sliders", "Réglages", "reglages parametres options theme nuit jour", () => openSettings()],
 ].map(([icon, label, words, run]) => ({ icon, label, run, words: fold(label + " " + words).split(/[^\p{L}\p{N}]+/u).filter(Boolean) }));
 const searchActions = $("#search-actions");
@@ -4728,8 +4986,51 @@ async function importPack(path) {
   const res = await call("import_pack", { path });
   if (!res) return;
   render(res.snapshot);
-  if (res.errors.length) toast(`${res.added} son(s) ajouté(s). Problèmes :\n${res.errors.join("\n")}`, true);
-  else toast(res.added > 1 ? `${res.added} sons ajoutés` : `${res.added} son ajouté`);
+  const added = res.added > 1 ? `${res.added} sons ajoutés` : `${res.added} son ajouté`;
+  // Le même pack ouvert deux fois : ses sons ne sont pas remis en double.
+  const already = res.skipped ? `${plural(res.skipped, "son")} déjà là, pas mis en double` : "";
+  if (res.errors.length) toast(`${added}${already ? ` (${already})` : ""}. Problèmes :\n${res.errors.join("\n")}`, true);
+  else if (!res.added && res.skipped) toast("Ce pack est déjà dans ta soundboard : rien n'a été mis en double");
+  else toast(already ? `${added} · ${already}` : added);
+}
+
+/** Sons en double : même fichier, même nom, même découpe (un pack ouvert deux
+ *  fois). On garde celui qui sert (raccourci, son d'arrivée, mot magique,
+ *  heure programmée, Surprise, favori), sinon le plus joué, sinon le premier. */
+function duplicateSounds() {
+  const groups = new Map();
+  for (const s of state.config.sounds) {
+    if (!s.pack_key) continue;
+    const k = JSON.stringify([s.pack_key, s.name, s.start_ms, s.end_ms, s.cuts, s.fx]);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  const s0 = state.config.settings;
+  const used = new Set([s0.arrival_sound, ...(s0.scheduled ?? []).map((x) => x.sound_id), ...(s0.surprise_sounds ?? [])]);
+  const extra = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const score = (s) => (s.hotkey ? 8e9 : 0) + (used.has(s.id) || s.magic_word ? 4e9 : 0) + (s.favorite ? 2e9 : 0) + Math.min(s.plays || 0, 1e9);
+    const keep = g.reduce((a, b) => (score(b) > score(a) ? b : a));
+    extra.push(...g.filter((s) => s !== keep));
+  }
+  return extra;
+}
+
+async function removeDuplicates() {
+  const extra = duplicateSounds();
+  if (!extra.length) return toast("Aucun son en double");
+  const v = await ask(
+    `Enlever ${plural(extra.length, "son")} en double ?`,
+    "Un exemplaire de chaque son reste à sa place. Tu pourras encore l'annuler juste après.",
+    [
+      { label: "Garder", value: "keep" },
+      { label: "Enlever", value: "delete", kind: "danger" },
+    ],
+  );
+  if (v !== "delete") return;
+  const res = await call("remove_sounds", { ids: extra.map((s) => s.id) });
+  if (res) toast(`${plural(extra.length, "son")} en double enlevé${extra.length > 1 ? "s" : ""}`, false, { label: "Annuler", run: () => call("restore_sound", { id: extra[0].id }) });
 }
 
 // ---------- Taille des pads ----------
@@ -6082,8 +6383,9 @@ function setClipSource(source) {
 }
 dlgClip.querySelectorAll("#clip-source [data-source]").forEach((b) => b.addEventListener("click", () => setClipSource(b.dataset.source)));
 
-function showClipMedia(picked, startS = 0) {
+function showClipMedia(picked, startS = 0, cuts = []) {
   stopClipListen();
+  setClipCuts(cuts);
   clipMedia = picked;
   const src = fileSrc(picked.path);
   if (picked.kind === "video") {
@@ -6241,7 +6543,7 @@ function clipTile(r, caption) {
       e.preventDefault();
       e.stopPropagation();
       showCtxMenu([
-        ctxItem("volume", "En faire un son", () => clipToSound({ media: r.path, startS: r.start_s || 0, endS: r.end_s ?? 0, name: r.title || "" })),
+        ctxItem("volume", "En faire un son", () => clipToSound({ media: r.path, startS: r.start_s || 0, endS: r.end_s ?? 0, cuts: r.cuts ?? [], name: r.title || "" })),
         ctxItem("pencil", "Ouvrir pour l'ajuster", () => b.click()),
       ], e.clientX, e.clientY);
     });
@@ -6252,7 +6554,7 @@ function clipTile(r, caption) {
     formClip.title.value = r.title || "";
     formClip.cvol.value = String(r.volume ?? 1);
     if (r.kind === "image") formClip.sound.value = r.sound_id || "";
-    showClipMedia({ path: r.path, kind: r.kind }, r.start_s || 0);
+    showClipMedia({ path: r.path, kind: r.kind }, r.start_s || 0, r.cuts);
   });
   return b;
 }
@@ -6306,6 +6608,7 @@ function clipCard(r, caption, quick = false) {
         endS: video ? r.end_s ?? null : null,
         volume: video ? r.volume ?? 1 : null,
         style: r.title ? r.style || "" : "",
+        cuts: video ? r.cuts ?? [] : [],
       });
     });
     card.append(go);
@@ -6344,8 +6647,11 @@ async function renderClipHistory() {
 }
 $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
   if (!clipMedia) return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   stopClipListen();
   const video = clipMedia.kind === "video";
+  if (cuts.length) setSendStatus("Préparation de l'aperçu…", "busy");
   invoke("clip_preview", {
     media: clipMedia.path,
     soundId: video ? null : formClip.sound.value || null,
@@ -6354,7 +6660,8 @@ $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
     endS: video ? Number(formClip.end.value) || null : null,
     volume: video ? Number(formClip.cvol.value) : null,
     style: clipStyle(),
-  }).catch((err) => toast(String(err), true));
+    cuts,
+  }).catch((err) => toast(String(err), true)).finally(() => cuts.length && setSendStatus(""));
 });
 $("#btn-clip").addEventListener("click", () => openClipDialog());
 // Image collée : rangée par l'appli, puis prête à envoyer. Une grosse capture
@@ -6764,8 +7071,9 @@ const tlBox = $(".clip-range", dlgClip);
 const tlCanvas = $(".tl-canvas", dlgClip);
 const tlHead = $(".tl-head", dlgClip);
 // dur : durée de la vidéo ; view : partie montrée par la barre (zoom) ;
-// loop : la lecture tourne sur le passage ; audioEnd : fin du son demandé.
-const tl = { dur: 0, view: [0, CLIP_MAX_S], peaks: [], zoom: "all", loop: true, audioEnd: 0, audioSeq: 0 };
+// loop : la lecture tourne sur le passage ; audioEnd : fin du son demandé ;
+// cuts : passages enlevés au milieu ({ from, to }, en secondes dans la vidéo).
+const tl = { dur: 0, view: [0, CLIP_MAX_S], peaks: [], zoom: "all", loop: true, audioEnd: 0, audioSeq: 0, cuts: [], cutDrag: null };
 const r1 = (x) => Math.round(x * 10) / 10;
 const trimA = () => Number(formClip.start.value);
 const trimB = () => Number(formClip.end.value);
@@ -6779,6 +7087,118 @@ function tlT(x) {
   const [v0, v1] = tl.view;
   const t = v0 + ((x - TL_THUMB / 2) / Math.max(1, tlBox.clientWidth - TL_THUMB)) * (v1 - v0);
   return Math.min(tl.dur || v1, Math.max(0, t));
+}
+// ---- Passages enlevés au milieu (facultatif) ----
+const CUT_MIN_S = 0.1;
+const KEPT_MIN_S = 0.5;
+/** Passages enlevés qui comptent : rangés, dans le passage, fusionnés. */
+function cutsIn(a, b, cuts = tl.cuts) {
+  const out = [];
+  const inside = cuts.map((c) => ({ from: Math.max(a, c.from), to: Math.min(b, c.to) })).filter((c) => c.to - c.from >= 0.02);
+  for (const c of inside.sort((x, y) => x.from - y.from)) {
+    const last = out[out.length - 1];
+    if (last && c.from <= last.to) last.to = Math.max(last.to, c.to);
+    else out.push(c);
+  }
+  return out;
+}
+function keptS() {
+  const a = trimA(), b = trimB();
+  return b - a - cutsIn(a, b).reduce((t, c) => t + c.to - c.from, 0);
+}
+const cutsMs = () => cutsIn(trimA(), trimB()).map((c) => ({ from_ms: Math.round(c.from * 1000), to_ms: Math.round(c.to * 1000) }));
+/** Pour l'envoi, l'aperçu ou le son. `null` : il ne reste presque rien. */
+function clipCuts() {
+  if (clipMedia?.kind !== "video" || !tl.cuts.length) return [];
+  if (keptS() >= KEPT_MIN_S - 0.01) return cutsMs();
+  toast("Presque tout le passage est enlevé : remets un morceau d'abord", true);
+  return null;
+}
+function setClipCuts(cuts) {
+  tl.cuts = (Array.isArray(cuts) ? cuts : []).map((c) => ({ from: c.from_ms / 1000, to: c.to_ms / 1000 }));
+  tl.cutDrag = null;
+  renderCutChips();
+}
+/** Une pastille par passage enlevé : un clic le remet. */
+function renderCutChips() {
+  const box = $(".tl-cuts", dlgClip);
+  box.hidden = !tl.cuts.length;
+  box.replaceChildren(
+    ...tl.cuts.map((c) => {
+      const text = `${fmtS(c.from)} à ${fmtS(c.to)}`;
+      const b = el("button", { type: "button", title: "Remettre ce passage dans la vidéo" }, `✂ ${text}  ✕`);
+      b.setAttribute("aria-label", `Remettre le passage de ${text}`);
+      b.addEventListener("click", () => {
+        tl.cuts = tl.cuts.filter((x) => x !== c);
+        cutsChanged();
+      });
+      return b;
+    }),
+  );
+}
+function cutsChanged() {
+  renderCutChips();
+  trimUi();
+  if (tlPlaying) tlAudio();
+}
+/** Ce qu'on attrape en `x` (px) : un bord de passage enlevé, ou son milieu. */
+function cutAt(x) {
+  let best = null, dist = 8;
+  for (const c of tl.cuts) {
+    for (const side of ["from", "to"]) {
+      const d = Math.abs(tlX(c[side]) - x);
+      if (d <= dist) [best, dist] = [{ cut: c, side }, d];
+    }
+  }
+  if (best) return best;
+  const t = tlT(x);
+  const cut = tl.cuts.find((c) => t > c.from && t < c.to);
+  return cut ? { cut, side: "move", grab: t - cut.from } : null;
+}
+function moveCut(t) {
+  const { cut, side, grab } = tl.cutDrag;
+  const a = trimA(), b = trimB();
+  if (side === "from") cut.from = r1(Math.max(a, Math.min(t, cut.to - CUT_MIN_S)));
+  else if (side === "to") cut.to = r1(Math.min(b, Math.max(t, cut.from + CUT_MIN_S)));
+  else {
+    const len = cut.to - cut.from;
+    cut.from = r1(Math.max(a, Math.min(t - grab, b - len)));
+    cut.to = r1(cut.from + len);
+  }
+  // L'image montre l'endroit de la coupure.
+  clipVideo.currentTime = side === "to" ? cut.to : cut.from;
+  renderCutChips();
+  trimUi();
+}
+// Passage enlevé réglé : refusé s'il ne laisse presque rien ; deux passages
+// qui se touchent n'en font plus qu'un.
+function endCutDrag() {
+  const d = tl.cutDrag;
+  if (!d) return;
+  tl.cutDrag = null;
+  if (d.moved) {
+    if (keptS() < KEPT_MIN_S - 0.01) {
+      Object.assign(d.cut, d.before);
+      toast("Il faut garder au moins une demi-seconde de vidéo", true);
+    }
+    // On réécoute juste avant la coupure, pour juger le raccord.
+    clipVideo.currentTime = Math.max(trimA(), d.cut.from - 1.5);
+    tl.cuts = cutsIn(0, tl.dur);
+    cutsChanged();
+  }
+  if (d.playing) tlPlay();
+}
+/** Où reprendre si `t` tombe dans un passage enlevé. */
+function afterCut(t) {
+  const c = cutsIn(trimA(), trimB()).find((c) => t >= c.from - 0.01 && t < c.to - 0.02);
+  return c ? c.to : t;
+}
+/** Pendant la lecture du passage : l'image saute ce qui est enlevé. */
+function skipCut() {
+  if (!tlPlaying || !tl.loop || !tl.cuts.length || clipVideo.seeking) return;
+  const t = clipVideo.currentTime;
+  const next = afterCut(t);
+  if (next !== t) clipVideo.currentTime = next;
 }
 function tlHeadUi() {
   const t = clipVideo.currentTime || 0;
@@ -6824,7 +7244,7 @@ function tlDraw() {
       for (let i = i0; i < i1; i++) p = Math.max(p, tl.peaks[i] || 0);
       const bh = Math.max(2, p * (bottom - top - pad * 2 - 6));
       const tm = (t0 + t1) / 2;
-      ctx.fillStyle = tm >= a && tm <= b ? accent : v("--wave-off", muted);
+      ctx.fillStyle = tm >= a && tm <= b && !tl.cuts.some((c) => tm >= c.from && tm < c.to) ? accent : v("--wave-off", muted);
       ctx.beginPath();
       ctx.roundRect(x, mid - bh / 2, bw, bh, bw / 2);
       ctx.fill();
@@ -6865,6 +7285,36 @@ function tlDraw() {
       ctx.globalAlpha = 1;
     }
   }
+  // Passages enlevés : voile rouge et deux bords, comme dans l'éditeur de son.
+  const danger = v("--danger", "#d33");
+  for (const c of cutsIn(a, b)) {
+    const ca = tlX(c.from), cb = tlX(c.to);
+    if (cb < 0 || ca > w) continue;
+    ctx.fillStyle = danger;
+    ctx.globalAlpha = 0.14;
+    ctx.fillRect(ca, top + 3, cb - ca, bottom - top - 6);
+    ctx.globalAlpha = 1;
+    for (const cx of [ca, cb]) {
+      ctx.fillStyle = danger;
+      ctx.beginPath();
+      ctx.roundRect(cx - 1.5, top + 3, 3, bottom - top - 6, 1.5);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, mid, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(cx, mid, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (cb - ca > 46) {
+      ctx.fillStyle = danger;
+      ctx.font = '600 11px -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("enlevé", (ca + cb) / 2, top + 18);
+      ctx.textAlign = "start";
+    }
+  }
   // La règle : un trait et l'heure tous les « pas », choisis selon le zoom.
   const pxPerS = (w - TL_THUMB) / Math.max(0.001, v1 - v0);
   const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((s) => s * pxPerS >= 56) || 3600;
@@ -6885,7 +7335,7 @@ function tlDraw() {
 }
 function trimUi() {
   const a = trimA(), b = trimB();
-  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${(b - a).toFixed(1).replace(".", ",")} s)`;
+  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${keptS().toFixed(1).replace(".", ",")} s${cutsIn(a, b).length ? " gardées" : ""})`;
   dlgClip.querySelectorAll("[data-zoom]").forEach((x) => x.classList.toggle("active", x.dataset.zoom === tl.zoom));
   dlgClip.querySelectorAll("[data-len]").forEach((x) => x.classList.toggle("active", Math.abs(b - a - Number(x.dataset.len)) < 0.05));
   tlDraw();
@@ -6971,7 +7421,7 @@ function tlAudio() {
   tl.audioEnd = endS;
   const seq = ++tl.audioSeq;
   clipListening = true;
-  invoke("clip_listen", { media: media.path, soundId: null, startS, endS, volume: Number(formClip.cvol.value), atS: Math.max(startS, t) }).then(
+  invoke("clip_listen", { media: media.path, soundId: null, startS, endS, volume: Number(formClip.cvol.value), atS: Math.max(startS, t), cuts: tl.loop ? cutsMs() : [] }).then(
     () => {
       // Mis en pause pendant que le son se préparait.
       if (!tlPlaying && seq === tl.audioSeq) invoke("stop_preview");
@@ -6988,6 +7438,8 @@ function tlPlay() {
   if (clipMedia?.kind !== "video") return;
   tlPlaying = true;
   if (clipVideo.ended || clipVideo.currentTime >= tl.dur - 0.05) clipVideo.currentTime = trimA();
+  const from = afterCut(clipVideo.currentTime);
+  if (from !== clipVideo.currentTime) clipVideo.currentTime = from < trimB() - 0.05 ? from : afterCut(trimA());
   clipVideo.play().catch(() => {});
   tlAudio();
   tlPlayUi();
@@ -7009,6 +7461,7 @@ tlPlayBtn.addEventListener("click", () => (tlPlaying ? tlPause() : tlPlay()));
 clipVideo.addEventListener("click", () => (tlPlaying ? tlPause() : tlPlay()));
 let tlRaf = 0;
 function tlTick() {
+  skipCut();
   tlHeadUi();
   tlRaf = clipVideo.paused ? 0 : requestAnimationFrame(tlTick);
 }
@@ -7024,7 +7477,7 @@ clipVideo.addEventListener("ended", () => {
   tlAudio();
 });
 clipVideo.addEventListener("timeupdate", () => {
-  if (clipMedia?.kind !== "video" || trimDrag) return;
+  if (clipMedia?.kind !== "video" || trimDrag || tl.cutDrag) return;
   tlHeadUi();
   if (!tlPlaying) return;
   const t = clipVideo.currentTime;
@@ -7103,10 +7556,45 @@ function loadClipWaveform(media) {
 tlBox.addEventListener("pointerdown", (e) => {
   if (e.target === formClip.start || e.target === formClip.end || e.button !== 0 || !tl.dur) return;
   tlBox.setPointerCapture(e.pointerId);
-  tlSeek(tlT(e.clientX - tlBox.getBoundingClientRect().left));
+  const x = e.clientX - tlBox.getBoundingClientRect().left;
+  const hit = cutAt(x);
+  if (!hit) return tlSeek(tlT(x));
+  tl.cutDrag = { ...hit, x, moved: false, before: { ...hit.cut }, playing: tlPlaying };
+  if (tlPlaying) tlPause();
+});
+tlBox.addEventListener("pointerup", endCutDrag);
+tlBox.addEventListener("pointercancel", endCutDrag);
+// Double-clic sur un passage enlevé : il revient.
+tlBox.addEventListener("dblclick", (e) => {
+  const hit = cutAt(e.clientX - tlBox.getBoundingClientRect().left);
+  if (!hit) return;
+  tl.cuts = tl.cuts.filter((c) => c !== hit.cut);
+  cutsChanged();
+});
+// « Enlever un passage » : posé là où on en est, sinon au milieu du passage.
+$('[data-action="clip-cut"]', dlgClip).addEventListener("click", () => {
+  if (!tl.dur) return;
+  const a = trimA(), b = trimB(), t = clipVideo.currentTime, kept = keptS();
+  const len = r1(Math.min(3, Math.max(0.3, kept * 0.2)));
+  if (kept - len < KEPT_MIN_S) return toast("Le passage est trop court pour en enlever un morceau", true);
+  const fits = (from) => from >= a && from + len <= b + 0.001 && !tl.cuts.some((c) => from < c.to && from + len > c.from);
+  // Libre à cet endroit, sinon au milieu, sinon la première place qui reste.
+  const from = [t > a + 0.1 ? t : -1, (a + b - len) / 2, a, ...tl.cuts.map((c) => c.to + 0.2)].map(r1).find(fits);
+  if (from == null || tl.cuts.length >= 32) return toast("Plus de place ici : agrandis plutôt un passage déjà enlevé", true);
+  tl.cuts.push({ from, to: r1(from + len) });
+  tl.cuts.sort((x, y) => x.from - y.from);
+  cutsChanged();
 });
 tlBox.addEventListener("pointermove", (e) => {
   const x = e.clientX - tlBox.getBoundingClientRect().left;
+  if (tl.cutDrag) {
+    // Un simple clic ne déplace rien.
+    if (!tl.cutDrag.moved && Math.abs(x - tl.cutDrag.x) < 3) return;
+    tl.cutDrag.moved = true;
+    return moveCut(tlT(x));
+  }
+  const over = e.buttons ? null : cutAt(x);
+  tlBox.style.cursor = over ? (over.side === "move" ? "grab" : "ew-resize") : "";
   if (e.buttons) {
     if (tlBox.hasPointerCapture(e.pointerId)) tlSeek(tlT(x));
     return;
@@ -7169,6 +7657,8 @@ function setSendStatus(text, kind = "") {
 }
 sendBtn.addEventListener("click", () => {
   if (!clipMedia) return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   sendClip({
     media: clipMedia.path,
     soundId: clipMedia.kind === "image" ? formClip.sound.value || null : null,
@@ -7177,6 +7667,7 @@ sendBtn.addEventListener("click", () => {
     endS: clipMedia.kind === "video" ? Number(formClip.end.value) || null : null,
     volume: clipMedia.kind === "video" ? Number(formClip.cvol.value) : null,
     style: formClip.title.value.trim() ? clipStyle() : "",
+    cuts,
   });
 });
 // Le son d'un passage de vidéo devient un son de la soundboard (rangé dans
@@ -7184,13 +7675,13 @@ sendBtn.addEventListener("click", () => {
 // ou l'ajuster. Un passage déjà transformé n'est pas refait sans le dire.
 const toSoundBtn = $('[data-action="to-sound"]', dlgClip);
 let toSoundBusy = false;
-async function clipToSound({ media, startS, endS, name }) {
+async function clipToSound({ media, startS, endS, name, cuts = [] }) {
   if (toSoundBusy) return toast("Un son est déjà en train d'être récupéré, patiente un instant", true);
   toSoundBusy = true;
   toSoundBtn.disabled = true;
   toSoundBtn.textContent = "Récupération du son…";
   setSendStatus("Récupération du son de la vidéo…", "busy");
-  const args = { media, startS, endS, name, category: tabCategory() };
+  const args = { media, startS, endS, name, category: tabCategory(), cuts };
   try {
     let res = await invoke("clip_to_sound", { ...args, force: false });
     if (res.existed) {
@@ -7220,7 +7711,10 @@ async function clipToSound({ media, startS, endS, name }) {
 }
 toSoundBtn.addEventListener("click", () => {
   if (clipMedia?.kind !== "video") return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   clipToSound({
+    cuts,
     media: clipMedia.path,
     startS: Number(formClip.start.value) || 0,
     endS: Number(formClip.end.value) || 0,
@@ -7284,6 +7778,8 @@ function fillFriendsSettings(s) {
   f.room_name.value = s.room_name ?? "";
   f.room_accept.checked = s.room_accept ?? true;
   f.clips_mode.value = s.clips_mode || "ask";
+  f.clips_place.value = s.clips_place || "bas-droite";
+  f.clips_size.value = s.clips_size || "normale";
   renderRoom();
   renderLinkLists();
 }
@@ -7296,6 +7792,14 @@ function syncRoomCopy() {
   $('[data-action="room-copy"]', dlgSettings).disabled = !formSettings.room_code.value.trim();
 }
 formSettings.room_code.addEventListener("input", syncRoomCopy);
+// Carte d'essai à la place et à la taille choisies (pas encore enregistrées).
+$('[data-action="clips-try"]', dlgSettings).addEventListener("click", () => {
+  invoke("clip_try", { place: formSettings.clips_place.value, size: formSettings.clips_size.value }).catch((e) => toast(String(e), true));
+});
+// Changer la place ou la taille remontre tout de suite la carte d'essai.
+for (const k of ["clips_place", "clips_size"]) {
+  formSettings[k].addEventListener("change", () => $('[data-action="clips-try"]', dlgSettings).click());
+}
 $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () => {
   const code = await call("new_room_code");
   if (code) formSettings.room_code.value = code;
@@ -7303,7 +7807,7 @@ $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () =>
   toast("Code créé : copie-le et donne-le à tes potes, puis enregistre");
 });
 // Invitation : de quoi installer l'appli et rejoindre le salon, en un message.
-const DOWNLOAD_URL = "https://github.com/Seboulo/soundboard/releases/latest";
+const DOWNLOAD_URL = "https://seboulo.github.io/soundboard/";
 const invitation = (code) =>
   `Rejoins mon salon Soundboard 🎧\n1. Installe l'appli : ${DOWNLOAD_URL}\n2. Copie ce message et colle-le dans l'appli (Ctrl + V).\nCode du salon : ${code}`;
 /** Le code d'une invitation collée (ou d'un code seul collé dans le champ). */
@@ -7648,7 +8152,8 @@ listen("app-share", ({ payload }) => {
   render(await invoke("get_state"));
   share = await invoke("app_share_status").catch(() => share);
   renderSharePill();
-  if (!state.config.settings.setup_done) openWizard();
+  if ((await invoke("take_setup_resume").catch(() => false)) === true) resumePrepare();
+  else if (!state.config.settings.setup_done) openWizard();
   newsAfterUpdate();
   migratePlayCounts();
   checkUpdate();

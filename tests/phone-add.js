@@ -68,6 +68,7 @@ async function serve(page, w) {
     const p = url.pathname;
     w.calls.push(`${route.request().method()} ${p}${p.startsWith('/app/') ? '' : ''}`);
     if (p === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: fs.readFileSync(path.join(UI, 'phone.html')) });
+    if (p === '/font.woff2') return route.fulfill({ status: 200, contentType: 'font/woff2', body: fs.readFileSync(path.join(UI, 'fonts/SchibstedGrotesk-latin.woff2')) });
     if (p === '/emoji.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(UI, 'emoji.js')) });
     if (p.startsWith('/api/')) {
       if (!w.pcOn) return json(route, { error: 'Le PC ne répond pas' }, 504);
@@ -176,7 +177,7 @@ async function eventually(check, what, ms = 4000) {
     // Le même résultat deux fois : un seul son.
     await page.click('#add-hits .hit:nth-child(1) .plus');
     await eventually(() => page.isVisible('#edit-sheet'), 'déjà ajouté : fiche Modifier');
-    assert.strictEqual(w.added.length, 1);
+    assert.strictEqual(w.uid, 1);
   });
 
   await step('nom, emoji et onglet se changent', async () => {
@@ -283,7 +284,7 @@ async function eventually(check, what, ms = 4000) {
   });
 
   await step('nouvelle version : l\'appli se met à jour sans navigateur', async () => {
-    await page.click('#pc-close').catch(() => {});
+    await page.click('#pc-close', { timeout: 500 }).catch(() => {});
     assert.ok((await page.evaluate(() => window.appCalls)).includes('checkUpdate false'));
     await eventually(() => page.isVisible('#update'), 'bandeau');
     assert.match(await text('#update-title'), /3\.11\.0/);

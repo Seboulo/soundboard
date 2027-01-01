@@ -70,10 +70,14 @@ function fakeApp() {
     measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    install_vb_cable: () => { if (app.vbFails) throw 'installation annulée'; if (app.cableNow) app.noCable = false; return null; },
+    restart_windows: () => null,
+    take_setup_resume: () => !!sessionStorage.getItem('reprise'),
     set_cable_48k: () => { app.cable44 = false; return null; },
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], clip_from_paste: ({ ext, data }) => ({ path: '/e/colle.' + ext, kind: 'image', size: data.length, title: '', has_audio: false, cut: false }), clip_from_file: ({ path }) => ({ path, kind: 'image', size: 10, title: '', has_audio: false, cut: false }), check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
+    clip_waveform: () => Array.from({ length: 400 }, (_, i) => 0.25 + 0.7 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.07))),
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -131,9 +135,16 @@ function fakeApp() {
     app_share_stop: () => { app.share = null; return null; },
     app_share_tune: ({ tune }) => { for (const [k, v] of Object.entries(tune)) app.config.settings[k === 'volume' ? 'app_share_volume' : 'app_share_' + k] = v; return null; },
     app_share_meter: () => null,
+    suggest_images: ({ name }) => ['Bruh GIF', 'Bruh Reaction', 'Speaker'].map((title, i) => {
+      const src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${['#ff6b6b', '#4dabf7', '#69db7c'][i]}"/></svg>`);
+      return { title: `${title} (${name})`, still: src, anim: src, big: src };
+    }),
+    set_sound_image: ({ id, anim, still }) => { Object.assign(app.find(id), { image: anim, image_still: still, image_origin: 'chosen' }); return snap(); },
+    redo_images_count: () => ({ auto: 1, unknown: 2 }),
+    redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
   };
   window.__TAURI__ = {
-    core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => x },
+    core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => app.media?.[x] ?? x },
     event: { listen: async (name, f) => { (app.listeners[name] ??= []).push(f); return () => {}; } },
     app: { getVersion: async () => '3.8.0' }, window: { getCurrentWindow: () => ({}) }, webviewWindow: {},
   };
@@ -227,6 +238,45 @@ function fakeApp() {
       await eventually(async () => (await order()) === 'bef', 'supprimés');
       await p.click('#toast button');
       await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
+    }),
+    test('3 sexies. l\'image du son dans la zone de lecture', async ({ p, shot }) => {
+      const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#ff6b6b"/><circle cx="40" cy="40" r="22" fill="#fff"/></svg>');
+      await p.evaluate((img) => { Object.assign(window.app.find('a'), { image: img, image_still: img }); window.app.emit('snapshot', window.app.snapshot()); }, svg);
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'a', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge.has-image img');
+      await shot('lecture-avec-image');
+      // La fenêtre s'ouvre en 960 px : l'image y reste visible.
+      await p.setViewportSize({ width: 960, height: 680 });
+      assert.strictEqual(await p.isVisible('#dock-now .dock-badge img'), true, 'image visible en 960 px');
+      await p.setViewportSize({ width: 1100, height: 720 });
+      // Un son sans image garde son emoji.
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'c', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge:not(.has-image)');
+      assert.strictEqual(await p.textContent('#dock-now .dock-badge'), '😂');
+      await p.evaluate(() => window.app.emit('playing', []));
+      await p.waitForSelector('#dock-now.idle .dock-badge:not(.has-image)');
+    }),
+    test('3 septies. changer d\'image en un clic, refaire les images automatiques', async ({ p, sound, calls, shot }) => {
+      await p.evaluate(() => { window.app.config.settings.giphy_key = 'k'; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click(pad('a'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Choisir une image…');
+      await p.waitForSelector('#ctx-menu .ctx-images button img');
+      assert.strictEqual(await p.$$eval('#ctx-menu .ctx-images button', (b) => b.length), 3);
+      assert.deepStrictEqual((await calls('suggest_images'))[0], { name: 'Bruh' });
+      await shot('changer-image');
+      await p.click('#ctx-menu .ctx-images button >> nth=1');
+      await eventually(async () => (await sound('a')).image_origin === 'chosen', 'image choisie');
+      assert.strictEqual(await p.isVisible('#ctx-menu'), false, 'le menu se referme');
+      // Réglages : les images d'avant la version demandent la permission.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('[data-action="redo-images"]');
+      assert.match(await p.textContent('#dlg-ask'), /2 images GIPHY datent d'avant/);
+      await shot('refaire-images');
+      await p.click('#dlg-ask >> text=Seulement l\'automatique');
+      await eventually(async () => (await calls('redo_auto_images')).length === 1, 'refaites');
+      assert.deepStrictEqual((await calls('redo_auto_images'))[0], { unknown: false });
+      await eventually(async () => /1 image refaite/.test(await p.textContent('#toast')), 'annoncé');
     }),
     test('2 bis. tout sélectionner', async ({ p }) => {
       await p.click('#btn-more');
@@ -413,6 +463,60 @@ function fakeApp() {
       await p.click('#btn-home');
       await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
       await p.waitForFunction(() => window.app.calls.some(([c]) => c === 'add_sounds'));
+    }),
+    test('3 sexies. Envoyer : enlever un passage au milieu d\'une vidéo', async ({ p, calls, toast, shot }) => {
+      const webm = fs.readFileSync(path.join(__dirname, 'fixtures', 'extrait.webm')).toString('base64');
+      await p.evaluate((data) => { window.app.media = { '/e/v.webm': `data:video/webm;base64,${data}` }; }, webm);
+      // Sans coupe (facultatif) : tout part comme avant.
+      const open = (cuts) => p.evaluate((c) => { openClipDialog(); showClipMedia({ path: '/e/v.webm', kind: 'video' }, 0, c); }, cuts);
+      const ready = () => p.waitForFunction(() => tl.dur > 11 && !document.querySelector('video.clip-preview').seeking);
+      const label = () => p.textContent('[data-trim-label]');
+      const chips = () => p.$$eval('.tl-cuts button', (l) => l.map((b) => b.textContent));
+      const last = async (c) => (await calls(c)).pop();
+      const send = async () => { await p.click('#dlg-clip [data-action="send"]'); await p.waitForFunction(() => !document.querySelector('#dlg-clip [data-action="send"]').disabled); return last('send_clip'); };
+      await open();
+      await ready();
+      await p.evaluate(() => { document.querySelector('#dlg-clip select[name=to]').value = '*moi'; });
+      assert.match(await label(), /\(12,0 s\)/);
+      assert.deepStrictEqual((await send()).cuts, []);
+      // Le bouton pose un passage enlevé au milieu ; ses bords se glissent.
+      await p.click('[data-action="clip-cut"]');
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,8 à 0:07,2  ✕']);
+      assert.match(await label(), /\(9,6 s gardées\)/);
+      const box = await p.$eval('.clip-range', (e) => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { left: r.left, y: r.top + 60 }; });
+      const x = async (t) => box.left + (await p.evaluate((v) => tlX(v), t));
+      const drag = async (a, b) => { await p.mouse.move(await x(a), box.y); await p.mouse.down(); await p.mouse.move(await x(b), box.y, { steps: 5 }); await p.mouse.up(); };
+      await drag(7.2, 9);
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,8 à 0:09,0  ✕']);
+      await drag(6, 5.2);
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,0 à 0:08,2  ✕']);
+      await shot('video-passage-enleve');
+      const cuts = [{ from_ms: 4000, to_ms: 8200 }];
+      assert.deepStrictEqual((await send()).cuts, cuts);
+      await p.click('#dlg-clip [data-action="preview"]');
+      assert.deepStrictEqual((await last('clip_preview')).cuts, cuts);
+      // À la lecture, l'image saute le passage enlevé et le son le reçoit aussi.
+      await p.evaluate(() => { tlSeek(3.7); window.seen = []; const v = document.querySelector('video.clip-preview'); const log = () => { if (!v.seeking) window.seen.push(v.currentTime); requestAnimationFrame(log); }; log(); });
+      await p.waitForFunction(() => !document.querySelector('video.clip-preview').seeking);
+      await p.click('[data-action="tl-play"]');
+      await p.waitForFunction(() => document.querySelector('video.clip-preview').currentTime > 8.4);
+      await p.click('[data-action="tl-play"]');
+      const wrong = await p.evaluate(() => window.seen.filter((t) => t > 4.2 && t < 8.1));
+      assert.deepStrictEqual(wrong, [], 'le passage enlevé ne se voit pas');
+      assert.deepStrictEqual((await last('clip_listen')).cuts, cuts);
+      // Tout enlever : refusé. Un clic sur la pastille remet le passage.
+      await drag(4, 0);
+      await drag(8.2, 12);
+      assert.match(await toast(), /au moins une demi-seconde/);
+      assert.deepStrictEqual(await chips(), ['✂ 0:00,0 à 0:08,2  ✕']);
+      await p.click('.tl-cuts button');
+      assert.match(await label(), /\(12,0 s\)/);
+      assert.ok(!(await p.isVisible('.tl-cuts')));
+      // Repris de l'historique : les passages enlevés reviennent ; une autre vidéo repart sans.
+      await open(cuts);
+      assert.strictEqual((await chips()).length, 1);
+      await open();
+      assert.strictEqual((await chips()).length, 0);
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».
@@ -675,6 +779,28 @@ function fakeApp() {
       await p.click('#dlg-stats >> text=Tout décocher');
       assert.strictEqual(await p.isDisabled('#dlg-stats [data-action="tidy-delete"]'), true);
     }),
+    test('sons en double d\'un pack ouvert deux fois : enlevés', async ({ p, config, toast, shot }) => {
+      await p.click('#btn-dock-more');
+      assert.strictEqual(await p.isVisible('#ctx-menu >> text=Enlever les sons en double'), false, 'rien à enlever : pas de ligne');
+      await p.keyboard.press('Escape');
+      await p.evaluate(() => {
+        const a = window.app;
+        a.config.sounds.forEach((s) => { s.pack_key = 'k-' + s.id; });
+        // Le même pack rouvert : mêmes fichiers, sans raccourci (déjà pris).
+        for (const id of ['a', 'b']) a.config.sounds.push({ ...JSON.parse(JSON.stringify(a.find(id))), id: id + '2', hotkey: null });
+        a.find('b2').plays = 3;
+        a.emit('snapshot', a.snapshot());
+      });
+      await p.click('#btn-dock-more');
+      assert.match(await p.textContent('#ctx-menu'), /2 sons en trop/);
+      await shot('sons-en-double');
+      await p.click('#ctx-menu >> text=Enlever les sons en double');
+      await p.click('#dlg-ask button.danger');
+      await p.waitForFunction(() => window.app.config.sounds.length === 6);
+      // Le son au raccourci reste ; sinon le plus joué.
+      assert.deepStrictEqual((await config()).sounds.map((s) => s.id), ['a', 'c', 'd', 'e', 'f', 'b2']);
+      assert.match(await toast(), /2 sons en double enlevés/);
+    }),
     test('14. fin de l\'assistant : vérification avec le Diagnostic', async ({ p, config, calls, shot }) => {
       await p.evaluate(() => { window.app.micBroken = true; });
       await p.click('#btn-settings');
@@ -823,22 +949,45 @@ function fakeApp() {
       await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
       assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
     }),
-    test('16 bis. assistant : « Installer VB-Cable » lance l\'installeur officiel', async ({ p, calls, shot }) => {
-      await p.evaluate(() => { window.app.noCable = true; });
+    test('16 bis. assistant : « Tout préparer » installe, propose de redémarrer, puis règle Discord', async ({ p, calls, shot }) => {
+      const wiz = (sel) => '#dlg-wizard ' + sel;
+      const says = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector('#dlg-wizard [data-cable]').textContent), re, { timeout: 9000 });
+      await p.evaluate(() => { window.app.noCable = true; window.app.vbFails = true; });
       await p.click('#btn-settings');
       await p.click('.set-nav [data-tab=general]');
       await p.click('#dlg-settings [data-action="wizard"]');
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), true);
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
-      await shot('vbcable-installer');
-      await p.click('#dlg-wizard [data-action="install-vb"]');
-      await p.waitForFunction(() => /Installeur lancé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
-      assert.strictEqual((await calls('install_vb_cable')).length, 1);
-      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Relancer l'installeur");
-      await shot('vbcable-installeur-lance');
+      assert.strictEqual(await p.isVisible(wiz('[data-step="1"] ol')), false, 'marche à suivre manuelle repliée');
+      await shot('tout-preparer-1');
+      // « Non » à Windows : rien n'est annoncé installé, on peut recommencer.
+      await p.click(wiz('[data-action="prepare"]'));
+      await says('pas encore détecté');
+      assert.strictEqual(await p.isVisible(wiz('[data-action="restart"]')), false);
+      await p.evaluate(() => { window.app.vbFails = false; });
+      await p.click(wiz('[data-action="prepare"]'));
+      await says('Installation terminée, il faut redémarrer');
+      assert.deepStrictEqual((await calls('install_vb_cable')).map((a) => a.silent), [true, true]);
+      assert.strictEqual(await p.isVisible(wiz('[data-action="prepare"]')), false);
+      assert.strictEqual((await calls('restart_windows')).length, 0, 'jamais sans un clic');
+      await shot('tout-preparer-2-redemarrer');
+      await p.click(wiz('[data-action="restart"]'));
+      assert.strictEqual((await calls('restart_windows')).length, 1);
+      await p.click(wiz('[data-action="vb-window"]'));
+      assert.strictEqual((await calls('install_vb_cable')).at(-1).silent, false, 'fenêtre officielle en secours');
+      // Le câble arrive sans redémarrer : la suite se fait toute seule.
       await p.evaluate(() => { window.app.noCable = false; });
-      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+      await p.waitForSelector(wiz('[data-prepared].ok'), { timeout: 6000 });
+      assert.strictEqual((await calls('setup_discord')).length, 1);
+    }),
+    test('16 quinquies. « Tout préparer » reprend tout seul après le redémarrage', async ({ p, calls, shot }) => {
+      await p.evaluate(() => sessionStorage.setItem('reprise', '1'));
+      await p.reload();
+      await p.waitForSelector('#dlg-wizard [data-prepared].ok');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="2"]'), true);
+      assert.strictEqual((await calls('setup_discord')).length, 1);
+      assert.strictEqual((await calls('install_vb_cable')).length, 0);
+      await shot('tout-preparer-3-reprise');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      assert.match(await p.textContent('#dlg-wizard [data-discord]'), /^✓/);
     }),
     test('16 ter. assistant : « Régler pour moi » règle le micro de Windows pour Discord', async ({ p, calls, shot }) => {
       await p.click('#btn-settings');
@@ -878,7 +1027,7 @@ function fakeApp() {
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
-      assert.match(text, /releases\/latest/);
+      assert.match(text, /seboulo\.github\.io\/soundboard/);
       assert.strictEqual(await p.evaluate((t) => invitedCode(t), text), 'WXYZ-2345-6789');
       await p.evaluate((t) => {
         const dt = new DataTransfer();
@@ -992,6 +1141,68 @@ function fakeApp() {
         assert.equal(await p.$eval('#share-stop', (e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return e.contains(hit); }), true, `✕ du partage cliquable à ${w} px`);
         await shot(`signal-${w}-tout`);
       }
+    }),
+    test('25. onglets dans une barre à gauche, en option', async ({ p, shot, toast }) => {
+      const layout = () => p.evaluate(() => {
+        const r = (q) => document.querySelector(q).getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('.sg-tabs .tab')].map((t) => t.getBoundingClientRect());
+        return { list: r('.sg-tablist'), main: r('main'), dock: r('#dock'), top: r('.sg-top'), tabs, sep: getComputedStyle(document.querySelector('.tab-sep')).display, title: getComputedStyle(document.querySelector('.view-title')).display };
+      });
+      // D'office : les onglets en ligne, en haut.
+      let l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'en haut : sur une ligne');
+      assert.equal(l.sep, 'none');
+      // ⋯ › « Onglets à gauche ».
+      await p.click('#btn-more');
+      await p.click('#btn-side-tabs');
+      assert.match(await toast(), /Onglets à gauche/);
+      for (const w of [1280, 960, 800]) {
+        await p.setViewportSize({ width: w, height: 680 });
+        l = await layout();
+        assert.ok(l.list.left === 0 && l.list.width >= 170, `colonne à gauche à ${w} px`);
+        assert.ok(l.tabs[1].top > l.tabs[0].top && l.tabs[1].left === l.tabs[0].left, `onglets l'un sous l'autre à ${w} px`);
+        assert.ok(l.main.left >= l.list.right - 0.5, `les sons à droite de la colonne à ${w} px`);
+        assert.ok(l.list.top >= l.top.bottom - 0.5 && l.list.bottom <= l.dock.top + 0.5, `entre la barre du haut et le dock à ${w} px`);
+        assert.equal(l.sep, 'block', '« Mes onglets » au-dessus de tes onglets');
+        assert.equal(l.title, 'flex', 'le titre de l\'onglet ouvert reste affiché');
+        if (w === 960) await shot('onglets-a-gauche');
+      }
+      // Le bord droit se glisse : plus large, plus étroit, limité, gardé ; double-clic = taille d'origine.
+      const listW = async () => (await layout()).list.width;
+      const drag = async (x) => {
+        const g = await p.$eval('#side-resize', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+        await p.mouse.move(g.x, g.y); await p.mouse.down(); await p.mouse.move(x, g.y, { steps: 4 }); await p.mouse.up();
+      };
+      await drag(320);
+      assert.ok(Math.abs((await listW()) - 320) <= 2, 'barre élargie à 320 px');
+      assert.ok((await layout()).main.left >= 319, 'les sons suivent');
+      await drag(60);
+      assert.ok(Math.abs((await listW()) - 150) <= 2, 'pas plus étroite que 150 px');
+      await drag(900);
+      assert.ok((await listW()) <= 385, 'pas plus large que 380 px');
+      await drag(260);
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.display')).sideTabsW), 260, 'largeur gardée');
+      await p.focus('#side-resize'); await p.keyboard.press('ArrowRight');
+      assert.ok(Math.abs((await listW()) - 280) <= 2, 'flèche droite : +20 px');
+      await p.dblclick('#side-resize');
+      assert.ok(Math.abs((await listW()) - 220) <= 2, 'double-clic : taille d\'origine');
+      // Fenêtre très étroite : retour en ligne pour laisser la place aux sons.
+      await p.setViewportSize({ width: 600, height: 680 });
+      l = await layout();
+      assert.ok(l.main.left < 50, 'fenêtre étroite : pas de colonne');
+      await p.setViewportSize({ width: 960, height: 680 });
+      // Un clic dans la colonne ouvre l'onglet.
+      await p.click('.sg-tablist .tab[data-cat="Jeux"]');
+      assert.match(await p.textContent('#view-title'), /Jeux/);
+      // Le réglage reflète le choix ; décoché, les onglets reviennent en haut.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      assert.ok(await p.isChecked('[data-pref=sideTabs]'));
+      await p.uncheck('[data-pref=sideTabs]');
+      await p.keyboard.press('Escape');
+      l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'remis en haut');
+      assert.match(await p.textContent('#side-tabs-lbl'), /Onglets à gauche/);
     }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.

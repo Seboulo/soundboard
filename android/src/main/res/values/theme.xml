@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Mêmes fonds que la page (ui/phone.html). -->
-    <color name="bg">#ffffff</color>
+    <!-- Mêmes fonds que la page (ui/phone.html), en Nuit tant que la personne
+         n'a pas choisi Jour : MainActivity.theme fait la suite. -->
+    <color name="bg">#1b1d21</color>
+    <color name="bar">#22252a</color>
+    <color name="bg_day">#eef0f3</color>
+    <color name="bar_day">#ffffff</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:navigationBarColor">@color/bar</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
 </resources>

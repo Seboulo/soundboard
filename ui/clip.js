@@ -340,7 +340,8 @@ function play(c) {
   muteBtn.hidden = c.kind === "image" && !c.sound;
   show.classList.add("prep");
   show.hidden = false;
-  $("[data-says]").textContent = c.preview ? "· ce que ton pote verra" : "t'envoie ça";
+  // « Essai » (Réglages › Potes) : juste la place et la taille de la carte.
+  $("[data-says]").textContent = c.preview ? (c.from === "Essai" ? "· place et taille des extraits" : "· ce que ton pote verra") : "t'envoie ça";
   const keep = $('[data-action="keep"]');
   // Garder : seulement s'il y a un son (une image seule ne fait pas un pad).
   keep.hidden = c.preview || (c.kind === "image" && !c.sound) || (c.kind === "video" && !c.sound && !/\.mp4$/i.test(c.media));

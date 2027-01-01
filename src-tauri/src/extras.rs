@@ -478,7 +478,7 @@ async fn sync_one(app: &AppHandle, url: &str) -> Result<(usize, usize, Vec<Strin
         .await
         .map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&tmp);
-    let (mut added, errors, keys) = match read {
+    let (mut added, errors, keys, _) = match read {
         Ok(x) => x,
         Err(e) => {
             note(Some(e.clone()), None);
