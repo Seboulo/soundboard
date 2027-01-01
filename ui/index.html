@@ -103,6 +103,7 @@
           <button id="btn-select" type="button" role="menuitem" title="Sélectionner plusieurs sons pour les ranger d'un coup (ou Ctrl + clic sur un son)"><svg class="ico"><use href="#i-check"/></svg>Sélectionner plusieurs sons</button>
           <button id="btn-export" type="button" role="menuitem" title="Exporter : enregistrer les sons de cet onglet dans un .zip à partager"><svg class="ico"><use href="#i-upload"/></svg>Exporter en .zip</button>
           <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
+          <button id="btn-side-tabs" type="button" role="menuitem" title="Range tes onglets dans une colonne à gauche (ou remets-les en haut). Aussi dans Réglages › Général."><svg class="ico"><use href="#i-folder"/></svg><span id="side-tabs-lbl">Onglets à gauche</span></button>
         </div>
       </div>
     </div>
@@ -765,6 +766,7 @@
             <select data-pref="zoom"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option></select></label>
           <label class="set-row"><span class="txt"><b>Thème</b><small>Nuit, Jour, ou comme Windows.</small></span>
             <select id="theme-select" data-theme-choice><option value="dark">Nuit</option><option value="light">Jour</option><option value="auto">Comme Windows</option></select></label>
+          <label class="set-row"><span class="txt"><b>Onglets dans une barre à gauche</b><small>Tes onglets en colonne sur le côté, avec leur nom en entier, au lieu d'une ligne en haut.</small></span><input data-pref="sideTabs" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Contraste renforcé</b><small>Texte plus foncé et bordures plus nettes.</small></span><input data-pref="contrast" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Réduire les animations</b><small>GIF figés et pas de clignotement. Suit aussi l'option de Windows « Afficher les animations ».</small></span><input data-pref="reduceMotion" type="checkbox" class="switch"></label>
           </div>

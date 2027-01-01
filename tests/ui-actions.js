@@ -993,6 +993,49 @@ function fakeApp() {
         await shot(`signal-${w}-tout`);
       }
     }),
+    test('25. onglets dans une barre à gauche, en option', async ({ p, shot, toast }) => {
+      const layout = () => p.evaluate(() => {
+        const r = (q) => document.querySelector(q).getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('.sg-tabs .tab')].map((t) => t.getBoundingClientRect());
+        return { list: r('.sg-tablist'), main: r('main'), dock: r('#dock'), top: r('.sg-top'), tabs, sep: getComputedStyle(document.querySelector('.tab-sep')).display, title: getComputedStyle(document.querySelector('.view-title')).display };
+      });
+      // D'office : les onglets en ligne, en haut.
+      let l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'en haut : sur une ligne');
+      assert.equal(l.sep, 'none');
+      // ⋯ › « Onglets à gauche ».
+      await p.click('#btn-more');
+      await p.click('#btn-side-tabs');
+      assert.match(await toast(), /Onglets à gauche/);
+      for (const w of [1280, 960, 800]) {
+        await p.setViewportSize({ width: w, height: 680 });
+        l = await layout();
+        assert.ok(l.list.left === 0 && l.list.width >= 170, `colonne à gauche à ${w} px`);
+        assert.ok(l.tabs[1].top > l.tabs[0].top && l.tabs[1].left === l.tabs[0].left, `onglets l'un sous l'autre à ${w} px`);
+        assert.ok(l.main.left >= l.list.right - 0.5, `les sons à droite de la colonne à ${w} px`);
+        assert.ok(l.list.top >= l.top.bottom - 0.5 && l.list.bottom <= l.dock.top + 0.5, `entre la barre du haut et le dock à ${w} px`);
+        assert.equal(l.sep, 'block', '« Mes onglets » au-dessus de tes onglets');
+        assert.equal(l.title, 'flex', 'le titre de l\'onglet ouvert reste affiché');
+        if (w === 960) await shot('onglets-a-gauche');
+      }
+      // Fenêtre très étroite : retour en ligne pour laisser la place aux sons.
+      await p.setViewportSize({ width: 600, height: 680 });
+      l = await layout();
+      assert.ok(l.main.left < 50, 'fenêtre étroite : pas de colonne');
+      await p.setViewportSize({ width: 960, height: 680 });
+      // Un clic dans la colonne ouvre l'onglet.
+      await p.click('.sg-tablist .tab[data-cat="Jeux"]');
+      assert.match(await p.textContent('#view-title'), /Jeux/);
+      // Le réglage reflète le choix ; décoché, les onglets reviennent en haut.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      assert.ok(await p.isChecked('[data-pref=sideTabs]'));
+      await p.uncheck('[data-pref=sideTabs]');
+      await p.keyboard.press('Escape');
+      l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'remis en haut');
+      assert.match(await p.textContent('#side-tabs-lbl'), /Onglets à gauche/);
+    }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.
       assert.ok(!(await p.isVisible('#share-pill')));
