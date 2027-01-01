@@ -3351,7 +3351,7 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
   if (unknown) {
     choice = await ask(
       "Refaire les images automatiques ?",
-      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les" : "l'"}as choisie${unknown > 1 ? "s" : ""} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
+      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
       [
         { label: "Annuler", value: "no" },
         ...(auto ? [{ label: auto > 1 ? `Seulement les ${auto} automatiques` : "Seulement l'automatique", value: "auto" }] : []),
