@@ -13,8 +13,9 @@ const MAX_CONFIG: u64 = 16 * 1024 * 1024;
 const MAX_FILE: u64 = 200 * 1024 * 1024;
 
 /// Écrit la sauvegarde. Les chemins y sont rangés en relatif
-/// (`sounds/…`, `images/…`) pour fonctionner sur un autre PC.
-pub fn write(dest: &Path, config: &Config) -> Result<usize, String> {
+/// (`sounds/…`, `images/…`) pour fonctionner sur un autre PC. `extra` : autres
+/// fichiers à emporter (l'affichage et ses images), avec leur nom dans le .zip.
+pub fn write(dest: &Path, config: &Config, extra: &[(String, PathBuf)]) -> Result<usize, String> {
     let file = fs::File::create(dest).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(file);
     // Les sons sont déjà compressés (mp3, ogg…) : on les range tels quels.
@@ -57,6 +58,11 @@ pub fn write(dest: &Path, config: &Config) -> Result<usize, String> {
                 }
             }
         }
+    }
+    for (name, path) in extra {
+        let Ok(data) = fs::read(path) else { continue };
+        zip.start_file(name.as_str(), options).map_err(|e| e.to_string())?;
+        zip.write_all(&data).map_err(|e| e.to_string())?;
     }
     zip.start_file(CONFIG_ENTRY, options).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
@@ -127,6 +133,28 @@ pub fn read(src: &Path, sounds_dir: &Path, images_dir: &Path) -> Result<Config, 
     Ok(config)
 }
 
+/// Images de fond : leur id et leurs octets.
+pub type Images = Vec<(String, Vec<u8>)>;
+
+/// Affichage gardé dans une sauvegarde, avec ses images de fond (id, octets).
+/// Rien pour une sauvegarde faite avant la page « Affichage ».
+pub fn read_display(src: &Path) -> Option<(String, Images)> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(src).ok()?).ok()?;
+    let mut text = String::new();
+    zip.by_name(crate::display::FILE).ok()?.take(MAX_CONFIG).read_to_string(&mut text).ok()?;
+    let prefix = format!("{}/", crate::display::IMAGES);
+    let names: Vec<String> = zip.file_names().filter(|n| n.starts_with(&prefix)).take(50).map(String::from).collect();
+    let mut images = Vec::new();
+    for name in names {
+        let Some(id) = name.strip_prefix(&prefix).and_then(|n| n.strip_suffix(".jpg")) else { continue };
+        let mut data = Vec::new();
+        if zip.by_name(&name).ok()?.take(MAX_CONFIG).read_to_end(&mut data).is_ok() {
+            images.push((id.to_string(), data));
+        }
+    }
+    Some((text, images))
+}
+
 /// Même contenu qu'un fichier déjà sur le disque ?
 fn same_content(mut entry: impl Read, path: &Path) -> bool {
     let Ok(mut file) = fs::File::open(path) else { return false };
@@ -175,7 +203,8 @@ mod tests {
         config.sounds[0].image = Some(a_images.join("x.gif"));
         config.settings.master_volume = 0.42;
         let zip = root.join("sauvegarde.zip");
-        assert_eq!(write(&zip, &config).unwrap(), 1);
+        assert_eq!(write(&zip, &config, &[]).unwrap(), 1);
+        assert!(read_display(&zip).is_none(), "ancienne sauvegarde : pas d'affichage");
 
         let (b_sounds, b_images) = (root.join("b/sounds"), root.join("b/images"));
         let restored = read(&zip, &b_sounds, &b_images).unwrap();
@@ -186,6 +215,28 @@ mod tests {
         assert_eq!(s.image.as_deref(), Some(b_images.join("x.gif").as_path()));
         assert_eq!(s.hotkey.as_deref(), Some("Numpad1"));
         assert_eq!(restored.settings.master_volume, 0.42);
+    }
+
+    #[test]
+    fn display_and_its_background_follow() {
+        let root = std::env::temp_dir().join(format!("sb-backup3-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(a.join("fonds")).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let text = r#"{"views":[{"n":"Jeu","d":{"img":"fond1"}}]}"#;
+        fs::write(a.join("affichage.json"), text).unwrap();
+        fs::write(a.join("fonds/fond1.jpg"), [0xFF, 0xD8, 0xFF, 7]).unwrap();
+        fs::write(a.join("fonds/autre.jpg"), [0xFF, 0xD8, 0xFF, 8]).unwrap();
+        let zip = root.join("s.zip");
+        write(&zip, &Config::default(), &crate::display::backup_files(&a)).unwrap();
+        let (read_text, images) = read_display(&zip).unwrap();
+        assert_eq!(images.len(), 1, "seulement l'image utilisée");
+        crate::display::restore(&b, &read_text, images);
+        assert_eq!(fs::read_to_string(b.join("affichage.json")).unwrap(), text);
+        assert_eq!(fs::read(b.join("fonds/fond1.jpg")).unwrap(), [0xFF, 0xD8, 0xFF, 7]);
+        // Le reste de la sauvegarde se lit toujours.
+        assert!(read(&zip, &b.join("sounds"), &b.join("images")).is_ok());
     }
 
     #[test]
@@ -208,7 +259,7 @@ mod tests {
         config.sounds[0].image_still = Some(root.join("a/x/img.png"));
         config.sounds[1].path = root.join("a/y/son.mp3");
         let zip = root.join("s.zip");
-        assert_eq!(write(&zip, &config).unwrap(), 2);
+        assert_eq!(write(&zip, &config, &[]).unwrap(), 2);
         let restored = read(&zip, &root.join("b/sounds"), &root.join("b/images")).unwrap();
         assert_eq!(restored.sounds.len(), 2);
         assert_eq!(fs::read(&restored.sounds[0].path).unwrap(), b"un");

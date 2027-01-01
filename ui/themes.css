@@ -1,0 +1,144 @@
+/* Les thèmes : toutes les couleurs de l'appli sont ici, et nulle part ailleurs.
+   Réglages › Affichage choisit le thème (data-look sur <html>, voir display.js).
+   « .look » sert à montrer un thème en petit, ou à lire ses couleurs. */
+
+/* Ce qui se déduit des couleurs du thème, pareil pour tous. */
+:root, .look {
+  --dark: 1;
+  --side: var(--panel);
+  --sheet-bg: var(--bg);
+  --pad-base: var(--pad-bg);
+  --pad-solid: var(--pad-bg);
+  --fill: color-mix(in srgb, var(--text) 8%, transparent);
+  --chip: color-mix(in srgb, var(--text) 9%, transparent);
+  --wave-mask: color-mix(in srgb, var(--bg) 65%, transparent);
+  --on-accent: #1a1c20;
+  --accent-ink: var(--accent);
+  /* Contours, barres et interrupteurs. */
+  --accent-line: var(--accent);
+  --ring: var(--accent);
+  --danger: #d63b40;
+  --danger-ink: #ff8a8d;
+  --ok: #4cc38a;
+  --warn: #e5a345;
+  --ink-base: #ffffff;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-lg: 0 18px 40px rgba(0, 0, 0, .45);
+
+  /* Tailles communes, changées par Réglages › Affichage. */
+  --fs: 1;              /* taille du texte */
+  --dn: 1;              /* espacement : marges et écarts */
+  --dn-h: 1;            /* espacement : hauteurs */
+  --pad-size: 140px;
+  --pad-rad: 12px;
+}
+:root { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-dens="compact"] { --dn: .6; --dn-h: .86; }
+:root[data-dens="aere"] { --dn: 1.5; --dn-h: 1.12; }
+
+:root, :root[data-look="nuit"], .look[data-look="nuit"] {
+  --bg: #1b1d21;
+  --panel: #22252a;
+  --panel-2: #2d3138;
+  --border: #3a3f47;
+  --text: #eeebe5;
+  --muted: #a4a9b1;
+  --accent: #f5b83d;
+  --pad-bg: #272a31;
+  --pad-bd: #383d45;
+  --wave-off: #4a4f58;
+  --fill: rgba(255, 255, 255, .07);
+  --chip: rgba(255, 255, 255, .08);
+}
+:root[data-look="noir"], .look[data-look="noir"] {
+  --bg: #000000;
+  --panel: #0a0a0b;
+  --panel-2: #1b1b1d;
+  --border: #2b2b2f;
+  --text: #ededee;
+  --muted: #9b9ba2;
+  --accent: #f5b83d;
+  --pad-bg: #0e0e10;
+  --pad-bd: #232327;
+  --wave-off: #3c3c42;
+}
+:root[data-look="abysse"], .look[data-look="abysse"] {
+  --bg: #0a2028;
+  --panel: #10303b;
+  --panel-2: #1c4450;
+  --border: #2c5866;
+  --text: #e7f5f4;
+  --muted: #a0c0c5;
+  --accent: #4fd6c4;
+  --pad-bg: #143a46;
+  --pad-bd: #275462;
+  --wave-off: #3b6b78;
+  --danger-ink: #ffa3a5;
+}
+:root[data-look="moka"], .look[data-look="moka"] {
+  --bg: #241a15;
+  --panel: #30241d;
+  --panel-2: #43342a;
+  --border: #5b473a;
+  --text: #f8ede4;
+  --muted: #c9b2a3;
+  --accent: #ffa070;
+  --pad-bg: #382a21;
+  --pad-bd: #554236;
+  --wave-off: #6d584a;
+  --danger-ink: #ffa3a5;
+}
+:root[data-look="jour"], .look[data-look="jour"], :root[data-look="contraste-clair"], .look[data-look="contraste-clair"] {
+  --dark: 0;
+  --bg: #eef0f3;
+  --panel: #ffffff;
+  --panel-2: #f3f4f6;
+  --border: #d9dde3;
+  --text: #1b1e23;
+  --muted: #555c66;
+  --accent: #f5b83d;
+  /* Le jaune en texte ne se lit pas sur du blanc : une version foncée. */
+  --accent-ink: #7a5200;
+  --ring: #1b1e23;
+  --danger-ink: #b4232a;
+  --ok: #1f8a4c;
+  --warn: #b45309;
+  --pad-bg: #ffffff;
+  --pad-bd: #d9dde3;
+  --ink-base: #1b1e23;
+  --wave-off: #c3c8d0;
+  --wave-mask: rgba(255, 255, 255, .65);
+  --fill: rgba(27, 30, 35, .06);
+  --chip: rgba(27, 30, 35, .06);
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-lg: 0 18px 40px rgba(16, 24, 40, .16);
+}
+:root[data-look="contraste"], .look[data-look="contraste"] {
+  --bg: #000000;
+  --panel: #000000;
+  --panel-2: #262626;
+  --border: #ffffff;
+  --text: #ffffff;
+  --muted: #e4e4e4;
+  --accent: #ffe600;
+  --pad-bg: #000000;
+  --pad-bd: #ffffff;
+  --wave-off: #8a8a8a;
+}
+:root[data-look="contraste-clair"], .look[data-look="contraste-clair"] {
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #dedede;
+  --border: #000000;
+  --text: #000000;
+  --muted: #262626;
+  --accent: #0037c8;
+  --on-accent: #ffffff;
+  --accent-ink: var(--accent);
+  --ring: #000000;
+  --danger-ink: #9b1018;
+  --pad-bg: #ffffff;
+  --pad-bd: #000000;
+  --wave-off: #777777;
+}
