@@ -110,7 +110,7 @@ fn sound_title(printed: &str, site: &str) -> String {
     if title.is_empty() { format!("Son {site}") } else { title }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("Soundboard/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(600))
@@ -780,7 +780,7 @@ pub fn download_audio(
     ffmpeg: Option<&Path>,
     cancel: &AtomicBool,
     on_progress: impl Fn(f32),
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<WebSound, String> {
     let Some(site) = sound_site(url) else {
         return Err("ce lien n'est pas une vidéo YouTube, Instagram, TikTok ou X".into());
     };
@@ -807,6 +807,8 @@ pub fn download_audio(
         "--newline",
         "--progress-template",
         "download:SBPCT %(progress._percent_str)s",
+        "--print",
+        "SBTHUMB %(thumbnail)s",
         "--print",
         // Instagram : « Video by compte » comme titre ; la légende du
         // reel donne un nom bien plus parlant.
@@ -856,10 +858,47 @@ pub fn download_audio(
         }
         return Err(format!("vidéo ignorée : pas de piste audio compatible, ou plus de {} minutes", MAX_DURATION_S / 60));
     };
-    let title = sound_title(&run.printed, site);
+    let (printed, thumbnail) = split_thumbnail(&run.printed);
+    let title = sound_title(&printed, site);
     let data = fs::read(&file).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(work_dir);
-    Ok((data, title))
+    Ok(WebSound { data, title, thumbnail })
+}
+
+/// Le son d'une vidéo du web.
+pub struct WebSound {
+    pub data: Vec<u8>,
+    pub title: String,
+    /// Adresse de la miniature de la vidéo, pour la tuile du son.
+    pub thumbnail: Option<String>,
+}
+
+/// Sépare l'adresse de la miniature (« SBTHUMB … ») du titre affiché.
+fn split_thumbnail(printed: &str) -> (String, Option<String>) {
+    let (thumbs, rest): (Vec<&str>, Vec<&str>) = printed.lines().partition(|l| l.starts_with("SBTHUMB "));
+    let url = thumbs.first().map(|l| l["SBTHUMB ".len()..].trim()).filter(|u| thumbnail_allowed(u));
+    (rest.join("\n"), url.map(String::from))
+}
+
+/// Seulement les serveurs d'images des sites pris en charge.
+fn thumbnail_allowed(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    let sites =
+        ["ytimg.com", "cdninstagram.com", "fbcdn.net", "twimg.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com"];
+    u.scheme() == "https" && sites.iter().any(|d| host.ends_with(&format!(".{d}")))
+}
+
+/// Télécharge la miniature d'une vidéo. Le son compte plus que son image :
+/// quinze secondes au plus, et `None` si elle ne vient pas.
+pub async fn fetch_thumbnail(url: &str) -> Option<(Vec<u8>, &'static str)> {
+    let res = client().ok()?.get(url).timeout(Duration::from_secs(15)).send().await.ok()?.error_for_status().ok()?;
+    if res.content_length().is_some_and(|n| n > 8 * 1024 * 1024) {
+        return None;
+    }
+    let data = res.bytes().await.ok()?;
+    let ext = image_ext(&data)?;
+    (data.len() <= 8 * 1024 * 1024).then(|| (data.to_vec(), ext))
 }
 
 /// Vrai pour un lien web qu'on peut donner à yt-dlp (YouTube, TikTok, X…).
@@ -1387,6 +1426,19 @@ mod tests {
         assert_eq!(f[0].duration_s, Some(212));
         assert_eq!(f[1].duration_s, None);
         assert_eq!(f[1].title, "Sans durée");
+    }
+
+    #[test]
+    fn splits_thumbnail_from_title() {
+        let (title, thumb) = split_thumbnail("SBTHUMB https://i.ytimg.com/vi/x/maxresdefault.jpg\nMon titre\nsuite\n");
+        assert_eq!(title, "Mon titre\nsuite");
+        assert_eq!(thumb.as_deref(), Some("https://i.ytimg.com/vi/x/maxresdefault.jpg"));
+        assert_eq!(split_thumbnail("SBTHUMB NA\nTitre"), ("Titre".into(), None));
+        assert_eq!(split_thumbnail("Titre"), ("Titre".into(), None));
+        assert!(thumbnail_allowed("https://p16-sign-va.tiktokcdn.com/a~b.image?x=1"));
+        assert!(!thumbnail_allowed("http://i.ytimg.com/x.jpg"));
+        assert!(!thumbnail_allowed("https://i.ytimg.com.evil.net/x.jpg"));
+        assert!(!thumbnail_allowed("https://127.0.0.1/x.jpg"));
     }
 
     #[test]

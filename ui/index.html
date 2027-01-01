@@ -814,8 +814,9 @@
             <input name="giphy_key" autocomplete="off" spellcheck="false" placeholder="Colle ta clé ici">
           </label>
           <p class="hint">Gratuite : crée un compte développeur GIPHY puis <a href="#" data-action="giphy-key">crée une clé ici</a> (type « API », copie la clé). Sans clé, chaque son reçoit un emoji choisi d'après son nom.</p>
-          <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
-          <div class="set-row"><span class="txt"><b>Refaire les images automatiques</b><small>Relance la recherche améliorée pour les images trouvées toutes seules. Celles que tu as choisies toi-même ne bougent pas.</small></span><button type="button" data-action="redo-images">Refaire</button></div>
+          <label class="set-row"><span class="txt"><b>Écouter les paroles des sons</b><small>Quand le nom ne suffit pas, l'appli écoute ce qui est dit dans le son et cherche un GIF avec ces mots (français et anglais). L'écoute se fait sur ton PC ; seuls les mots cherchés vont à GIPHY. La première fois, elle télécharge 190 Mo.</small></span><input name="listen_for_images" type="checkbox" class="switch"></label>
+          <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Si aucun ne ressemble, le son garde son emoji. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
+          <div class="set-row"><span class="txt"><b>Refaire les images automatiques</b><small>Relance la recherche pour les images trouvées toutes seules : mieux choisies, ou l'emoji si rien ne ressemble. Celles que tu as choisies toi-même ne bougent pas.</small></span><button type="button" data-action="redo-images">Refaire</button></div>
           </div>
           <h3>Mises à jour et diagnostic</h3>
           <div class="set-card">

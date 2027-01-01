@@ -147,7 +147,7 @@ function fakeApp() {
     }),
     set_sound_image: ({ id, anim, still }) => { Object.assign(app.find(id), { image: anim, image_still: still, image_origin: 'chosen' }); return snap(); },
     redo_images_count: () => ({ auto: 1, unknown: 2 }),
-    redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
+    redo_auto_images: ({ unknown }) => (unknown ? { done: 2, cleared: 1 } : { done: 1, cleared: 0 }),
   };
   app.cmds = cmds;
   window.__TAURI__ = {
@@ -295,7 +295,7 @@ function fakeApp() {
       await p.click('#ctx-menu >> text=Choisir une image…');
       await p.waitForSelector('#ctx-menu .ctx-images button img');
       assert.strictEqual(await p.$$eval('#ctx-menu .ctx-images button', (b) => b.length), 3);
-      assert.deepStrictEqual((await calls('suggest_images'))[0], { name: 'Bruh' });
+      assert.deepStrictEqual((await calls('suggest_images'))[0], { id: 'a', name: 'Bruh' });
       await shot('changer-image');
       await p.click('#ctx-menu .ctx-images button >> nth=1');
       await eventually(async () => (await sound('a')).image_origin === 'chosen', 'image choisie');
@@ -310,6 +310,15 @@ function fakeApp() {
       await eventually(async () => (await calls('redo_auto_images')).length === 1, 'refaites');
       assert.deepStrictEqual((await calls('redo_auto_images'))[0], { unknown: false });
       await eventually(async () => /1 image refaite/.test(await p.textContent('#toast')), 'annoncé');
+      assert.strictEqual((await calls('update_settings')).length, 0, 'écoute éteinte : rien à garder');
+      // Un son sans GIF ressemblant reprend son emoji : c'est dit. L'écoute
+      // des paroles cochée à l'instant compte sans passer par « Enregistrer ».
+      assert.strictEqual(await p.isChecked('[name=listen_for_images]'), false);
+      await p.click('label:has([name=listen_for_images])');
+      await p.click('[data-action="redo-images"]');
+      await p.click('#dlg-ask >> text=Refaire les 3');
+      await eventually(async () => /2 images refaites, 1 son sans GIF ressemblant/.test(await p.textContent('#toast')), 'emoji annoncé');
+      assert.strictEqual((await calls('update_settings'))[0].settings.listen_for_images, true);
     }),
     test('2 bis. tout sélectionner', async ({ p }) => {
       await p.click('#btn-more');

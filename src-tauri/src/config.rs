@@ -55,10 +55,14 @@ pub struct Sound {
     #[serde(default)]
     pub image_still: Option<PathBuf>,
     /// D'où vient l'image : « auto » (trouvée toute seule d'après le nom),
-    /// « chosen » (choisie à la main, ou celle d'un extrait). Rien pour les
+    /// « chosen » (choisie à la main, ou celle d'un extrait), « video »
+    /// (miniature de la vidéo d'où vient le son). Rien pour les
     /// images d'avant la 4.2, dont on ne sait pas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_origin: Option<String>,
+    /// Paroles entendues dans le son, pour lui chercher une image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
     /// Statistiques : nombre de lectures, temps joué, dernière lecture
     /// (secondes depuis 1970, 0 si jamais joué).
     #[serde(default)]
@@ -93,6 +97,15 @@ pub struct Sound {
     pub phone_uid: Option<String>,
 }
 
+/// Ce que l'appli a entendu dans un son (`listen`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Heard {
+    /// Début du passage écouté : s'il a changé, il faut réécouter.
+    pub start_ms: u64,
+    /// Vide : rien de compréhensible (musique, bruit).
+    pub text: String,
+}
+
 impl Sound {
     /// Un son tout juste rangé, avec les réglages de départ (volume normal,
     /// joué en entier, sans raccourci ni image).
@@ -118,6 +131,7 @@ impl Sound {
             image: None,
             image_still: None,
             image_origin: None,
+            heard: None,
             plays: 0,
             played_ms: 0,
             last_played: 0,
@@ -440,6 +454,9 @@ pub struct Settings {
     /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
     /// magique. Éteint par défaut.
     pub magic_words: bool,
+    /// Écouter les paroles des sons (sur le PC) pour leur trouver une image
+    /// quand leur nom ne suffit pas. Éteint par défaut : 190 Mo à télécharger.
+    pub listen_for_images: bool,
     /// Baisser les sons quand un pote parle dans Discord.
     pub duck_enabled: bool,
     /// Volume des sons pendant qu'un pote parle (0,1–0,8).
@@ -573,6 +590,7 @@ impl Default for Settings {
             keys_free_in_games: false,
             arrival_sound: None,
             magic_words: false,
+            listen_for_images: false,
             duck_enabled: false,
             duck_level: 0.35,
             room_code: String::new(),

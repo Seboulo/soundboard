@@ -1060,7 +1060,7 @@ function openImageMenu(sound, anchor, at) {
   };
   place();
   if (!hasKey) return;
-  invoke("suggest_images", { name: sound.name }).then(
+  invoke("suggest_images", { id: sound.id, name: sound.name }).then(
     (found) => {
       if (ctxMenu.hidden || !ctxMenu.contains(grid)) return;
       grid.textContent = found.length ? "" : "Aucune image trouvée avec ce nom.";
@@ -1928,7 +1928,7 @@ async function searchImages() {
   try {
     // Le nom du son tel quel : la recherche des images automatiques (nom
     // nettoyé, les plus proches d'abord) ; sinon les mots tapés.
-    found = query === editing.name ? await invoke("suggest_images", { name: query }) : await invoke("search_images", { query });
+    found = query === editing.name ? await invoke("suggest_images", { id: editing.id, name: query }) : await invoke("search_images", { query });
   } catch (e) {
     results.textContent = String(e);
     return;
@@ -2878,6 +2878,7 @@ async function openSettings() {
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
   fillArrivalSelect(s.arrival_sound);
   formSettings.magic_words.checked = !!s.magic_words;
+  formSettings.listen_for_images.checked = !!s.listen_for_images;
   formSettings.keys_free_in_games.checked = !!s.keys_free_in_games;
   invoke("magic_status").then(renderMagicStatus).catch(() => {});
   formSettings.phone_enabled.checked = s.phone_enabled;
@@ -3358,6 +3359,12 @@ $('[data-action="giphy-key"]', dlgSettings).addEventListener("click", (e) => {
   call("open_giphy_key_page");
 });
 
+/** « Écouter les paroles » coché mais pas encore enregistré : compte déjà pour la recherche lancée. */
+async function keepListenChoice() {
+  const on = formSettings.listen_for_images.checked;
+  if (on !== !!state.config.settings.listen_for_images) await saveSettings({ listen_for_images: on });
+}
+
 $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e) => {
   const button = e.currentTarget;
   if (!state.config.settings.giphy_key) {
@@ -3367,14 +3374,25 @@ $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e
   button.disabled = true;
   button.textContent = "Recherche…";
   try {
+    await keepListenChoice();
     const n = await invoke("auto_images", { ids: null });
-    toast(n ? `${n} son${n > 1 ? "s" : ""} illustré${n > 1 ? "s" : ""}` : "Tous tes sons ont déjà une image (ou rien n'a été trouvé).");
+    toast(n ? `${n} son${n > 1 ? "s" : ""} illustré${n > 1 ? "s" : ""}` : "Tous tes sons ont déjà une image, ou aucun GIF ne leur ressemble.");
   } catch (err) {
     toast(String(err), true);
   } finally {
     button.disabled = false;
     button.textContent = "Illustrer";
   }
+});
+
+// Avancement (et premier téléchargement) sur le bouton qui a lancé la recherche.
+listen("images-status", ({ payload }) => {
+  const buttons = dlgSettings.querySelectorAll('[data-action="auto-images"], [data-action="redo-images"]');
+  const busy = [...buttons].find((b) => b.disabled);
+  if (busy) busy.textContent = payload;
+  // « Changer d'image… » attend aussi le premier téléchargement.
+  const grid = ctxMenu.hidden ? null : ctxMenu.querySelector(".ctx-images");
+  if (grid && !grid.children.length && payload.startsWith("Première fois")) grid.textContent = payload;
 });
 
 $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e) => {
@@ -3395,7 +3413,7 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
   if (unknown) {
     choice = await ask(
       "Refaire les images automatiques ?",
-      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
+      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Si aucun GIF ne ressemble au son, il reprend son emoji. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
       [
         { label: "Annuler", value: "no" },
         ...(auto ? [{ label: auto > 1 ? `Seulement les ${auto} automatiques` : "Seulement l'automatique", value: "auto" }] : []),
@@ -3403,7 +3421,7 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
       ],
     );
   } else {
-    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Un son pour lequel rien de mieux n'est trouvé garde la sienne.`, [
+    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Si aucun GIF ne ressemble au son, il reprend son emoji.`, [
       { label: "Annuler", value: "no" },
       { label: "Refaire", value: "auto" },
     ]);
@@ -3412,8 +3430,12 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
   button.disabled = true;
   button.textContent = "Recherche…";
   try {
-    const n = await invoke("redo_auto_images", { unknown: choice === "all" });
-    toast(n ? `${plural(n, "image")} refaite${n > 1 ? "s" : ""}` : "Rien n'a été trouvé : les images restent comme avant.");
+    await keepListenChoice();
+    const { done, cleared } = await invoke("redo_auto_images", { unknown: choice === "all" });
+    const parts = [];
+    if (done) parts.push(`${plural(done, "image")} refaite${done > 1 ? "s" : ""}`);
+    if (cleared) parts.push(`${plural(cleared, "son")} sans GIF ressemblant : emoji à la place`);
+    toast(parts.join(", ") || "Rien n'a pu être refait : les images restent comme avant.");
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -3476,6 +3498,7 @@ dlgSettings.addEventListener("close", () => {
     keys_free_in_games: f.keys_free_in_games.checked,
     arrival_sound: f.arrival_sound.value || null,
     magic_words: f.magic_words.checked,
+    listen_for_images: f.listen_for_images.checked,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),
