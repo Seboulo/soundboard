@@ -2988,7 +2988,8 @@ body.send-mode #btn-add-menu:hover { background: var(--panel-2); }
   :root.side-tabs .view-title { display: flex; flex: 1 1 auto; align-items: baseline; gap: 10px; min-width: 0; }
   :root.side-tabs .view-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 700; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   :root.side-tabs #view-count { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  :root.side-tabs .sg-tabs, :root.side-tabs main, :root.side-tabs #update-banner, :root.side-tabs #warnings { margin-left: var(--side-tabs-w); }
+  :root.side-tabs .sg-tabs, :root.side-tabs main { margin-left: var(--side-tabs-w); }
+  :root.side-tabs #update-banner, :root.side-tabs #warnings { margin-left: calc(var(--side-tabs-w) + 16px); }
   :root.side-tabs .sg-tools { margin-left: auto; }
   /* Le bord droit de la colonne se glisse pour changer sa largeur. */
   :root.side-tabs .side-resize {
@@ -3008,9 +3009,9 @@ body.send-mode #btn-add-menu:hover { background: var(--panel-2); }
   :root.side-tabs body.no-sounds .side-resize, :root.side-tabs body.send-mode .side-resize { display: none; }
   :root.side-tabs .sg-tablist { flex-basis: auto; }
   /* Sans sons ou sur la page « Envoyer », la colonne disparaît avec les onglets. */
-  :root.side-tabs body.no-sounds main, :root.side-tabs body.send-mode main,
+  :root.side-tabs body.no-sounds main, :root.side-tabs body.send-mode main { margin-left: 0; }
   :root.side-tabs body.no-sounds #update-banner, :root.side-tabs body.send-mode #update-banner,
-  :root.side-tabs body.no-sounds #warnings, :root.side-tabs body.send-mode #warnings { margin-left: 0; }
+  :root.side-tabs body.no-sounds #warnings, :root.side-tabs body.send-mode #warnings { margin-left: 16px; }
 }
 @media (min-width: 640px) and (max-width: 720px) {
   :root.side-tabs .sg-tabs { flex-wrap: nowrap; }
