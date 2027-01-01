@@ -8,7 +8,7 @@ L'app joue chaque son à deux endroits en même temps : dans ton casque, pour qu
 
 ## Installation
 
-1. Télécharge `Soundboard_x.y.z_x64-setup.exe` depuis la [page Releases](https://github.com/Seboulo/soundboard/releases/latest) et lance-le. Sur Android, la même page propose `Soundboard.apk` (voir « Téléphone » plus bas).
+1. Télécharge l'installeur sur la [page de téléchargement](https://seboulo.github.io/soundboard/) (ou `Soundboard_x.y.z_x64-setup.exe` sur la [page Releases](https://github.com/Seboulo/soundboard/releases/latest)) et lance-le. Sur Android, la page Releases propose `Soundboard.apk` (voir « Téléphone » plus bas).
    Windows peut afficher « Windows a protégé votre ordinateur » (l'app n'est pas signée) : clique sur **Informations complémentaires** puis **Exécuter quand même**.
 2. Au premier lancement, l'assistant te guide :
    - « Tout préparer » installe VB-Cable (de VB-Audio Software, donationware) et règle ton micro pour Discord ; s'il faut redémarrer, l'app se rouvre toute seule et finit ;
