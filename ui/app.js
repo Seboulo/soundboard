@@ -4340,6 +4340,8 @@ $("#btn-import").addEventListener("click", () => importPack());
 const tabMoreBtn = $("#btn-more");
 const tabMoreMenu = $("#more-menu");
 function setTabMoreMenu(open) {
+  // Le partage par lien concerne un onglet à toi : pas « Tous », « Favoris », « Récents »…
+  $("#btn-publish").hidden = !tabCategory();
   tabMoreMenu.hidden = !open;
   tabMoreBtn.setAttribute("aria-expanded", String(open));
   tabMoreBtn.classList.toggle("on", open);

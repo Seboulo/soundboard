@@ -307,6 +307,15 @@ function fakeApp() {
       await p.fill('#search', 'bru');
       await p.click('#btn-home');
       assert.deepStrictEqual(await home(), start);
+      // « Partager cet onglet par lien » n'est proposé que dans un onglet à toi.
+      await p.click('#btn-more');
+      assert.ok(!(await p.isVisible('#btn-publish')), 'pas sur « Tous »');
+      await p.keyboard.press('Escape');
+      await p.click('#tabs .tab:has-text("Memes")');
+      await p.click('#btn-more');
+      assert.ok(await p.isVisible('#btn-publish'), 'dans « Memes » oui');
+      await p.keyboard.press('Escape');
+      await p.click('#btn-home');
       // Depuis « Envoyer » aussi.
       await p.click('#tab-send');
       assert.ok((await home()).send);
