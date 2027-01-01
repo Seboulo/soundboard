@@ -2409,7 +2409,10 @@ kbd { font-family: inherit; }
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.sg-top .brand { flex: 1 1 0; min-width: 0; gap: 10px; }
+.sg-top .brand { flex: 1 0 auto; min-width: 0; gap: 10px; }
+#btn-home { display: flex; flex: none; align-items: center; gap: 10px; min-width: 0; margin: 0 -8px; padding: 6px 8px; background: none; border: 0; border-radius: 10px; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
+#btn-home:hover { filter: none; background: var(--panel); }
+#btn-home:hover .logo { color: var(--text); }
 .sg-top .logo { flex: none; width: 26px; height: 26px; background: none; border: 0; border-radius: 0; color: var(--muted); }
 .sg-top .logo svg { display: block; width: 26px; height: 26px; }
 .sg-top h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

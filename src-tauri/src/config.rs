@@ -392,6 +392,9 @@ pub struct Settings {
     /// « Partager une appli » (Spotify…) : volume de la voie « Musique »
     /// dans le câble. Le partage lui-même est coupé à chaque démarrage.
     pub app_share_volume: f32,
+    /// Niveau automatique : la musique arrive au même niveau dans Discord,
+    /// que l'appli partagée soit réglée fort ou tout bas.
+    pub app_share_auto_level: bool,
     /// La musique baisse quand tu parles…
     pub app_share_duck_voice: bool,
     /// …et pendant qu'un son de la soundboard joue.
@@ -528,6 +531,7 @@ impl Default for Settings {
             replay_hotkey: None,
             bleep_hotkey: None,
             app_share_volume: 0.6,
+            app_share_auto_level: true,
             app_share_duck_voice: true,
             app_share_duck_sound: false,
             app_share_duck_db: 12.0,

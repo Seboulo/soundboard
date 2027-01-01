@@ -2533,6 +2533,7 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // Volume et baisse du partage d'une appli : changés à chaud par
         // `app_share_tune` (la copie de l'interface peut être en retard).
         settings.app_share_volume = config.settings.app_share_volume;
+        settings.app_share_auto_level = config.settings.app_share_auto_level;
         settings.app_share_duck_voice = config.settings.app_share_duck_voice;
         settings.app_share_duck_sound = config.settings.app_share_duck_sound;
         settings.app_share_duck_db = config.settings.app_share_duck_db;
@@ -3291,6 +3292,7 @@ fn app_share_meter(state: State<AppState>, on: bool) {
 #[serde(default)]
 struct ShareTune {
     volume: Option<f32>,
+    auto_level: Option<bool>,
     duck_voice: Option<bool>,
     duck_sound: Option<bool>,
     duck_db: Option<f32>,
@@ -3303,8 +3305,11 @@ fn app_share_tune(state: State<AppState>, tune: ShareTune) -> Result<(), String>
     let mut config = state.config.lock_ok();
     let s = &mut config.settings;
     if let Some(v) = tune.volume {
-        s.app_share_volume = v.clamp(0.0, 1.0);
+        s.app_share_volume = v.clamp(0.0, 2.0);
         state.audio.share_volume(s.app_share_volume);
+    }
+    if let Some(v) = tune.auto_level {
+        s.app_share_auto_level = v;
     }
     if let Some(v) = tune.duck_voice {
         s.app_share_duck_voice = v;

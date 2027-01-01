@@ -4268,6 +4268,13 @@ document.addEventListener("keydown", (e) => {
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     call("stop_all");
+  } else if (e.key === "Escape" && !e.ctrlKey && !e.shiftKey && sendOpen && !selecting && !selection.size) {
+    // Dans « Envoyer », Échap ramène aux sons (un premier Échap vide d'abord le champ où on tape).
+    if (e.target.closest?.("input, textarea")?.value || e.target.closest?.("select, [contenteditable]")) return;
+    e.preventDefault();
+    closeSendView();
+    renderTabs();
+    renderGrid();
   }
 });
 // Taper une lettre n'importe où lance la recherche, sans cliquer dedans.
@@ -5935,7 +5942,21 @@ function closeSendView() {
   $("#tab-send").classList.remove("active");
   dlgClip.hidden = true;
 }
-$("#tab-send").addEventListener("click", () => openClipDialog());
+// Le bouton « Envoyer » ouvre l'écran, et le referme si on y est déjà.
+$("#tab-send").addEventListener("click", () => {
+  if (!sendOpen) return openClipDialog();
+  closeSendView();
+  renderTabs();
+  renderGrid();
+});
+// Le logo ramène à l'accueil : tous les sons, recherche vidée, en haut de la liste.
+function goHome() {
+  $("#search").value = "";
+  clearSelection();
+  openTab(null);
+  $("#btn-home").blur();
+}
+$("#btn-home").addEventListener("click", goHome);
 $("#btn-new-tab").addEventListener("click", () => openTabDialog("new"));
 $('[data-action="room-settings"]', dlgClip).addEventListener("click", () => openSettings().then(() => showSettingsTab("friends")));
 formClip.addEventListener("submit", (e) => e.preventDefault());
@@ -7171,7 +7192,11 @@ function placeSharePop() {
   sharePop.style.left = "auto";
   sharePop.style.right = "16px";
   sharePop.style.bottom = `${Math.max(8, Math.round(innerHeight - dock.top + 8))}px`;
+  // Petite fenêtre : la liste défile plutôt que de passer sous la barre.
+  sharePop.style.maxHeight = `${Math.max(160, Math.round(dock.top - 16))}px`;
 }
+// La barre du bas passe sur deux lignes quand le partage démarre : le panneau suit.
+new ResizeObserver(() => sharePop.hidden || placeSharePop()).observe($("#dock"));
 
 function shareDuckText() {
   const s = state.config.settings;
@@ -7192,7 +7217,7 @@ function renderSharePop() {
       el("h3", {}, live ? `En direct dans Discord : ${share.app}` : share.message || `En attente de ${share.app}`));
     const vol = Math.round((s.app_share_volume ?? 0.6) * 100);
     const out = el("span", { className: "share-val" }, `${vol} %`);
-    const range = el("input", { type: "range", id: "share-volume", min: 0, max: 100, value: vol });
+    const range = el("input", { type: "range", id: "share-volume", min: 0, max: 200, step: 5, value: vol });
     range.addEventListener("input", () => {
       out.textContent = `${range.value} %`;
       clearTimeout(shareTuneTimer);
@@ -7212,6 +7237,7 @@ function renderSharePop() {
     stop.addEventListener("click", stopShare);
     sharePop.replaceChildren(head, volRow,
       el("div", { className: "share-meter-row" }, el("span", {}, "Niveau envoyé"), meter),
+      check("share-auto-level", s.app_share_auto_level ?? true, "Niveau automatique", "La musique arrive au bon niveau, même si l'appli est réglée bas dans ton casque", "auto_level"),
       check("share-duck-voice", s.app_share_duck_voice ?? true, "Baisser quand je parle", shareDuckText(), "duck_voice"),
       check("share-duck-sound", s.app_share_duck_sound, "Baisser aussi pendant un son", "", "duck_sound"),
       hint, stop);

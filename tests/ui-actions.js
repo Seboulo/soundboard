@@ -293,6 +293,38 @@ function fakeApp() {
       assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
       assert.strictEqual(await p.evaluate(() => localStorage.getItem('soundboard.theme')), 'light');
     }),
+    test('3 ter. le logo ramène à l\'accueil ; Envoyer se referme par son bouton ou par Échap', async ({ p }) => {
+      const home = () => p.evaluate(() => ({
+        tab: document.querySelector('#tabs .tab.active')?.textContent.trim() ?? '',
+        search: document.querySelector('#search').value,
+        send: !document.querySelector('#dlg-clip').hidden,
+        grid: document.querySelectorAll('#grid .pad').length,
+      }));
+      const start = await home();
+      assert.match(start.tab, /^Tous/);
+      // Un autre onglet et une recherche : le logo remet tout à zéro.
+      await p.click('#tabs .tab:has-text("Favoris")');
+      await p.fill('#search', 'bru');
+      await p.click('#btn-home');
+      assert.deepStrictEqual(await home(), start);
+      // Depuis « Envoyer » aussi.
+      await p.click('#tab-send');
+      assert.ok((await home()).send);
+      await p.click('#btn-home');
+      assert.deepStrictEqual(await home(), start);
+      // Le bouton « Envoyer » ouvre puis referme.
+      await p.click('#tab-send');
+      await p.click('#tab-send');
+      assert.deepStrictEqual(await home(), start);
+      // Échap : vide d'abord le champ où on tape, puis ramène aux sons.
+      await p.click('#tab-send');
+      await p.fill('#dlg-clip input[name=q]', 'chat');
+      await p.keyboard.press('Escape');
+      assert.ok((await home()).send, 'le premier Échap ne ferme pas');
+      await p.fill('#dlg-clip input[name=q]', '');
+      await p.keyboard.press('Escape');
+      assert.deepStrictEqual(await home(), start);
+    }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».
       await p.click(pad('b'), { button: 'right' });
@@ -861,9 +893,18 @@ function fakeApp() {
       assert.match(await p.textContent('.share-vol'), /35 %/);
       await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, level: 0.5 }));
       assert.notStrictEqual(await p.$eval('#share-level', (e) => e.style.width), '0%', 'niveau en direct');
+      // Le curseur monte jusqu'à 200 % ; le niveau automatique est coché d'office et se coupe.
+      await slide('#share-volume', 150);
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_volume === 1.5), 'volume au-dessus de 100 %');
+      assert.match(await p.textContent('.share-vol'), /150 %/);
+      assert.ok(await p.isChecked('#share-auto-level'), 'niveau automatique d\'office');
+      await p.uncheck('#share-auto-level');
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_auto_level === false), 'niveau automatique coupé');
       await p.uncheck('#share-duck-voice');
       await eventually(() => p.evaluate(() => window.app.config.settings.app_share_duck_voice === false), 'baisse coupée');
       assert.match(await p.textContent('.share-hint kbd'), /Ctrl \+ Alt \+ M/);
+      // La barre du bas a pu passer sur deux lignes : « Arrêter le partage » reste au-dessus d'elle.
+      assert.ok(await p.evaluate(() => document.querySelector('#share-pop .share-go').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top), 'le panneau du partage ne passe pas sous la barre du bas');
       await shot('partage-appli-direct');
       // Spotify fermé : la pastille attend, sans couper le partage.
       await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, state: 'waiting', message: 'En attente de Spotify' }));
