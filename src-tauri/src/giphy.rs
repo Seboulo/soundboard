@@ -188,6 +188,30 @@ pub fn best(query: &str, results: Vec<GifResult>) -> Option<(usize, GifResult)> 
     best
 }
 
+/// Classe des GIF : ceux dont le titre reprend le plus de mots d'abord, sinon
+/// dans l'ordre de GIPHY ; un même GIF n'apparaît qu'une fois.
+pub fn rank(query: &str, results: Vec<GifResult>, limit: usize) -> Vec<GifResult> {
+    let mut seen = std::collections::HashSet::new();
+    let mut scored: Vec<(usize, GifResult)> =
+        results.into_iter().filter(|r| seen.insert(r.anim.clone())).map(|r| (score(query, &r.title), r)).collect();
+    // Tri stable : à égalité, l'ordre de GIPHY reste.
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().take(limit).map(|(_, r)| r).collect()
+}
+
+/// Quelques images pour un son, à choisir d'un clic : la recherche d'après
+/// son nom nettoyé, complétée par la version courte s'il en faut plus.
+pub async fn suggest(name: &str, key: &str, limit: usize) -> Result<Vec<GifResult>, String> {
+    let (full, short) = auto_queries(name);
+    let mut results = search(&full, key, limit as u32).await?;
+    if results.len() < limit {
+        if let Some(short) = &short {
+            results.extend(search(short, key, limit as u32).await.unwrap_or_default());
+        }
+    }
+    Ok(rank(&full, results, limit))
+}
+
 /// Choisit l'image d'un son d'après son nom (une ou deux recherches).
 pub async fn auto_pick(name: &str, key: &str) -> Result<Option<GifResult>, String> {
     let (full, short) = auto_queries(name);
@@ -333,6 +357,14 @@ mod tests {
         // Rien ne ressemble : le premier de GIPHY.
         assert_eq!(best("bruh", vec![gif("A"), gif("B")]).map(|(s, r)| (s, r.title)), Some((0, "A".into())));
         assert!(best("bruh", vec![]).is_none());
+    }
+
+    #[test]
+    fn rank_puts_matches_first_without_duplicates() {
+        let r = rank("chèvre crie", vec![gif("Speaker"), gif("Chevre GIF"), gif("Speaker"), gif("chèvre crie")], 10);
+        let titles: Vec<_> = r.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["chèvre crie", "Chevre GIF", "Speaker"]);
+        assert_eq!(rank("x", vec![gif("a"), gif("b"), gif("c")], 2).len(), 2);
     }
 
     #[test]
