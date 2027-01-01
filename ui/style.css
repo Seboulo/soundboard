@@ -2765,7 +2765,8 @@ body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
 }
 @media (max-width: 1000px) {
   .dock-now { flex-basis: 190px; }
-  .dock-badge { display: none; }
+  /* Plus petite, mais toujours là : la fenêtre s'ouvre en 960 px. */
+  .dock-badge { width: 36px; height: 36px; border-radius: 10px; font-size: 20px; }
   .dock-vol { width: 120px; }
   .dock-vol-head .long { display: none; }
   .dock-vol-head .short { display: inline; }
@@ -2788,6 +2789,7 @@ body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
   .sg-tabs { flex-wrap: wrap; gap: 6px 12px; }
   .sg-tablist { flex-basis: 100%; }
   .sg-tools { margin-left: auto; }
+  .dock-badge:not(.has-image) { display: none; }
 }
 .sg-tools .view-toggle button { width: auto; height: 28px !important; padding: 0 11px; }
 

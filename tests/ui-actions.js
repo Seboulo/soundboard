@@ -234,6 +234,10 @@ function fakeApp() {
       await p.evaluate(() => window.app.emit('playing', [{ id: 'a', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
       await p.waitForSelector('#dock-now .dock-badge.has-image img');
       await shot('lecture-avec-image');
+      // La fenêtre s'ouvre en 960 px : l'image y reste visible.
+      await p.setViewportSize({ width: 960, height: 680 });
+      assert.strictEqual(await p.isVisible('#dock-now .dock-badge img'), true, 'image visible en 960 px');
+      await p.setViewportSize({ width: 1100, height: 720 });
       // Un son sans image garde son emoji.
       await p.evaluate(() => window.app.emit('playing', [{ id: 'c', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
       await p.waitForSelector('#dock-now .dock-badge:not(.has-image)');
