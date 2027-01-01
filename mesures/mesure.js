@@ -117,8 +117,19 @@ async function js() {
     if (s.config.sounds.every((x) => x.analysis)) { result.avertissements = s.warnings; result.appareils = s.devices; break; }
     await sleep(1000);
   }
+  log('appareils vus par l\'appli', JSON.stringify(result.appareils), JSON.stringify(result.avertissements));
   await sleep(8000);
   await browser.close().catch(() => {}); kill(); await sleep(3000);
+  // Les vrais noms, tels que l'appli les voit.
+  const d = JSON.stringify(result.appareils ?? {}).match(/"[^"]*\((?:VB-Audio|High)[^"]*"/g)?.map((x) => x.slice(1, -1)) ?? [];
+  const out2 = (result.appareils?.outputs ?? []).map((x) => x.name ?? x), in2 = (result.appareils?.inputs ?? []).map((x) => x.name ?? x);
+  settings.virtual_device = out2.find((n) => /Virtual Cable/.test(n) && !/16 ?Ch/i.test(n)) ?? null;
+  settings.monitor_device = out2.find((n) => /Hi-Fi/.test(n)) ?? null;
+  settings.mic_device = in2.find((n) => /Hi-Fi/.test(n)) ?? null;
+  const cfgPath = path.join(DATA, 'config.json'), cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  Object.assign(cfg.settings, settings, { mic_enabled: !!settings.mic_device });
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg));
+  log('réglé sur', JSON.stringify(settings), d.length);
 
   const t0 = Date.now(); start(); await connect();
   await page.waitForFunction(() => document.querySelectorAll('#grid .pad').length >= 300, null, { timeout: 60000 });

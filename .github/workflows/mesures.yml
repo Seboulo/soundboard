@@ -12,39 +12,11 @@ permissions:
   actions: read
 
 jobs:
-  build:
-    runs-on: windows-latest
-    strategy:
-      matrix:
-        include:
-          - nom: apres
-            ref: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ matrix.ref }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - run: npm ci
-      - shell: bash
-        run: npm run build -- --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: exe-${{ matrix.nom }}
-          path: src-tauri/target/release/soundboard.exe
-
   mesures:
-    needs: build
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
       # « Avant » (08d719b) a déjà été construit : inutile de le refaire.
       - uses: actions/download-artifact@v4
         with:
@@ -52,6 +24,21 @@ jobs:
           path: exe-avant
           run-id: 53185123853
           github-token: ${{ github.token }}
+      # « Après » = b09e603, construit par la mesure précédente.
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe-apres
+          path: exe-apres
+          run-id: 53187156346
+          github-token: ${{ github.token }}
+      # En administrateur, WebView2 ignore la variable d'environnement : la
+      # règle du registre ouvre le port de mesure.
+      - name: Port de mesure
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $k | Out-Null
+          New-ItemProperty $k -Name 'soundboard.exe' -Value '--remote-debugging-port=9333' -Force | Out-Null
       - name: Outils
         shell: pwsh
         run: |
