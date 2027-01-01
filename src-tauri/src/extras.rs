@@ -224,7 +224,7 @@ pub fn replay_from_hotkey(app: &AppHandle) {
 // ---------- Enregistrer un son au micro ----------
 
 #[tauri::command]
-pub fn mic_record_start(state: State<AppState>) -> Result<(), String> {
+pub async fn mic_record_start(state: State<'_, AppState>) -> Result<(), String> {
     state.audio.mic_record(true).map(|_| ())
 }
 
@@ -935,7 +935,7 @@ fn note_played(state: &AppState, played: Played) {
     with_played(state, |list| {
         push_played(list, played);
         if let Ok(json) = serde_json::to_string(list) {
-            let _ = fs::write(played_file(state), json);
+            let _ = crate::config::write_atomic(&played_file(state), &json);
         }
     });
 }

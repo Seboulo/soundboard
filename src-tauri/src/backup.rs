@@ -16,7 +16,10 @@ const MAX_FILE: u64 = 200 * 1024 * 1024;
 /// (`sounds/…`, `images/…`) pour fonctionner sur un autre PC. `extra` : autres
 /// fichiers à emporter (l'affichage et ses images), avec leur nom dans le .zip.
 pub fn write(dest: &Path, config: &Config, extra: &[(String, PathBuf)]) -> Result<usize, String> {
-    let file = fs::File::create(dest).map_err(|e| e.to_string())?;
+    crate::config::write_whole(dest, |file| write_to(file, config, extra))
+}
+
+fn write_to(file: fs::File, config: &Config, extra: &[(String, PathBuf)]) -> Result<usize, String> {
     let mut zip = zip::ZipWriter::new(file);
     // Les sons sont déjà compressés (mp3, ogg…) : on les range tels quels.
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -90,6 +93,9 @@ pub fn read(src: &Path, sounds_dir: &Path, images_dir: &Path) -> Result<Config, 
     // Un fichier déjà là et identique est repris tel quel (sous Windows, un son
     // en cours de lecture est verrouillé) ; s'il diffère, on en crée un autre
     // à côté au lieu d'écraser un son de la soundboard actuelle.
+    // Une écriture ratée (disque plein) arrête tout : avant, les sons pas
+    // écrits disparaissaient sans rien dire de la soundboard restaurée.
+    let mut failed: Option<String> = None;
     let mut extract = |path: &Path, dir: &Path| -> Option<PathBuf> {
         let name = Path::new(path.file_name()?);
         let entry_name = path.to_str()?;
@@ -110,11 +116,21 @@ pub fn read(src: &Path, sounds_dir: &Path, images_dir: &Path) -> Result<Config, 
             n += 1;
         }
         let mut entry = zip.by_name(entry_name).ok()?;
-        let mut out = fs::File::create(&dest).ok()?;
         // La taille annoncée peut mentir : on coupe quand même à la limite.
-        let copied = std::io::copy(&mut entry.by_ref().take(MAX_FILE + 1), &mut out).ok()?;
+        let copied = fs::File::create(&dest).and_then(|mut out| std::io::copy(&mut entry.by_ref().take(MAX_FILE + 1), &mut out));
+        let copied = match copied {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = fs::remove_file(&dest);
+                // Un son abîmé dans la sauvegarde est laissé de côté, comme avant.
+                use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
+                if !matches!(e.kind(), InvalidData | InvalidInput | UnexpectedEof) {
+                    failed.get_or_insert(format!("{} : {e}", name.display()));
+                }
+                return None;
+            }
+        };
         if copied > MAX_FILE {
-            drop(out);
             let _ = fs::remove_file(&dest);
             return None;
         }
@@ -128,6 +144,9 @@ pub fn read(src: &Path, sounds_dir: &Path, images_dir: &Path) -> Result<Config, 
             *img = img.as_deref().and_then(|p| extract(p, images_dir));
         }
         kept.push(sound);
+    }
+    if let Some(e) = failed {
+        return Err(format!("rien n'a été changé, un fichier n'a pas pu être remis ({e})"));
     }
     config.sounds = kept;
     Ok(config)

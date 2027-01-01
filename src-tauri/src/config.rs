@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -700,7 +701,11 @@ pub fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    // Sur le disque pour de bon avant de remplacer l'ancien : après une
+    // coupure de courant, le fichier pouvait se retrouver rempli de vide.
+    fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(json.as_bytes()).and_then(|()| f.sync_all()))
+        .map_err(|e| e.to_string())?;
     // Sous Windows, un antivirus ou l'indexation peut tenir le fichier
     // ouvert un court instant : le remplacement échoue alors (« accès
     // refusé »). Sans nouvel essai, le son ajouté n'était pas enregistré
@@ -714,6 +719,40 @@ pub fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(err.to_string())
+}
+
+/// Écrit un fichier choisi par la personne (sauvegarde, pack) à côté, puis le
+/// met à sa place une fois complet : un disque plein ou un son illisible en
+/// cours de route ne détruit plus le fichier d'avant.
+pub fn write_whole<T>(dest: &Path, fill: impl FnOnce(fs::File) -> Result<T, String>) -> Result<T, String> {
+    let mut name = dest.file_name().ok_or("nom de fichier manquant")?.to_os_string();
+    name.push(".part");
+    let tmp = dest.with_file_name(name);
+    let done = fs::File::create(&tmp)
+        .map_err(|e| e.to_string())
+        .and_then(fill)
+        .and_then(|v| patiently(&[50, 100, 200, 400], || fs::rename(&tmp, dest)).map(|()| v).map_err(|e| e.to_string()));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Le fichier des réglages. Une photo prise avant une autre ne la remplace
+/// jamais, même si elle arrive au disque après.
+#[derive(Default)]
+pub struct ConfigFile(std::sync::Mutex<u64>);
+
+impl ConfigFile {
+    pub fn write(&self, path: &Path, rev: u64, config: &Config) -> Result<(), String> {
+        let mut written = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if rev <= *written {
+            return Ok(());
+        }
+        config.save(path)?;
+        *written = rev;
+        Ok(())
+    }
 }
 
 /// Lit un fichier présent mais bloqué un instant (antivirus au démarrage de
@@ -774,6 +813,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_older_copy_of_the_settings_never_replaces_a_newer_one() {
+        let path = temp_dir("ordre").join("config.json");
+        let (file, old) = (ConfigFile::default(), one_sound());
+        let mut new = old.clone();
+        new.sounds[0].plays = 7;
+        file.write(&path, 2, &new).unwrap();
+        // Les compteurs notés avant, écrits plus tard.
+        file.write(&path, 1, &old).unwrap();
+        assert_eq!(Config::load(&path).0.sounds[0].plays, 7);
+    }
+
+    #[test]
+    fn a_failed_export_keeps_the_previous_file() {
+        let dir = temp_dir("export");
+        let dest = dir.join("sauvegarde.zip");
+        fs::write(&dest, b"la bonne").unwrap();
+        let res: Result<(), String> = write_whole(&dest, |mut f| {
+            f.write_all(b"debut").unwrap();
+            Err("disque plein".into())
+        });
+        assert_eq!(res, Err("disque plein".into()));
+        assert_eq!(fs::read(&dest).unwrap(), b"la bonne");
+        write_whole(&dest, |mut f| f.write_all(b"neuve").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"neuve");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "rien ne traîne");
     }
 
     fn one_sound() -> Config {

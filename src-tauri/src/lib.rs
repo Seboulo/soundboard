@@ -118,6 +118,8 @@ struct AppState {
     /// Numéro de la config, +1 à chaque enregistrement : l'interface ignore
     /// une photo plus ancienne que celle qu'elle affiche déjà.
     rev: AtomicU64,
+    /// Écritures du fichier des réglages, une à la fois et dans l'ordre.
+    config_file: config::ConfigFile,
     /// Compteurs de lecture changés mais pas encore écrits sur le disque.
     plays_dirty: AtomicBool,
     /// Jeux vus en administrateur depuis le lancement (raccourcis bloqués).
@@ -148,18 +150,26 @@ impl AppState {
 
     /// À appeler en tenant le verrou de la config.
     fn save(&self, config: &Config) -> Result<(), String> {
-        self.rev.fetch_add(1, Ordering::AcqRel);
+        let rev = self.rev.fetch_add(1, Ordering::AcqRel) + 1;
         // Tout est écrit d'un coup, compteurs de lecture compris.
         self.plays_dirty.store(false, Ordering::Release);
-        config.save(&self.config_path)
+        self.config_file.write(&self.config_path, rev, config)
     }
 
     /// Écrit les compteurs de lecture en attente (toutes les quelques
     /// secondes, et en quittant l'appli).
     fn flush_plays(&self) {
-        let config = self.config.lock_ok();
-        if self.plays_dirty.load(Ordering::Acquire) {
-            let _ = self.save(&config);
+        // Le disque (et l'antivirus) peut prendre du temps : on n'écrit pas en
+        // gardant les réglages pour soi, un raccourci les attendait.
+        let (config, rev) = {
+            let config = self.config.lock_ok();
+            if !self.plays_dirty.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            (config.clone(), self.rev.fetch_add(1, Ordering::AcqRel) + 1)
+        };
+        if self.config_file.write(&self.config_path, rev, &config).is_err() {
+            self.plays_dirty.store(true, Ordering::Release);
         }
     }
 
@@ -2248,13 +2258,15 @@ fn test_chime(state: State<AppState>) -> Result<(), String> {
     state.audio.test_chime()
 }
 
+// `async` : ouvrir un périphérique peut prendre du temps, la fenêtre ne doit
+// pas se figer en attendant.
 #[tauri::command]
-fn listen_cable(state: State<AppState>, on: bool) -> Result<(), String> {
+async fn listen_cable(state: State<'_, AppState>, on: bool) -> Result<(), String> {
     state.audio.listen_cable(on)
 }
 
 #[tauri::command]
-fn hear_myself(state: State<AppState>, on: bool) -> Result<(), String> {
+async fn hear_myself(state: State<'_, AppState>, on: bool) -> Result<(), String> {
     state.audio.hear_myself(on)
 }
 
@@ -3595,7 +3607,10 @@ const PACK_MAX_FILE: u64 = 20 * 1024 * 1024;
 const PACK_MAX_TOTAL: u64 = 500 * 1024 * 1024;
 
 fn write_pack(dest: &Path, sounds: &[Sound]) -> Result<usize, String> {
-    let file = fs::File::create(dest).map_err(|e| e.to_string())?;
+    config::write_whole(dest, |file| write_pack_to(file, sounds))
+}
+
+fn write_pack_to(file: fs::File, sounds: &[Sound]) -> Result<usize, String> {
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored);
@@ -3929,6 +3944,8 @@ async fn import_backup(app: AppHandle, path: Option<String>) -> Result<Option<Sn
         // venue d'un autre PC donnerait sinon deux membres au même nom
         // interne, qui se volent les sons).
         let room_id = std::mem::take(&mut config.settings.room_id);
+        // La soundboard d'avant reste sur le disque, au cas où.
+        let _ = fs::copy(&state.config_path, state.config_path.with_extension("avant-restauration.json"));
         *config = restored;
         if !room_id.is_empty() {
             config.settings.room_id = room_id;
@@ -4135,6 +4152,7 @@ pub fn run() {
                 extras: Default::default(),
                 clips: Default::default(),
                 rev: AtomicU64::new(0),
+                config_file: Default::default(),
                 plays_dirty: AtomicBool::new(false),
                 elevated_games: Mutex::new(Vec::new()),
             };

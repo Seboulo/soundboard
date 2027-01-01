@@ -137,6 +137,17 @@ fn load_some(file: &Path, max: usize) -> Vec<Recent> {
     list.into_iter().filter(|r| Path::new(&r.path).exists()).take(max).collect()
 }
 
+/// Absent, ou lisible et en bon état ? Un fichier abîmé est mis de côté.
+fn readable_list(file: &Path) -> bool {
+    match crate::config::read_patiently(file) {
+        Some(text) if serde_json::from_str::<Vec<Recent>>(&text).is_err() => {
+            fs::rename(file, file.with_extension("corrupt.json")).is_ok()
+        }
+        Some(_) => true,
+        None => !file.exists(),
+    }
+}
+
 /// « Mes extraits » : les préférés, gardés à part (l'historique, lui, ne
 /// garde que les derniers) pour les renvoyer en un clic.
 const FAVORITES: usize = 30;
@@ -160,6 +171,10 @@ pub fn clip_favorites(state: State<AppState>) -> Vec<Recent> {
 pub fn clip_favorite(state: State<AppState>, path: String, on: bool) -> Result<Vec<Recent>, String> {
     let dir = favorites_dir(&state);
     let index = dir.join("index.json");
+    // Illisible : ne pas écraser la liste par une liste vide.
+    if !readable_list(&index) {
+        return Err("la liste de « Mes extraits » est illisible pour le moment, réessaie".into());
+    }
     let mut list = load_favorites(&state);
     let is_it = |r: &Recent| r.path == path || r.origin.as_deref() == Some(path.as_str());
     if !on {
@@ -217,9 +232,8 @@ pub fn clip_favorite(state: State<AppState>, path: String, on: bool) -> Result<V
         r.at = now_secs();
         list.insert(0, r);
     }
-    let data = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(index, data).map_err(|e| e.to_string())?;
+    let data = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    crate::config::write_atomic(&index, &data)?;
     Ok(list)
 }
 
@@ -353,8 +367,8 @@ fn add_to_list(file: &Path, recent: Recent) {
     list.retain(|r| r.path != recent.path);
     list.insert(0, recent);
     list.truncate(RECENTS);
-    if let Ok(data) = serde_json::to_vec(&list) {
-        let _ = fs::write(file, data);
+    if let Ok(data) = serde_json::to_string(&list) {
+        let _ = crate::config::write_atomic(file, &data);
     }
 }
 
