@@ -832,9 +832,11 @@ function fakeApp() {
       assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
       await shot('vbcable-installer');
       await p.click('#dlg-wizard [data-action="install-vb"]');
-      await p.waitForFunction(() => /Installeur lancé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
-      assert.strictEqual((await calls('install_vb_cable')).length, 1);
-      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Relancer l'installeur");
+      await p.waitForFunction(() => /Installation terminée\. Redémarre/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
+      const inst = await calls('install_vb_cable');
+      assert.strictEqual(inst.length, 1);
+      assert.strictEqual(inst[0].silent, true, 'première fois : sans la fenêtre de l\'installeur');
+      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Ouvrir l'installeur");
       await shot('vbcable-installeur-lance');
       await p.evaluate(() => { window.app.noCable = false; });
       await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });

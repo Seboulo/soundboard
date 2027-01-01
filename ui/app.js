@@ -3399,24 +3399,32 @@ function renderWizardCable() {
   if (!found && vbInstalling) el.textContent = vbInstalling;
 }
 
-// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
-// son installeur ; le câble est repéré tout seul une fois installé.
+// Installer VB-Cable sans zip ni fenêtre : l'app télécharge le pack
+// officiel et l'installe toute seule (seule la question de Windows reste).
+// « Ouvrir l'installeur » montre la fenêtre officielle, en secours.
 let vbInstalling = "";
+let vbTries = 0;
 async function installVbCable() {
   const btn = $('[data-action="install-vb"]', dlgWizard);
+  const silent = vbTries === 0;
   btn.disabled = true;
-  vbInstalling = "Téléchargement de VB-Cable…";
+  vbInstalling = silent ? "Installation de VB-Cable… réponds « Oui » quand Windows demande l'autorisation." : "Ouverture de l'installeur de VB-Cable…";
   renderWizardCable();
   let ok = true;
-  await call("install_vb_cable", undefined, {
+  await call("install_vb_cable", { silent }, {
     onError: (e) => {
       ok = false;
       toast(e, true);
     },
   });
-  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
+  if (ok) vbTries++;
+  vbInstalling = !ok
+    ? ""
+    : silent
+      ? "Installation terminée. Redémarre ton PC pour finir, puis rouvre l'assistant : le câble apparaîtra ici."
+      : "Installeur ouvert : clique sur Install Driver, puis redémarre ton PC.";
   btn.disabled = false;
-  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
+  btn.textContent = ok ? "Ouvrir l'installeur" : "Réessayer";
   renderWizardCable();
   watchCable(step === 0);
 }

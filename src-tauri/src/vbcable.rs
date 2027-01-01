@@ -89,39 +89,68 @@ fn is_arm64_windows() -> bool {
         || std::env::var("PROCESSOR_ARCHITEW6432").is_ok_and(|a| a.eq_ignore_ascii_case("ARM64"))
 }
 
+/// Options de l'installeur officiel : `-i` installe, `-h` sans sa fenêtre
+/// (réponse de VB-Audio sur son forum). La question de Windows
+/// (« Autoriser… », et parfois « Installer ce logiciel de périphérique ? »)
+/// reste : elle vient du système, pas de l'installeur.
+const SILENT_ARGS: &str = "-i -h";
+
 #[cfg(windows)]
-fn run_as_admin(exe: &Path) -> Result<(), String> {
+fn run_as_admin(exe: &Path, silent: bool) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let file = wide(exe);
-    let cwd = wide(exe.parent().unwrap_or(exe));
+    let wide = |p: &std::ffi::OsStr| p.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let file = wide(exe.as_os_str());
+    let cwd = wide(exe.parent().unwrap_or(exe).as_os_str());
+    let args = wide(std::ffi::OsStr::new(SILENT_ARGS));
     // Conseillé par Microsoft avant ShellExecute (fil à part, déjà fait = sans effet).
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    // « runas » : Windows affiche sa fenêtre « Autoriser cette application… »
-    // et ne rend la main qu'une fois qu'on y a répondu.
-    let code = unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(file.as_ptr()), PCWSTR::null(), PCWSTR(cwd.as_ptr()), SW_SHOWNORMAL) };
-    match code.0 as isize {
-        n if n > 32 => Ok(()),
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        // « runas » : Windows affiche sa fenêtre « Autoriser cette application… ».
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if silent { PCWSTR(args.as_ptr()) } else { PCWSTR::null() },
+        lpDirectory: PCWSTR(cwd.as_ptr()),
+        nShow: if silent { SW_HIDE.0 } else { SW_SHOWNORMAL.0 },
+        ..Default::default()
+    };
+    if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
         // ERROR_CANCELLED : « Non » dans la fenêtre de Windows.
-        5 | 1223 => Err("installation annulée : il faut répondre « Oui » quand Windows demande l'autorisation".into()),
-        n => Err(format!("impossible de lancer l'installeur de VB-Cable (code {n})")),
+        return Err(match e.code().0 as u32 & 0xFFFF {
+            5 | 1223 => "installation annulée : il faut répondre « Oui » quand Windows demande l'autorisation".into(),
+            n => format!("impossible de lancer l'installeur de VB-Cable (code {n})"),
+        });
     }
+    // En silencieux, on attend la fin pour dire « c'est installé » (3 min
+    // au plus : la question sur le pilote peut rester ouverte un moment).
+    if !info.hProcess.is_invalid() {
+        if silent {
+            unsafe { WaitForSingleObject(info.hProcess, 180_000) };
+        }
+        let _ = unsafe { CloseHandle(info.hProcess) };
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
-fn run_as_admin(_exe: &Path) -> Result<(), String> {
+fn run_as_admin(_exe: &Path, _silent: bool) -> Result<(), String> {
     Err("l'installation de VB-Cable ne marche que sous Windows".into())
 }
 
-/// Télécharge le pack officiel et lance son installeur. Un pack déjà
-/// décompressé est repris tel quel (« Relancer l'installeur »).
+/// Télécharge le pack officiel et l'installe sans la fenêtre de
+/// l'installeur (`silent` absent = oui). `silent: false` rouvre la fenêtre
+/// officielle, en secours. Un pack déjà décompressé est repris tel quel.
 #[tauri::command]
-pub async fn install_vb_cable(app: AppHandle) -> Result<(), String> {
+pub async fn install_vb_cable(app: AppHandle, silent: Option<bool>) -> Result<(), String> {
+    let silent = silent.unwrap_or(true);
     let page = match crate::online::client()?.get(PAGE_URL).timeout(Duration::from_secs(8)).send().await {
         Ok(res) => res.text().await.unwrap_or_default(),
         Err(_) => String::new(),
@@ -146,7 +175,7 @@ pub async fn install_vb_cable(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())??;
     }
     let setup = find_setup(&dir).ok_or("installeur introuvable dans le pack de VB-Cable")?;
-    tauri::async_runtime::spawn_blocking(move || run_as_admin(&setup)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || run_as_admin(&setup, silent)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
