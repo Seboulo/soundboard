@@ -318,12 +318,34 @@ function fakeApp() {
       assert.deepStrictEqual(await home(), start);
       // Échap : vide d'abord le champ où on tape, puis ramène aux sons.
       await p.click('#tab-send');
-      await p.fill('#dlg-clip input[name=q]', 'chat');
+      await p.fill('.send-q input', 'chat');
       await p.keyboard.press('Escape');
       assert.ok((await home()).send, 'le premier Échap ne ferme pas');
-      await p.fill('#dlg-clip input[name=q]', '');
+      await p.fill('.send-q input', '');
       await p.keyboard.press('Escape');
       assert.deepStrictEqual(await home(), start);
+    }),
+    test('3 quater. Envoyer est une page à part : une seule recherche, un seul bouton jaune, retour aux sons', async ({ p }) => {
+      await p.click('#tab-send');
+      await p.waitForTimeout(300); // les couleurs des boutons glissent
+      const look = () => p.evaluate(() => {
+        const seen = (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; };
+        const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
+        return {
+          tabs: seen('.sg-tabs'), sounds: seen('#search'), clips: seen('.send-q input'), grid: seen('#grid'),
+          title: document.querySelector('#send-title').textContent,
+          home: seen('#dlg-clip [data-action="home"]'), back: seen('#dlg-clip [data-action="back"]'),
+          addIsYellow: bg('#btn-add-menu') === bg('#dlg-clip [data-action="send"]'),
+          focus: document.activeElement === document.querySelector('.send-q input'),
+        };
+      });
+      assert.deepStrictEqual(await look(), { tabs: false, sounds: false, clips: true, grid: false, title: 'Envoyer un extrait', home: true, back: false, addIsYellow: false, focus: true });
+      // La barre d'envoi reste au-dessus de la barre du bas, sans la recouvrir.
+      assert.ok(await p.evaluate(() => document.querySelector('.send-bar').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top + 1));
+      await p.click('#dlg-clip [data-action="home"]');
+      await p.waitForTimeout(300);
+      const after = await look();
+      assert.deepStrictEqual([after.tabs, after.sounds, after.clips, after.grid, after.addIsYellow], [true, true, false, true, true]);
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».

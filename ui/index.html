@@ -58,6 +58,7 @@
   <header class="sg-top">
     <div class="brand"><button type="button" id="btn-home" title="Revenir à l'accueil : tous tes sons"><span class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-logo"/></svg></span><h1>Soundboard</h1></button></div>
     <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher un son ou une action (tape n'importe où)" title="Chercher un son ou une action (Ctrl+F, ou tape n'importe où dans la fenêtre). Entrée joue le premier son." autocomplete="off"></label>
+    <div class="search-box send-q"><svg class="ico"><use href="#i-search"/></svg><input name="q" form="send-form" type="search" placeholder="Chercher un GIF ou une vidéo, ou coller un lien" title="Des mots-clés, ou un lien YouTube, TikTok, X, Instagram, Spotify… (Ctrl+F)" aria-label="Recherche de GIF et de vidéos, ou lien" autocomplete="off"><button type="button" data-action="search">Chercher</button></div>
     <div class="sg-actions">
       <button id="tab-send" type="button" title="Envoyer un GIF, une image ou une vidéo sur l'écran d'un pote du salon"><svg class="ico"><use href="#i-send"/></svg><span class="lbl">Envoyer</span></button>
       <button id="btn-add-menu" type="button" class="primary" aria-haspopup="menu" title="Ajouter des sons : fichiers (Ctrl+O), lien, recherche en ligne, micro, texte lu, pack"><svg class="ico"><use href="#i-plus"/></svg><span class="lbl">Ajouter</span></button>
@@ -179,44 +180,39 @@
     </div>
     <!-- Onglet « Envoyer » : un extrait sur l'écran d'un pote, en 3 étapes -->
     <section id="dlg-clip" class="send-view no-media" hidden aria-label="Envoyer un extrait">
-      <form class="send-form" autocomplete="off">
-        <div class="send-steps-row"><span id="send-step-label" class="step-label">Étape 1 sur 3</span>
-        <ol class="send-steps">
-          <li data-goto="pick"><button type="button"><span class="num">1</span>Choisir</button></li>
-          <li data-goto="adjust"><button type="button"><span class="num">2</span>Ajuster</button></li>
-          <li data-goto="send"><button type="button"><span class="num">3</span>Envoyer</button></li>
-        </ol>
+      <form class="send-form" id="send-form" autocomplete="off">
+        <div class="send-head">
+          <button type="button" class="send-back" data-action="home" title="Revenir à tes sons (Échap)"><span aria-hidden="true">←</span> Retour aux sons</button>
+          <button type="button" class="send-back" data-action="back" title="Revenir aux résultats"><span aria-hidden="true">←</span> Choisir autre chose</button>
+          <h2 id="send-title">Envoyer un extrait</h2>
+          <div class="spacer"></div>
+          <div class="segmented" id="clip-source">
+            <button type="button" data-source="search" class="active">Résultats</button>
+            <button type="button" data-source="history">Historique</button>
+          </div>
+          <button type="button" data-action="pick" title="Une image, un GIF ou une vidéo de ton PC"><svg class="ico"><use href="#i-folder"/></svg>Fichier du PC</button>
         </div>
 
         <div class="send-noroom" hidden>
           <p class="big">Rejoins d'abord un salon avec tes potes</p>
           <p>Les extraits s'affichent sur l'écran des potes de ton salon, sans les sortir de leur jeu.</p>
-          <button type="button" class="primary" data-action="room-settings">Réglages → Potes</button>
+          <button type="button" class="primary" data-action="room-settings">Ouvrir les réglages du salon</button>
         </div>
 
         <!-- Étape 1 : choisir -->
         <div class="send-step" data-step="pick">
-          <div class="clip-favs" hidden>
-            <span class="label">Mes extraits <small class="muted">un clic sur « Envoyer » et c'est parti</small></span>
-            <div class="clip-favs-list"></div>
-          </div>
-          <div class="clip-recents" hidden>
-            <span class="label">Récents</span>
-            <div class="clip-recents-list"></div>
-          </div>
-          <div class="send-search">
-            <div class="search-row">
-              <input name="q" type="search" placeholder="Cherche un GIF ou une vidéo (ex. : bruh), ou colle un lien YouTube, TikTok, X, Spotify…" aria-label="Recherche de GIF et de vidéos, ou lien">
-              <button type="button" class="primary" data-action="search">Chercher</button>
+          <div class="send-shelf">
+            <div class="clip-favs" hidden>
+              <span class="label">Mes extraits</span>
+              <div class="clip-favs-list"></div>
             </div>
-            <div class="segmented" id="clip-source">
-              <button type="button" data-source="search" class="active">🔎 Résultats</button>
-              <button type="button" data-source="history">🕘 Historique</button>
-              <button type="button" data-action="pick">📁 Fichier du PC</button>
+            <div class="clip-recents" hidden>
+              <span class="label">Récents</span>
+              <div class="clip-recents-list"></div>
             </div>
           </div>
           <div data-pane="search">
-            <p class="send-hint hint" data-hint="start">Tape des mots-clés et appuie sur Entrée : les GIF et les vidéos YouTube s'affichent ici. Un clic sur un résultat le prépare.</p>
+            <div class="send-empty" data-hint="start"><p class="big">Cherche un GIF ou une vidéo dans la barre du haut</p><p>Tape des mots-clés puis Entrée, ou colle un lien. Un clic sur un résultat le prépare, tu règles le passage et tu l'envoies.</p></div>
             <section class="send-results" data-res="gif" hidden>
               <h3>GIF <small data-count></small></h3>
               <div class="clip-gifs clip-gif-strip" role="listbox" aria-label="GIF trouvés"></div>
@@ -228,7 +224,7 @@
                 <p><b data-ask-title></b> dure <span data-ask-len></span>. Le passage commence à quel moment ?</p>
                 <div class="search-row">
                   <input name="from" inputmode="numeric" placeholder="1:30" aria-label="Début du passage (minutes:secondes)">
-                  <button type="button" class="primary" data-action="ask-ok">Récupérer 40 s</button>
+                  <button type="button" data-action="ask-ok">Récupérer 40 s</button>
                   <button type="button" data-action="ask-cancel">Annuler</button>
                 </div>
                 <small class="hint">Astuce : sur YouTube, le moment s'affiche sous la vidéo. Tu ajusteras les 30 s exactes à l'étape 2.</small>
@@ -242,7 +238,7 @@
             <div class="clip-gifs clip-history" data-list="sent"></div>
             <h3>Reçus</h3>
             <div class="clip-gifs clip-history" data-list="received"></div>
-            <p class="hint">Les 20 derniers de chaque côté. Un clic le remet à l'étape 2 : tu peux le revoir, l'écouter ou le renvoyer. L'étoile le garde dans « Mes extraits », prêt à renvoyer en un clic.</p>
+            <p class="hint">Les 20 derniers de chaque côté. Un clic le reprend : tu peux le revoir, l'écouter ou le renvoyer. L'étoile le garde dans « Mes extraits », prêt à renvoyer en un clic.</p>
           </div>
         </div>
 
@@ -257,7 +253,7 @@
               </div>
               <div class="clip-timeline" data-for-video hidden>
                 <div class="tl-row">
-                  <button type="button" class="tl-play primary" data-action="tl-play" aria-label="Lire le passage avec le son" title="Lire avec le son (Espace)">▶</button>
+                  <button type="button" class="tl-play" data-action="tl-play" aria-label="Lire le passage avec le son" title="Lire avec le son (Espace)">▶</button>
                   <span class="tl-now" data-tl-now title="Où tu en es dans la vidéo">0:00.0</span>
                   <span class="tl-sel">Passage <b data-trim-label></b></span>
                   <div class="segmented tl-zoom" title="Ctrl + molette sur la barre : zoom">
@@ -265,7 +261,7 @@
                     <button type="button" data-zoom="sel">Passage</button>
                   </div>
                 </div>
-                <div class="clip-range">
+                <div class="clip-range" title="Clique pour aller à un moment, glisse les deux poignées pour régler le passage (30 s au plus). ← → pour affiner, Ctrl + molette pour zoomer.">
                   <canvas class="tl-canvas" aria-hidden="true"></canvas>
                   <div class="tl-head" aria-hidden="true"></div>
                   <input name="start" type="range" min="0" max="30" step="0.1" value="0" aria-label="Début du passage">
@@ -280,7 +276,6 @@
                 </div>
                 <small class="hint">Clique sur la barre pour aller à un moment, glisse les deux poignées pour régler le passage (30 s au plus). ← → pour affiner, Ctrl + molette pour zoomer.</small>
               </div>
-              <button type="button" class="ghost" data-action="back">← Choisir autre chose</button>
             </div>
             <div class="adjust-fields">
               <label class="set-field"><span>Texte en gros sur l'extrait <small class="muted">(facultatif)</small></span>
@@ -321,8 +316,8 @@
           </label>
           <span class="send-status" role="status" aria-live="polite"></span>
           <div class="spacer"></div>
-          <button type="button" data-action="to-sound" data-for-video hidden title="Le son du passage choisi devient un son de ta soundboard">🔊 En faire un son</button>
-          <button type="button" data-action="preview" disabled title="Le voir dans le coin de ton écran, comme ton pote">👁 Aperçu</button>
+          <button type="button" data-action="to-sound" data-for-video hidden title="Le son du passage choisi devient un son de ta soundboard"><svg class="ico"><use href="#i-volume"/></svg>En faire un son</button>
+          <button type="button" data-action="preview" disabled title="Le voir dans le coin de ton écran, comme ton pote">Aperçu</button>
           <button type="button" class="primary" data-action="send" disabled>Envoyer</button>
         </div>
       </form>

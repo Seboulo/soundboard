@@ -5801,7 +5801,7 @@ const clipImg = $("img.clip-preview", dlgClip);
 const clipVideo = $("video.clip-preview", dlgClip);
 const clipGifs = $(".clip-gif-strip", dlgClip);
 const clipVideos = $(".clip-videos", dlgClip);
-const searchBtn = $('[data-action="search"]', dlgClip);
+const searchBtn = $('.send-q [data-action="search"]');
 const sendBtn = $('[data-action="send"]', dlgClip);
 const sendStatus = $(".send-status", dlgClip);
 let clipMedia = null;
@@ -5836,33 +5836,25 @@ function clipUi() {
   listenBtn.hidden = clipMedia?.kind === "video";
   $("[data-listen-hint]", dlgClip).textContent =
     clipMedia?.kind === "video" ? "Volume du son chez ton pote. ▶ sous la vidéo : tu l'entends dans ton casque, comme lui." : "Tu l'entends dans ton casque, comme ton pote l'entendra.";
-  // Étapes : celle en cours, celles déjà faites.
-  const done = { pick: !!clipMedia, adjust: !!clipMedia && sendStep === "adjust", send: false };
-  dlgClip.querySelectorAll(".send-steps li").forEach((li) => {
-    const k = li.dataset.goto;
-    li.classList.toggle("on", k === sendStep || (k === "send" && !!clipMedia && sendStep === "adjust"));
-    li.classList.toggle("done", done[k] && k !== sendStep);
-    $("button", li).disabled = k === "adjust" && !clipMedia;
-  });
 }
 function setSendStep(step) {
   if (step === "send") step = clipMedia ? "adjust" : "pick";
   if (step === "adjust" && !clipMedia) step = "pick";
   sendStep = step;
   dlgClip.querySelectorAll(".send-step").forEach((el) => (el.hidden = el.dataset.step !== step));
-  $("#send-step-label").textContent = `Étape ${step === "pick" ? 1 : 2} sur 3`;
+  dlgClip.dataset.now = step;
+  $("#send-title").textContent = step === "pick" ? "Envoyer un extrait" : "Régler et envoyer";
   if (step === "pick") {
     stopClipListen();
     clipVideo.pause();
   }
   clipUi();
 }
-dlgClip.querySelectorAll(".send-steps li").forEach((li) =>
-  $("button", li).addEventListener("click", () => {
-    setSendStep(li.dataset.goto);
-    if (li.dataset.goto === "send") formClip.to.focus();
-  }),
-);
+$('[data-action="home"]', dlgClip).addEventListener("click", () => {
+  closeSendView();
+  renderTabs();
+  renderGrid();
+});
 $('[data-action="back"]', dlgClip).addEventListener("click", () => {
   setSendStep("pick");
   formClip.q.focus();
@@ -5930,6 +5922,9 @@ function openClipDialog(to) {
   window.scrollTo({ top: 0 });
   renderClipRecents();
   renderClipFavs();
+  // Les résultats gardés ont été dessinés au lancement, avant que les réglages
+  // soient là (la note « ajoute ta clé GIPHY » restait affichée à tort).
+  if (vSearch.q) { renderGifs(); renderVideos(); }
   if (sendStep === "pick" && state.config.settings.room_code) formClip.q.focus();
 }
 // Retour aux sons : on garde l'extrait en cours pour y revenir.
@@ -6056,8 +6051,8 @@ function clipCard(r, caption, quick = false) {
   if (quick) {
     const go = document.createElement("button");
     go.type = "button";
-    go.className = "clip-go primary";
-    go.textContent = "Envoyer";
+    go.className = "clip-go";
+    go.append(svgIcon("send"), "Envoyer");
     go.title = "L'envoyer tout de suite, tel quel, à la personne choisie en bas";
     go.addEventListener("click", () => {
       const video = r.kind === "video";
@@ -6400,7 +6395,9 @@ async function runSendSearch() {
 try {
   const saved = JSON.parse(localStorage.getItem(VSEARCH_KEY) || "null");
   if (saved?.q && Array.isArray(saved.results)) {
-    vSearch = { q: saved.q, results: saved.results, gifs: Array.isArray(saved.gifs) ? saved.gifs : [] };
+    // Une recherche gardée abîmée ne doit rien casser : on ne reprend que ce qui ressemble à un résultat.
+    const ok = (list, key) => (Array.isArray(list) ? list.filter((r) => r && typeof r === "object" && typeof r[key] === "string") : []);
+    vSearch = { q: String(saved.q), results: ok(saved.results, "url"), gifs: ok(saved.gifs, "anim") };
     formClip.q.value = saved.q;
   }
 } catch {}
@@ -6413,6 +6410,12 @@ try {
   console.error(err);
 }
 searchBtn.addEventListener("click", runSendSearch);
+// La recherche est dans la barre du haut, hors de la page : Entrée la lance.
+formClip.q.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  runSendSearch();
+});
 // Entrée dans un champ : lance l'action.
 formClip.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
