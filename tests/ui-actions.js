@@ -993,6 +993,68 @@ function fakeApp() {
         await shot(`signal-${w}-tout`);
       }
     }),
+    test('25. onglets dans une barre à gauche, en option', async ({ p, shot, toast }) => {
+      const layout = () => p.evaluate(() => {
+        const r = (q) => document.querySelector(q).getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('.sg-tabs .tab')].map((t) => t.getBoundingClientRect());
+        return { list: r('.sg-tablist'), main: r('main'), dock: r('#dock'), top: r('.sg-top'), tabs, sep: getComputedStyle(document.querySelector('.tab-sep')).display, title: getComputedStyle(document.querySelector('.view-title')).display };
+      });
+      // D'office : les onglets en ligne, en haut.
+      let l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'en haut : sur une ligne');
+      assert.equal(l.sep, 'none');
+      // ⋯ › « Onglets à gauche ».
+      await p.click('#btn-more');
+      await p.click('#btn-side-tabs');
+      assert.match(await toast(), /Onglets à gauche/);
+      for (const w of [1280, 960, 800]) {
+        await p.setViewportSize({ width: w, height: 680 });
+        l = await layout();
+        assert.ok(l.list.left === 0 && l.list.width >= 170, `colonne à gauche à ${w} px`);
+        assert.ok(l.tabs[1].top > l.tabs[0].top && l.tabs[1].left === l.tabs[0].left, `onglets l'un sous l'autre à ${w} px`);
+        assert.ok(l.main.left >= l.list.right - 0.5, `les sons à droite de la colonne à ${w} px`);
+        assert.ok(l.list.top >= l.top.bottom - 0.5 && l.list.bottom <= l.dock.top + 0.5, `entre la barre du haut et le dock à ${w} px`);
+        assert.equal(l.sep, 'block', '« Mes onglets » au-dessus de tes onglets');
+        assert.equal(l.title, 'flex', 'le titre de l\'onglet ouvert reste affiché');
+        if (w === 960) await shot('onglets-a-gauche');
+      }
+      // Le bord droit se glisse : plus large, plus étroit, limité, gardé ; double-clic = taille d'origine.
+      const listW = async () => (await layout()).list.width;
+      const drag = async (x) => {
+        const g = await p.$eval('#side-resize', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+        await p.mouse.move(g.x, g.y); await p.mouse.down(); await p.mouse.move(x, g.y, { steps: 4 }); await p.mouse.up();
+      };
+      await drag(320);
+      assert.ok(Math.abs((await listW()) - 320) <= 2, 'barre élargie à 320 px');
+      assert.ok((await layout()).main.left >= 319, 'les sons suivent');
+      await drag(60);
+      assert.ok(Math.abs((await listW()) - 150) <= 2, 'pas plus étroite que 150 px');
+      await drag(900);
+      assert.ok((await listW()) <= 385, 'pas plus large que 380 px');
+      await drag(260);
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.display')).sideTabsW), 260, 'largeur gardée');
+      await p.focus('#side-resize'); await p.keyboard.press('ArrowRight');
+      assert.ok(Math.abs((await listW()) - 280) <= 2, 'flèche droite : +20 px');
+      await p.dblclick('#side-resize');
+      assert.ok(Math.abs((await listW()) - 220) <= 2, 'double-clic : taille d\'origine');
+      // Fenêtre très étroite : retour en ligne pour laisser la place aux sons.
+      await p.setViewportSize({ width: 600, height: 680 });
+      l = await layout();
+      assert.ok(l.main.left < 50, 'fenêtre étroite : pas de colonne');
+      await p.setViewportSize({ width: 960, height: 680 });
+      // Un clic dans la colonne ouvre l'onglet.
+      await p.click('.sg-tablist .tab[data-cat="Jeux"]');
+      assert.match(await p.textContent('#view-title'), /Jeux/);
+      // Le réglage reflète le choix ; décoché, les onglets reviennent en haut.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      assert.ok(await p.isChecked('[data-pref=sideTabs]'));
+      await p.uncheck('[data-pref=sideTabs]');
+      await p.keyboard.press('Escape');
+      l = await layout();
+      assert.ok(l.tabs[1].top === l.tabs[0].top, 'remis en haut');
+      assert.match(await p.textContent('#side-tabs-lbl'), /Onglets à gauche/);
+    }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.
       assert.ok(!(await p.isVisible('#share-pill')));

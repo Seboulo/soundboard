@@ -468,7 +468,15 @@ function renderTabs() {
   }
   // La bibliothèque d'abord, puis tes onglets, à la suite sur une ligne.
   const count = (c) => state.config.sounds.filter((s) => s.category === c).length;
-  $("#tabs").replaceChildren(...special, ...cats.map((c) => tab(c, c, "folder", count(c))));
+  // Titre « Mes onglets » : visible seulement quand les onglets sont à gauche.
+  const sep = [];
+  if (special.length && cats.length) {
+    const h = document.createElement("span");
+    h.className = "tab-sep";
+    h.textContent = "Mes onglets";
+    sep.push(h);
+  }
+  $("#tabs").replaceChildren(...special, ...sep, ...cats.map((c) => tab(c, c, "folder", count(c))));
   renderViewTitle();
   // « Récents » et « Les plus utilisés » ont leur propre ordre : le tri n'y sert à rien.
   $("#sort").hidden = currentTab === RECENT_TAB || currentTab === TOP_TAB;
@@ -3578,7 +3586,7 @@ async function verifySetup() {
 // Préférences gardées sur ce PC (comme le thème).
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false };
+const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, sideTabs: false, sideTabsW: 220 };
 const ZOOMS = ["0.9", "1", "1.1", "1.25", "1.5"];
 const prefs = { ...PREF_DEFAULTS };
 try {
@@ -3586,12 +3594,20 @@ try {
 } catch {}
 const reducedMotion = () => prefs.reduceMotion || motionQuery.matches;
 
+// Largeur de la barre des onglets à gauche, glissée à la souris.
+const SIDE_W = { min: 150, max: 380, base: 220 };
+const clampSideW = (w) => Math.round(Math.min(SIDE_W.max, Math.max(SIDE_W.min, Number(w) || SIDE_W.base)));
 function applyDisplay() {
   const root = document.documentElement;
   // Zoom de la fenêtre elle-même (comme Ctrl + dans un navigateur).
   invoke("set_zoom", { scale: Number(prefs.zoom) || 1 }).catch(() => {});
   root.classList.toggle("contrast", !!prefs.contrast);
   root.classList.toggle("reduce-motion", reducedMotion());
+  // Onglets en colonne à gauche, pour qui préfère une barre latérale.
+  root.classList.toggle("side-tabs", !!prefs.sideTabs);
+  root.style.setProperty("--side-tabs-user", clampSideW(prefs.sideTabsW) + "px");
+  const sideLbl = document.getElementById("side-tabs-lbl");
+  if (sideLbl) sideLbl.textContent = prefs.sideTabs ? "Onglets en haut" : "Onglets à gauche";
   for (const el of $$("[data-pref]", dlgSettings)) {
     if (el.type === "checkbox") el.checked = !!prefs[el.dataset.pref];
     else el.value = prefs[el.dataset.pref];
@@ -4537,6 +4553,40 @@ function setTabMoreMenu(open) {
   if (open) $("button", tabMoreMenu).focus();
 }
 tabMoreBtn.addEventListener("click", () => setTabMoreMenu(tabMoreMenu.hidden));
+{
+  const grip = $("#side-resize");
+  const root = document.documentElement;
+  const live = (w) => root.style.setProperty("--side-tabs-user", clampSideW(w) + "px");
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("dragging");
+    const move = (ev) => live(ev.clientX);
+    const up = (ev) => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      grip.classList.remove("dragging");
+      setPref("sideTabsW", clampSideW(ev.clientX));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+  grip.addEventListener("dblclick", () => setPref("sideTabsW", SIDE_W.base));
+  grip.addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 20 : e.key === "ArrowLeft" ? -20 : 0;
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPref("sideTabsW", clampSideW(prefs.sideTabsW + step));
+  });
+}
+$("#btn-side-tabs").addEventListener("click", () => {
+  setPref("sideTabs", !prefs.sideTabs);
+  toast(prefs.sideTabs ? "Onglets à gauche. Pour les remettre en haut : ⋯" : "Onglets en haut");
+});
 // Une action choisie referme le menu.
 tabMoreMenu.addEventListener("click", (e) => e.target.closest("button") && setTabMoreMenu(false));
 document.addEventListener("pointerdown", (e) => {
@@ -4702,6 +4752,7 @@ const SEARCH_ACTIONS = [
   ["folder", "Nouvel onglet", "onglet nouveau creer ranger", () => openTabDialog("new")],
   ["mic", "Réglages du micro", "micro bruit voix calibrer reglage", () => openSettings().then(() => showSettingsTab("mic"))],
   ["keyboard", "Raccourcis clavier", "raccourci touche clavier reglage", () => openSettings().then(() => showSettingsTab("keys"))],
+  ["folder", "Onglets à gauche ou en haut", "barre laterale gauche cote colonne onglets haut menu", () => setPref("sideTabs", !prefs.sideTabs)],
   ["sliders", "Réglages", "reglages parametres options theme nuit jour", () => openSettings()],
 ].map(([icon, label, words, run]) => ({ icon, label, run, words: fold(label + " " + words).split(/[^\p{L}\p{N}]+/u).filter(Boolean) }));
 const searchActions = $("#search-actions");
