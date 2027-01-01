@@ -246,6 +246,32 @@ function fakeApp() {
       await p.click('#toast button');
       await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
     }),
+    test('3 octies. un glisser interrompu remet le pad normal et ne range rien', async ({ p }) => {
+      const op = await p.evaluate(() => {
+        const pad = document.querySelector('#grid .pad');
+        const ev = (t, x, y, on) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, clientX: x, clientY: y }));
+        const r = pad.getBoundingClientRect();
+        ev('pointerdown', r.x + 20, r.y + 20, pad);
+        ev('pointermove', r.x + 120, r.y + 20, window);
+        const during = pad.style.opacity;
+        ev('pointercancel', r.x + 120, r.y + 20, window);
+        ev('pointermove', r.x + 160, r.y + 20, window);
+        return [during, pad.style.opacity];
+      });
+      assert.deepStrictEqual(op, ['0.5', '']);
+    }),
+    test('3 septies. fenêtre cachée : rien n\'est redessiné, tout est à jour au retour', async ({ p }) => {
+      const play = (ms) => p.evaluate((n) => window.app.emit('playing', [{ id: 'a', elapsed_ms: n, duration_ms: 4000, looping: false }]), ms);
+      const hide = (on) => p.evaluate((h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+      const progress = () => p.$eval('#grid .pad[data-id="a"]', (el) => el.style.getPropertyValue('--progress'));
+      await play(1000);
+      assert.strictEqual(await progress(), '0.25');
+      await hide(true);
+      await play(2000);
+      assert.strictEqual(await progress(), '0.25', 'rien ne bouge fenêtre cachée');
+      await hide(false);
+      assert.strictEqual(await progress(), '0.5', 'à jour dès le retour');
+    }),
     test('3 sexies. l\'image du son dans la zone de lecture', async ({ p, shot }) => {
       const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#ff6b6b"/><circle cx="40" cy="40" r="22" fill="#fff"/></svg>');
       await p.evaluate((img) => { Object.assign(window.app.find('a'), { image: img, image_still: img }); window.app.emit('snapshot', window.app.snapshot()); }, svg);

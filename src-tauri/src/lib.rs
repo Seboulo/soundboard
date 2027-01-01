@@ -701,6 +701,22 @@ fn quiet_error_boxes() {
 #[cfg(not(windows))]
 fn quiet_error_boxes() {}
 
+/// « Une seule à la fois » : levé tant que la valeur vit. Redescend aussi si le
+/// travail plante, sinon « déjà en cours » resterait jusqu'au redémarrage.
+pub(crate) struct Busy<'a>(&'a AtomicBool);
+
+impl<'a> Busy<'a> {
+    pub(crate) fn take(flag: &'a AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::SeqCst)).then_some(Self(flag))
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         reveal(&window);
@@ -3073,13 +3089,9 @@ async fn spotify_query(url: String) -> Result<String, String> {
 #[tauri::command]
 async fn add_from_youtube(app: AppHandle, url: String) -> Result<AddedSound, String> {
     let state = app.state::<AppState>();
-    if state.youtube_busy.swap(true, Ordering::SeqCst) {
-        return Err("un son est déjà en train d'être récupéré : attends qu'il arrive".into());
-    }
+    let _busy = Busy::take(&state.youtube_busy).ok_or("un son est déjà en train d'être récupéré : attends qu'il arrive")?;
     let import = LinkImport::start(&app);
-    let res = youtube_import(&app, url.trim().to_string(), &import).await;
-    state.youtube_busy.store(false, Ordering::SeqCst);
-    res
+    youtube_import(&app, url.trim().to_string(), &import).await
 }
 
 async fn youtube_import(app: &AppHandle, url: String, import: &LinkImport) -> Result<AddedSound, String> {
@@ -4386,6 +4398,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crash_does_not_leave_the_work_marked_as_running() {
+        use crate::Busy;
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _busy = Busy::take(&flag).unwrap();
+            assert!(Busy::take(&flag).is_none(), "une seule à la fois");
+            panic!("panne voulue par le test");
+        }));
+        assert!(crashed.is_err());
+        assert!(Busy::take(&flag).is_some());
+    }
+
     #[test]
     fn edited_passage_stays_inside_the_sound() {
         use crate::{config, cuts, set_passage, sound_fx};

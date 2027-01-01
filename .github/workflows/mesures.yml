@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -16,8 +17,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - nom: avant
-            ref: 08d719bf433c4a18a5294a63c976066b9d079ecb
           - nom: apres
             ref: ${{ github.sha }}
     steps:
@@ -46,6 +45,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+      # « Avant » (08d719b) a déjà été construit : inutile de le refaire.
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe-avant
+          path: exe-avant
+          run-id: 53185123853
+          github-token: ${{ github.token }}
       - name: Outils
         shell: pwsh
         run: |
@@ -83,7 +89,9 @@ jobs:
         if: always()
         with:
           name: mesures
-          path: mesures/*.json
+          path: |
+            mesures/*.json
+            mesures/*.png
       - if: always()
         shell: bash
         run: cat mesures/avant.json mesures/apres.json

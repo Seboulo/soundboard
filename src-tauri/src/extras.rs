@@ -189,9 +189,7 @@ pub async fn save_replay(app: AppHandle) -> Result<AddedSound, String> {
     if !state.config.lock_ok().settings.replay_enabled {
         return Err("active « Garder les 30 dernières secondes » dans les réglages".into());
     }
-    if state.extras.replay_busy.swap(true, Ordering::SeqCst) {
-        return Err("un extrait est déjà en cours d'enregistrement".into());
-    }
+    let _busy = Busy::take(&state.extras.replay_busy).ok_or("un extrait est déjà en cours d'enregistrement")?;
     let res = async {
         let samples = tauri::async_runtime::spawn_blocking(replay::snapshot)
             .await
@@ -201,7 +199,6 @@ pub async fn save_replay(app: AppHandle) -> Result<AddedSound, String> {
         add_data(&app, calibration::wav_bytes(&samples), "wav", name, Some("⏪")).await
     }
     .await;
-    state.extras.replay_busy.store(false, Ordering::SeqCst);
     res
 }
 
@@ -390,9 +387,7 @@ pub async fn sync_packs(app: AppHandle) -> Result<SyncResult, String> {
 
 async fn sync_urls(app: AppHandle, urls: Vec<String>) -> Result<SyncResult, String> {
     let state = app.state::<AppState>();
-    if state.extras.sync_busy.swap(true, Ordering::SeqCst) {
-        return Err("vérification déjà en cours".into());
-    }
+    let busy = Busy::take(&state.extras.sync_busy).ok_or("vérification déjà en cours")?;
     let (mut added, mut removed, mut errors) = (0, 0, Vec::new());
     for url in urls {
         match sync_one(&app, &url).await {
@@ -404,7 +399,7 @@ async fn sync_urls(app: AppHandle, urls: Vec<String>) -> Result<SyncResult, Stri
             Err(e) => errors.push(e),
         }
     }
-    state.extras.sync_busy.store(false, Ordering::SeqCst);
+    drop(busy);
     let snapshot = state.snapshot();
     if added + removed > 0 {
         let _ = app.emit("snapshot", &snapshot);

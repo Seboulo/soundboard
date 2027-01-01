@@ -59,10 +59,20 @@ async function connect() {
       browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
       page = browser.contexts().flatMap((c) => c.pages()).find((p) => !/clip\.html/.test(p.url()));
       if (page) { await page.waitForSelector('#grid', { state: 'attached', timeout: 20000 }); return; }
-    } catch { /* pas encore prête */ }
+    } catch (e) { if (i % 20 === 19) log('attente', String(e).slice(0, 200)); }
     await sleep(500);
   }
+  diagnose();
   throw new Error("la fenêtre ne s'est pas ouverte");
+}
+// La fenêtre ne répond pas : de quoi comprendre pourquoi.
+function diagnose() {
+  const show = (title, f) => { try { log('---', title + '\n' + f()); } catch (e) { log('---', title, String(e).slice(0, 500)); } };
+  show('processus', () => ps("Get-CimInstance Win32_Process | ? { $_.Name -match 'soundboard|webview2' } | % { \"$($_.ProcessId) $($_.Name) $($_.CommandLine)\".Substring(0, [Math]::Min(700, \"$($_.ProcessId) $($_.Name) $($_.CommandLine)\".Length)) }"));
+  show('port', () => ps(`Get-NetTCPConnection -LocalPort ${PORT} -ErrorAction SilentlyContinue | Out-String; try { (Invoke-WebRequest http://127.0.0.1:${PORT}/json -UseBasicParsing -TimeoutSec 5).Content } catch { "$_" }`));
+  show('journal', () => fs.readFileSync(path.join(DATA, 'journal.log'), 'utf8').slice(-3000));
+  show('plantages', () => ps("Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 4 -ErrorAction SilentlyContinue | % { $_.Message }"));
+  show('capture', () => ps(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${out.replace(/\.json$/, '.png')}')`));
 }
 const invoke = (cmd, args) => page.evaluate(([c, a]) => window.__TAURI__.core.invoke(c, a), [cmd, args ?? {}]);
 const kill = () => { try { execFileSync('taskkill', ['/F', '/IM', 'soundboard.exe', '/T'], { stdio: 'ignore' }); } catch { /* déjà fermée */ } };
@@ -97,7 +107,7 @@ async function js() {
   const has = (s) => names.find((n) => n.includes(s));
   result.peripheriques = names;
   const mic = has('Hi-Fi Cable Output');
-  const settings = { setup_done: true, close_to_tray: true, launch_at_startup: false, virtual_device: has('CABLE Input (VB-Audio Virtual') ?? null, monitor_device: has('Hi-Fi Cable Input') ?? null, mic_device: mic ?? null, mic_enabled: !!mic };
+  const settings = { setup_done: true, close_to_tray: true, launch_at_startup: false, virtual_device: (has('CABLE Input') ?? has('Speakers (VB-Audio Virtual')) ?? null, monitor_device: (has('Hi-Fi Cable Input') ?? has('Speakers (VB-Audio Hi-Fi')) ?? null, mic_device: mic ?? null, mic_enabled: !!mic };
   fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ sounds, settings, categories: [0, 1, 2, 3, 4, 5].map((i) => `Onglet ${i}`) }));
 
   log('premier lancement : analyse des sons');

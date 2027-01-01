@@ -805,9 +805,7 @@ pub async fn clip_from_link(app: AppHandle, url: String, start_s: Option<f64>, c
     if !youtube::is_web_link(&url) {
         return Err("colle un lien qui commence par https://".into());
     }
-    if state.youtube_busy.swap(true, Ordering::SeqCst) {
-        return Err("un téléchargement de vidéo est déjà en cours".into());
-    }
+    let _busy = crate::Busy::take(&state.youtube_busy).ok_or("un téléchargement de vidéo est déjà en cours")?;
     let res = async {
         let data_dir = state.data_dir();
         let status = |msg: &str| {
@@ -876,7 +874,6 @@ pub async fn clip_from_link(app: AppHandle, url: String, start_s: Option<f64>, c
         Ok(pick)
     }
     .await;
-    state.youtube_busy.store(false, Ordering::SeqCst);
     res
 }
 

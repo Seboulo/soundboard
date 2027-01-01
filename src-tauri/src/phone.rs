@@ -198,14 +198,14 @@ impl PhoneServer {
                         let _ = request.respond(Response::from_string("occupé").with_status_code(503));
                         continue;
                     }
-                    let (token, handler, mine) = (token.clone(), handler.clone(), active.clone());
-                    let spawned = thread::Builder::new().name("phone-req".into()).spawn(move || {
+                    // Place rendue quoi qu'il arrive, même si la réponse plante :
+                    // sinon, au bout de 32 plantages, le téléphone n'a plus rien.
+                    let place = Place(active.clone());
+                    let (token, handler) = (token.clone(), handler.clone());
+                    let _ = thread::Builder::new().name("phone-req".into()).spawn(move || {
+                        let _place = place;
                         respond(request, &token, &handler);
-                        mine.fetch_sub(1, Ordering::AcqRel);
                     });
-                    if spawned.is_err() {
-                        active.fetch_sub(1, Ordering::AcqRel);
-                    }
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -214,6 +214,15 @@ impl PhoneServer {
             port,
             thread: Some(thread),
         })
+    }
+}
+
+/// Une demande en cours ; sa place se libère toute seule à la fin.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -746,6 +755,29 @@ mod tests {
         let mut again = send();
         let mut answer = String::new();
         again.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+
+    /// Des demandes qui plantent ne doivent pas garder leur place : sinon le
+    /// téléphone ne répond plus jusqu'au redémarrage de l'appli.
+    #[test]
+    fn a_crashing_request_gives_its_slot_back() {
+        use std::io::{Read, Write};
+        let handler: Handler = Arc::new(|_| panic!("panne voulue par le test"));
+        let phone = PhoneServer::start(0, "abc123".into(), handler).unwrap();
+        let ask = |url: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", phone.port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(s, "GET {url} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            let _ = s.read_to_string(&mut answer);
+            answer
+        };
+        for _ in 0..MAX_ACTIVE + 1 {
+            ask("/api/state?t=abc123");
+        }
+        thread::sleep(Duration::from_millis(100));
+        let answer = ask("/?t=abc123");
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     }
 

@@ -1799,12 +1799,14 @@ function startReorder(e, pad, sound) {
     target = over;
     target?.classList.add("drag-over");
   };
-  const up = () => {
+  const up = (ev) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
     pad.style.opacity = "";
     target?.classList.remove("drag-over");
-    if (!dragging) return;
+    // Geste interrompu par Windows (tactile, autre fenêtre) : rien n'est rangé.
+    if (!dragging || ev.type === "pointercancel") return;
     // Le clic qui suit le relâchement ne doit pas jouer le son.
     reorder.justDropped = true;
     setTimeout(() => (reorder.justDropped = false), 0);
@@ -1826,6 +1828,7 @@ function startReorder(e, pad, sound) {
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 function flash(id) {
@@ -5522,9 +5525,16 @@ listen("magic-heard", ({ payload }) => toast(`🪄 « ${payload.word} » : ${pay
 listen("playing", (event) => {
   const before = new Set(playing.map((p) => p.id));
   playing = event.payload ?? [];
-  updatePlayhead(playing);
   playing.filter((p) => !before.has(p.id) && p.id !== PREVIEW_ID).forEach((p) => remember(p.id));
+  // Fenêtre cachée ou réduite (en jeu) : rien à redessiner 10 fois par seconde.
+  if (!document.hidden) showPlaying();
+});
+function showPlaying() {
+  updatePlayhead(playing);
   renderPlaying();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) showPlaying();
 });
 // Analyse des anciens sons terminée en arrière-plan.
 listen("state-changed", async () => render(await invoke("get_state")));
