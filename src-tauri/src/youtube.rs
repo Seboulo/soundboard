@@ -1238,7 +1238,6 @@ mod tests {
             let d: f64 = info.lines().find_map(|l| l.strip_prefix("duration=")).unwrap().parse().unwrap();
             assert!((d - if sound.is_some() { 8.0 } else { 6.0 }).abs() < 0.3, "{d}");
         }
-        // Début après la fin : erreur claire, pas de fichier vide.
         // Passages enlevés au milieu : 6 s moins 1,5 s et 0,5 s, son compris ;
         // le son recollé ne se décale pas (même durée que l'image).
         normalize_clip(ff, &src, None, 1.0, 6.0, true, &[(1.0, 2.5), (4.0, 4.5)], &out).unwrap();
@@ -1255,6 +1254,7 @@ mod tests {
         run_ffmpeg(ff, phone_args(&src, None, (1.0, 6.0), &[(1.0, 2.5)], None, 1.0, &phone), &phone).unwrap();
         let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).output().unwrap();
         assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: 00:00:04.5"), "{}", String::from_utf8_lossy(&probe.stderr));
+        // Début après la fin : erreur claire, pas de fichier vide.
         assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &[], &out).is_err());
         assert!(!out.exists());
         let _ = fs::remove_dir_all(&dir);

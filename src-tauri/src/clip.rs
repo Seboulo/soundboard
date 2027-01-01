@@ -2183,7 +2183,7 @@ pub fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), Strin
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let media = dir.join("essai-extrait.png");
     fs::write(&media, TRY_IMAGE).map_err(|e| e.to_string())?;
-    close(&app);
+    // L'extrait d'un pote en cours n'est pas perdu : il repasse après l'essai.
     let show = ClipShow {
         from: "Essai".into(),
         title: String::new(),

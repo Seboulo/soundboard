@@ -3630,8 +3630,9 @@ fn write_pack(dest: &Path, sounds: &[Sound]) -> Result<usize, String> {
 }
 
 /// Lit un pack et range ses sons. Les raccourcis déjà pris sont ignorés.
-/// Sons ajoutés, erreurs, empreintes de tous les sons du pack.
-type PackRead = (Vec<Sound>, Vec<String>, Vec<String>);
+/// Sons ajoutés, erreurs, empreintes de tous les sons du pack, nombre de sons
+/// pas remis en double.
+type PackRead = (Vec<Sound>, Vec<String>, Vec<String>, usize);
 
 /// `skip` : sons déjà présents (empreintes), pas réimportés. Renvoie aussi
 /// les empreintes de tous les sons du pack.
@@ -3673,6 +3674,8 @@ fn read_pack(
     let mut added = Vec::new();
     let mut errors = Vec::new();
     let mut keys = Vec::new();
+    let mut skipped = 0;
+    let mut seen = std::collections::HashSet::new();
     let mut total = 0u64;
     for (i, p) in pack.sounds.into_iter().enumerate() {
         let ext = Path::new(&p.file)
@@ -3701,9 +3704,12 @@ fn read_pack(
         };
         let key = share::key_of(&data);
         // Déjà sur le PC, ou deux fois dans ce pack : pas de son en double.
-        let twice = keys.contains(&key);
+        // Le même fichier sous un autre nom ou avec une autre découpe est un
+        // autre son : il reste.
+        let same = serde_json::json!([key, p.name, p.start_ms, p.end_ms, p.cuts, p.fx]).to_string();
         keys.push(key.clone());
-        if skip.contains(&key) || twice {
+        if skip.contains(&key) || !seen.insert(same) {
+            skipped += 1;
             continue;
         }
         total += data.len() as u64;
@@ -3737,7 +3743,7 @@ fn read_pack(
             Err(e) => errors.push(format!("{} : {e}", p.name)),
         }
     }
-    Ok((added, errors, keys))
+    Ok((added, errors, keys, skipped))
 }
 
 /// Raccourci sans Ctrl, Alt ni Win sur une touche d'écriture : il bloquerait
@@ -3836,22 +3842,21 @@ async fn import_pack(app: AppHandle, path: Option<String>) -> Result<Option<Impo
     let config = state.config.lock_ok().clone();
     let sounds_dir = state.sounds_dir.clone();
     // Le même pack ouvert deux fois ne met pas tous ses sons en double.
-    let have: std::collections::HashSet<String> = config.sounds.iter().filter_map(|s| s.pack_key.clone()).collect();
-    let (added, errors, mut skipped) = tauri::async_runtime::spawn_blocking(move || {
-        let (added, errors, keys) = read_pack(&src, &config, &sounds_dir, &have)?;
-        let mut seen = std::collections::HashSet::new();
-        let skipped = keys.iter().filter(|k| have.contains(*k) || !seen.insert(*k)).count();
-        Ok::<_, String>((added, errors, skipped))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    // Un son dont le fichier a disparu ne compte pas : le pack le ramène.
+    let have: std::collections::HashSet<String> =
+        config.sounds.iter().filter(|s| s.path.exists()).filter_map(|s| s.pack_key.clone()).collect();
+    let known: std::collections::HashSet<String> = config.sounds.iter().map(|s| s.id.clone()).collect();
+    let (added, errors, _, mut skipped) =
+        tauri::async_runtime::spawn_blocking(move || read_pack(&src, &config, &sounds_dir, &have))
+            .await
+            .map_err(|e| e.to_string())??;
     let count = {
         let mut config = state.config.lock_ok();
         // Deux imports du même pack en même temps (double-clic) : le second
         // n'ajoute rien.
         let (added, late): (Vec<Sound>, Vec<Sound>) = added
             .into_iter()
-            .partition(|s| !config.sounds.iter().any(|c| c.pack_key.is_some() && c.pack_key == s.pack_key));
+            .partition(|s| !config.sounds.iter().any(|c| !known.contains(&c.id) && c.pack_key.is_some() && c.pack_key == s.pack_key));
         for s in &late {
             let _ = fs::remove_file(&s.path);
         }
@@ -4350,8 +4355,6 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    /// Un son envoyé deux fois par le téléphone (réponse perdue), ou déjà sur
-    /// le PC, n'est pas ajouté une deuxième fois. Les anciens réglages se lisent.
     #[test]
     fn edited_passage_stays_inside_the_sound() {
         use crate::{config, cuts, set_passage, sound_fx};
@@ -4367,6 +4370,8 @@ mod tests {
         assert!(s.segment_key().is_none());
     }
 
+    /// Un son envoyé deux fois par le téléphone (réponse perdue), ou déjà sur
+    /// le PC, n'est pas ajouté une deuxième fois. Les anciens réglages se lisent.
     #[test]
     fn phone_sounds_are_not_doubled() {
         let mut a: Sound = serde_json::from_value(serde_json::json!({"id": "a", "name": "a", "path": "a.mp3", "hotkey": null, "volume": 1.0, "color": "#fff", "pack_key": "k1"})).unwrap();
@@ -4417,18 +4422,18 @@ mod tests {
         zip.start_file("sounds/1.wav", opts).unwrap();
         zip.write_all(&wav).unwrap();
         zip.start_file("pack.json", opts).unwrap();
-        let json = r#"{"sounds":[{"name":"A","file":"sounds/0.wav"},{"name":"A bis","file":"sounds/1.wav"}]}"#;
+        let json = r#"{"sounds":[{"name":"A","file":"sounds/0.wav"},{"name":"A","file":"sounds/1.wav"},{"name":"A, la fin","file":"sounds/1.wav","start_ms":50}]}"#;
         zip.write_all(json.as_bytes()).unwrap();
         zip.finish().unwrap();
 
         let sounds_dir = dir.join("sounds");
         let config = Config::default();
-        let (added, errors, keys) = super::read_pack(&zip_path, &config, &sounds_dir, &Default::default()).unwrap();
+        let (added, errors, keys, skipped) = super::read_pack(&zip_path, &config, &sounds_dir, &Default::default()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!((added.len(), keys.len()), (1, 2));
+        assert_eq!((added.len(), keys.len(), skipped), (2, 3, 1));
         let have = added.iter().filter_map(|s| s.pack_key.clone()).collect();
-        let (again, _, _) = super::read_pack(&zip_path, &config, &sounds_dir, &have).unwrap();
-        assert!(again.is_empty());
+        let (again, _, _, skipped) = super::read_pack(&zip_path, &config, &sounds_dir, &have).unwrap();
+        assert_eq!((again.len(), skipped), (0, 3));
         let _ = fs::remove_dir_all(&dir);
     }
 

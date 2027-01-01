@@ -1,5 +1,17 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
-Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
+Au premier lancement, « Tout préparer » installe VB-Cable et règle ton micro pour Discord.
+
+Nouveautés de la 4.2.0 :
+- Appli Android, nouveau design : les mêmes couleurs que sur le PC, en Nuit ou en Jour, avec le temps qui reste sur chaque son. Installe la nouvelle version depuis l'appli (« Mettre à jour »).
+- Appli Android, éditeur : appui long sur un son pour le couper au doigt, régler son volume et ses effets, et l'écouter avant d'enregistrer. Pour une vidéo à envoyer, choisis le passage au doigt.
+- Tout préparer : un seul bouton installe VB-Cable et règle ton micro pour Discord. S'il faut redémarrer, l'appli se rouvre toute seule et finit.
+- Envoyer : « Enlever un passage » retire un morceau au milieu d'une vidéo. Tes potes la reçoivent déjà recollée.
+- Extraits reçus : choisis leur place et leur taille sur ton écran (Réglages > Potes), avec « Essayer » pour voir tout de suite.
+- Images des sons : la recherche automatique vise bien plus juste. Clic droit > « Changer d'image… » en propose neuf, et l'image du son en cours s'affiche en bas à gauche.
+- Onglets à gauche, si tu préfères : Réglages > Général > « Onglets dans une barre à gauche ». Tu règles sa largeur à la souris.
+- Packs : ouvrir deux fois le même pack ne met plus les sons en double. Ceux que tu as déjà s'enlèvent avec « ⋯ » en bas > « Enlever les sons en double ».
+- Invitation au salon : elle mène tes potes vers une vraie page de téléchargement, qui explique tout.
+- Nouveau logo : le pad allumé.
 
 Nouveautés de la 4.1.0 :
 - Partager une appli : la musique arrive enfin à un bon niveau. « Niveau automatique » la remonte toute seule, même si Spotify est bas dans ton casque, et le curseur va maintenant jusqu'à 200 %.
