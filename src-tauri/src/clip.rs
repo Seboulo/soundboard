@@ -2176,8 +2176,10 @@ const TRY_IMAGE: &[u8] = include_bytes!("../assets/essai-extrait.png");
 /// « Essayer » : une carte d'essai s'affiche à la place et à la taille
 /// choisies (pas encore enregistrées), comme un extrait de pote.
 /// (Le nom « Essai » avec `preview` dit à la fenêtre que c'est l'essai.)
+/// `async` obligatoire : sous Windows, créer une fenêtre depuis une commande
+/// ordinaire bloque toute l'appli (la carte ne s'affichait jamais).
 #[tauri::command]
-pub fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
+pub async fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
     let state = app.state::<AppState>();
     let dir = clips_dir(&state).join("envoi");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2356,6 +2358,23 @@ mod tests {
         assert!(pasted_ext("mp4", b"\0\0\0 ftypisom").is_err());
         assert!(pasted_ext("png", b"MZ\x90\0 pas une image").is_err());
         assert!(pasted_ext("webp", b"RIFF").is_err());
+    }
+
+    /// Sous Windows, une fenêtre créée depuis une commande qui n'est pas
+    /// `async` bloque l'appli : ça ne se voit pas dans les essais sous Linux.
+    #[test]
+    fn commands_that_open_the_clip_window_are_async() {
+        let code = include_str!("clip.rs").replace("\r\n", "\n");
+        let code = code.split("\nmod tests {").next().unwrap();
+        let mut seen = 0;
+        for part in code.split("#[tauri::command]\n").skip(1) {
+            let body = part.split("\n}\n").next().unwrap();
+            if ["show_window(", "show_now(", "advance("].iter().any(|f| body.contains(f)) {
+                seen += 1;
+                assert!(body.starts_with("pub async fn"), "{}", body.lines().next().unwrap());
+            }
+        }
+        assert!(seen >= 3, "{seen}");
     }
 
     #[test]
