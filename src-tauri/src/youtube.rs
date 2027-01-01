@@ -255,18 +255,36 @@ const NORMALIZE_LONG_SIDE: u32 = 854;
 /// à-coup : H.264 (couleurs yuv420p) + AAC dans un MP4, une image clé par
 /// seconde, index au début du fichier (`+faststart`), 480p et 30 images/s au
 /// plus, débit plafonné (30 s font 5 Mo au plus, souvent bien moins). Le passage choisi est coupé ici :
-/// chez le pote, la vidéo commence à 0, sans saut à faire.
-pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
-    clean_args(video, audio, start_s.max(0.0), dur_s.clamp(0.5, 30.0), with_sound, out)
+/// chez le pote, la vidéo commence à 0, sans saut à faire. `cuts` : passages
+/// enlevés au milieu (secondes depuis le début du passage), recollés ici.
+pub fn normalize_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, cuts: &[(f64, f64)], out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, audio, start_s.max(0.0), dur_s.clamp(0.5, 30.0), with_sound, cuts, None, out)
 }
 
 /// Vidéo filmée avec le téléphone, trop lourde pour le salon : mêmes réglages,
 /// ses 80 premières secondes (13 Mo au plus). Le passage se choisit ensuite.
 pub fn shrink_video_args(video: &Path, out: &Path) -> Vec<std::ffi::OsString> {
-    clean_args(video, None, 0.0, 80.0, true, out)
+    clean_args(video, None, 0.0, 80.0, true, &[], None, out)
 }
 
-fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Vec<std::ffi::OsString> {
+/// Filtres qui enlèvent des passages (secondes depuis le début du passage)
+/// et recollent le reste : les images et le son d'après avancent d'autant.
+/// `None` : rien à enlever.
+fn cut_filters(cuts: &[(f64, f64)]) -> Option<(String, String)> {
+    let cuts: Vec<_> = cuts.iter().filter(|(a, b)| b > a).collect();
+    if cuts.is_empty() {
+        return None;
+    }
+    let inside = cuts.iter().map(|(a, b)| format!("between(t,{a:.3},{b:.3})")).collect::<Vec<_>>().join("+");
+    let shift = cuts.iter().map(|(a, b)| format!("gte(T,{b:.3})*{:.3}", b - a)).collect::<Vec<_>>().join("+");
+    let keep = format!("select='not({inside})',setpts='PTS-({shift})/TB'");
+    // Le son par tranches de 10 ms : la coupure tombe au bon endroit.
+    let akeep = format!("asetnsamples=n=480:p=0,aselect='not({inside})',asetpts='PTS-({shift})/TB'");
+    Some((keep, akeep))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, cuts: &[(f64, f64)], extra_af: Option<String>, out: &Path) -> Vec<std::ffi::OsString> {
     let n = NORMALIZE_LONG_SIDE;
     let start = format!("{start_s:.3}");
     let dur = format!("{dur_s:.3}");
@@ -284,6 +302,12 @@ fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with
         a.push(s.into());
     }
     let scale = format!("scale=w='if(gt(iw\\,ih)\\,trunc(min({n}\\,iw)/2)*2\\,-2)':h='if(gt(iw\\,ih)\\,-2\\,trunc(min({n}\\,ih)/2)*2)'");
+    let cut = cut_filters(cuts);
+    let vf = match &cut {
+        Some((keep, _)) => format!("{keep},{scale}"),
+        None => scale,
+    };
+    let af = [cut.map(|(_, a)| a), extra_af].into_iter().flatten().collect::<Vec<_>>().join(",");
     let mut push = |x: &str| a.push(x.into());
     push("-map");
     push("0:v:0");
@@ -292,7 +316,7 @@ fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with
         push(if sidecar.is_some() { "1:a:0" } else { "0:a:0?" });
     }
     for x in [
-        "-c:v", "libx264", "-preset", "faster", "-crf", "26", "-maxrate", "1200k", "-bufsize", "2400k", "-pix_fmt", "yuv420p", "-vf", &scale,
+        "-c:v", "libx264", "-preset", "faster", "-crf", "26", "-maxrate", "1200k", "-bufsize", "2400k", "-pix_fmt", "yuv420p", "-vf", &vf,
         "-fpsmax", "30", "-force_key_frames", "expr:gte(t,n_forced*1)",
     ] {
         push(x);
@@ -300,6 +324,10 @@ fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with
     if with_sound {
         for x in ["-c:a", "aac", "-b:a", "96k", "-ac", "2"] {
             push(x);
+        }
+        if !af.is_empty() {
+            push("-af");
+            push(&af);
         }
     } else {
         push("-an");
@@ -313,8 +341,9 @@ fn clean_args(video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with
 
 /// Convertit le passage d'une vidéo en extrait « propre » (voir
 /// `normalize_args`) dans `out`.
-pub fn normalize_clip(ffmpeg_dir: &Path, video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, out: &Path) -> Result<(), String> {
-    run_ffmpeg(ffmpeg_dir, normalize_args(video, audio, start_s, dur_s, with_sound, out), out)
+#[allow(clippy::too_many_arguments)]
+pub fn normalize_clip(ffmpeg_dir: &Path, video: &Path, audio: Option<&Path>, start_s: f64, dur_s: f64, with_sound: bool, cuts: &[(f64, f64)], out: &Path) -> Result<(), String> {
+    run_ffmpeg(ffmpeg_dir, normalize_args(video, audio, start_s, dur_s, with_sound, cuts, out), out)
 }
 
 /// Son d'un extrait lu par un téléphone : au niveau `lufs` (None : celui
@@ -326,13 +355,8 @@ fn phone_level(lufs: Option<f32>, volume: f32) -> String {
 }
 
 /// Comme `normalize_args`, pour un téléphone. `passage` : début et durée (s).
-pub fn phone_args(video: &Path, audio: Option<&Path>, passage: (f64, f64), lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
-    let mut a = normalize_args(video, audio, passage.0, passage.1, true, out);
-    let out = a.pop().expect("le fichier à écrire");
-    a.push("-af".into());
-    a.push(phone_level(lufs, volume).into());
-    a.push(out);
-    a
+pub fn phone_args(video: &Path, audio: Option<&Path>, passage: (f64, f64), cuts: &[(f64, f64)], lufs: Option<f32>, volume: f32, out: &Path) -> Vec<std::ffi::OsString> {
+    clean_args(video, audio, passage.0.max(0.0), passage.1.clamp(0.5, 30.0), true, cuts, Some(phone_level(lufs, volume)), out)
 }
 
 /// Une photo ou un GIF en vidéo, pour un téléphone : jusqu'au bout de son son
@@ -1172,7 +1196,7 @@ mod tests {
             .unwrap();
         assert!(ok.success());
         let out = dir.join("pret.mp4");
-        normalize_clip(ff, &src, None, 2.0, 4.0, true, &out).unwrap();
+        normalize_clip(ff, &src, None, 2.0, 4.0, true, &[], &out).unwrap();
         let probe = Command::new(ff.join("ffprobe"))
             .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,pix_fmt,avg_frame_rate:format=duration", "-of", "default=nw=1"])
             .arg(&out)
@@ -1187,7 +1211,7 @@ mod tests {
         assert!((d - 4.0).abs() < 0.2, "{d}");
         // Pour le téléphone : même passage, au niveau demandé (sinus à -18 dB).
         let phone = dir.join("telephone");
-        run_ffmpeg(ff, phone_args(&src, None, (2.0, 4.0), Some(-16.0), 0.5, &phone), &phone).unwrap();
+        run_ffmpeg(ff, phone_args(&src, None, (2.0, 4.0), &[], Some(-16.0), 0.5, &phone), &phone).unwrap();
         let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).args(["-af", "ebur128", "-f", "null", "-"]).output().unwrap();
         let log = String::from_utf8_lossy(&probe.stderr).to_string();
         let lufs: f64 = log.rsplit("I:").next().and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
@@ -1215,7 +1239,23 @@ mod tests {
             assert!((d - if sound.is_some() { 8.0 } else { 6.0 }).abs() < 0.3, "{d}");
         }
         // Début après la fin : erreur claire, pas de fichier vide.
-        assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &out).is_err());
+        // Passages enlevés au milieu : 6 s moins 1,5 s et 0,5 s, son compris ;
+        // le son recollé ne se décale pas (même durée que l'image).
+        normalize_clip(ff, &src, None, 1.0, 6.0, true, &[(1.0, 2.5), (4.0, 4.5)], &out).unwrap();
+        let probe = Command::new(ff.join("ffprobe"))
+            .args(["-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "default=nw=1"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let info = String::from_utf8_lossy(&probe.stdout).to_string();
+        let durs: Vec<f64> = info.lines().filter_map(|l| l.strip_prefix("duration=")?.parse().ok()).collect();
+        assert_eq!(durs.len(), 2, "{info}");
+        assert!(durs.iter().all(|d| (d - 4.0).abs() < 0.15), "{info}");
+        // Pour le téléphone aussi.
+        run_ffmpeg(ff, phone_args(&src, None, (1.0, 6.0), &[(1.0, 2.5)], None, 1.0, &phone), &phone).unwrap();
+        let probe = Command::new(bin).args(["-nostats", "-i"]).arg(&phone).output().unwrap();
+        assert!(String::from_utf8_lossy(&probe.stderr).contains("Duration: 00:00:04.5"), "{}", String::from_utf8_lossy(&probe.stderr));
+        assert!(normalize_clip(ff, &src, None, 20.0, 4.0, true, &[], &out).is_err());
         assert!(!out.exists());
         let _ = fs::remove_dir_all(&dir);
     }

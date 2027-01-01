@@ -3028,7 +3028,7 @@ const FEATURES = [
   ["Avec tes potes", [
     ["Salon entre potes", "Le même code pour tout le monde. « Copier l'invitation » donne un message à coller dans Discord.", SEE, seeSetting("friends")],
     ["Jouer un son chez un pote", "Le bouton du salon, dans la barre du bas, choisit chez qui tes sons sont joués."],
-    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier.", OPEN, leaveSettings(() => openClipDialog())],
+    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier. Pour une vidéo, choisis le passage, et enlève un morceau au milieu si tu veux.", OPEN, leaveSettings(() => openClipDialog())],
     ["Donner un son à un pote", "Clic droit sur le son, « Partager à un pote… » : il l'ajoute en un clic."],
     ["Exporter un pack", "Les sons de l'onglet dans un .zip : « ⋯ » à droite des onglets, « Exporter »."],
     ["Partager un onglet par lien", "Tes potes reçoivent tes nouveaux sons tout seuls. Ouvre l'onglet, puis « ⋯ » à droite des onglets.", SEE, seeSetting("friends", "Onglets que je partage")],
@@ -6082,8 +6082,9 @@ function setClipSource(source) {
 }
 dlgClip.querySelectorAll("#clip-source [data-source]").forEach((b) => b.addEventListener("click", () => setClipSource(b.dataset.source)));
 
-function showClipMedia(picked, startS = 0) {
+function showClipMedia(picked, startS = 0, cuts = []) {
   stopClipListen();
+  setClipCuts(cuts);
   clipMedia = picked;
   const src = fileSrc(picked.path);
   if (picked.kind === "video") {
@@ -6241,7 +6242,7 @@ function clipTile(r, caption) {
       e.preventDefault();
       e.stopPropagation();
       showCtxMenu([
-        ctxItem("volume", "En faire un son", () => clipToSound({ media: r.path, startS: r.start_s || 0, endS: r.end_s ?? 0, name: r.title || "" })),
+        ctxItem("volume", "En faire un son", () => clipToSound({ media: r.path, startS: r.start_s || 0, endS: r.end_s ?? 0, cuts: r.cuts ?? [], name: r.title || "" })),
         ctxItem("pencil", "Ouvrir pour l'ajuster", () => b.click()),
       ], e.clientX, e.clientY);
     });
@@ -6252,7 +6253,7 @@ function clipTile(r, caption) {
     formClip.title.value = r.title || "";
     formClip.cvol.value = String(r.volume ?? 1);
     if (r.kind === "image") formClip.sound.value = r.sound_id || "";
-    showClipMedia({ path: r.path, kind: r.kind }, r.start_s || 0);
+    showClipMedia({ path: r.path, kind: r.kind }, r.start_s || 0, r.cuts);
   });
   return b;
 }
@@ -6306,6 +6307,7 @@ function clipCard(r, caption, quick = false) {
         endS: video ? r.end_s ?? null : null,
         volume: video ? r.volume ?? 1 : null,
         style: r.title ? r.style || "" : "",
+        cuts: video ? r.cuts ?? [] : [],
       });
     });
     card.append(go);
@@ -6344,8 +6346,11 @@ async function renderClipHistory() {
 }
 $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
   if (!clipMedia) return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   stopClipListen();
   const video = clipMedia.kind === "video";
+  if (cuts.length) setSendStatus("Préparation de l'aperçu…", "busy");
   invoke("clip_preview", {
     media: clipMedia.path,
     soundId: video ? null : formClip.sound.value || null,
@@ -6354,7 +6359,8 @@ $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
     endS: video ? Number(formClip.end.value) || null : null,
     volume: video ? Number(formClip.cvol.value) : null,
     style: clipStyle(),
-  }).catch((err) => toast(String(err), true));
+    cuts,
+  }).catch((err) => toast(String(err), true)).finally(() => cuts.length && setSendStatus(""));
 });
 $("#btn-clip").addEventListener("click", () => openClipDialog());
 // Image collée : rangée par l'appli, puis prête à envoyer. Une grosse capture
@@ -6764,8 +6770,9 @@ const tlBox = $(".clip-range", dlgClip);
 const tlCanvas = $(".tl-canvas", dlgClip);
 const tlHead = $(".tl-head", dlgClip);
 // dur : durée de la vidéo ; view : partie montrée par la barre (zoom) ;
-// loop : la lecture tourne sur le passage ; audioEnd : fin du son demandé.
-const tl = { dur: 0, view: [0, CLIP_MAX_S], peaks: [], zoom: "all", loop: true, audioEnd: 0, audioSeq: 0 };
+// loop : la lecture tourne sur le passage ; audioEnd : fin du son demandé ;
+// cuts : passages enlevés au milieu ({ from, to }, en secondes dans la vidéo).
+const tl = { dur: 0, view: [0, CLIP_MAX_S], peaks: [], zoom: "all", loop: true, audioEnd: 0, audioSeq: 0, cuts: [], cutDrag: null };
 const r1 = (x) => Math.round(x * 10) / 10;
 const trimA = () => Number(formClip.start.value);
 const trimB = () => Number(formClip.end.value);
@@ -6779,6 +6786,118 @@ function tlT(x) {
   const [v0, v1] = tl.view;
   const t = v0 + ((x - TL_THUMB / 2) / Math.max(1, tlBox.clientWidth - TL_THUMB)) * (v1 - v0);
   return Math.min(tl.dur || v1, Math.max(0, t));
+}
+// ---- Passages enlevés au milieu (facultatif) ----
+const CUT_MIN_S = 0.1;
+const KEPT_MIN_S = 0.5;
+/** Passages enlevés qui comptent : rangés, dans le passage, fusionnés. */
+function cutsIn(a, b, cuts = tl.cuts) {
+  const out = [];
+  const inside = cuts.map((c) => ({ from: Math.max(a, c.from), to: Math.min(b, c.to) })).filter((c) => c.to - c.from >= 0.02);
+  for (const c of inside.sort((x, y) => x.from - y.from)) {
+    const last = out[out.length - 1];
+    if (last && c.from <= last.to) last.to = Math.max(last.to, c.to);
+    else out.push(c);
+  }
+  return out;
+}
+function keptS() {
+  const a = trimA(), b = trimB();
+  return b - a - cutsIn(a, b).reduce((t, c) => t + c.to - c.from, 0);
+}
+const cutsMs = () => cutsIn(trimA(), trimB()).map((c) => ({ from_ms: Math.round(c.from * 1000), to_ms: Math.round(c.to * 1000) }));
+/** Pour l'envoi, l'aperçu ou le son. `null` : il ne reste presque rien. */
+function clipCuts() {
+  if (clipMedia?.kind !== "video" || !tl.cuts.length) return [];
+  if (keptS() >= KEPT_MIN_S - 0.01) return cutsMs();
+  toast("Presque tout le passage est enlevé : remets un morceau d'abord", true);
+  return null;
+}
+function setClipCuts(cuts) {
+  tl.cuts = (Array.isArray(cuts) ? cuts : []).map((c) => ({ from: c.from_ms / 1000, to: c.to_ms / 1000 }));
+  tl.cutDrag = null;
+  renderCutChips();
+}
+/** Une pastille par passage enlevé : un clic le remet. */
+function renderCutChips() {
+  const box = $(".tl-cuts", dlgClip);
+  box.hidden = !tl.cuts.length;
+  box.replaceChildren(
+    ...tl.cuts.map((c) => {
+      const text = `${fmtS(c.from)} à ${fmtS(c.to)}`;
+      const b = el("button", { type: "button", title: "Remettre ce passage dans la vidéo" }, `✂ ${text}  ✕`);
+      b.setAttribute("aria-label", `Remettre le passage de ${text}`);
+      b.addEventListener("click", () => {
+        tl.cuts = tl.cuts.filter((x) => x !== c);
+        cutsChanged();
+      });
+      return b;
+    }),
+  );
+}
+function cutsChanged() {
+  renderCutChips();
+  trimUi();
+  if (tlPlaying) tlAudio();
+}
+/** Ce qu'on attrape en `x` (px) : un bord de passage enlevé, ou son milieu. */
+function cutAt(x) {
+  let best = null, dist = 8;
+  for (const c of tl.cuts) {
+    for (const side of ["from", "to"]) {
+      const d = Math.abs(tlX(c[side]) - x);
+      if (d <= dist) [best, dist] = [{ cut: c, side }, d];
+    }
+  }
+  if (best) return best;
+  const t = tlT(x);
+  const cut = tl.cuts.find((c) => t > c.from && t < c.to);
+  return cut ? { cut, side: "move", grab: t - cut.from } : null;
+}
+function moveCut(t) {
+  const { cut, side, grab } = tl.cutDrag;
+  const a = trimA(), b = trimB();
+  if (side === "from") cut.from = r1(Math.max(a, Math.min(t, cut.to - CUT_MIN_S)));
+  else if (side === "to") cut.to = r1(Math.min(b, Math.max(t, cut.from + CUT_MIN_S)));
+  else {
+    const len = cut.to - cut.from;
+    cut.from = r1(Math.max(a, Math.min(t - grab, b - len)));
+    cut.to = r1(cut.from + len);
+  }
+  // L'image montre l'endroit de la coupure.
+  clipVideo.currentTime = side === "to" ? cut.to : cut.from;
+  renderCutChips();
+  trimUi();
+}
+// Passage enlevé réglé : refusé s'il ne laisse presque rien ; deux passages
+// qui se touchent n'en font plus qu'un.
+function endCutDrag() {
+  const d = tl.cutDrag;
+  if (!d) return;
+  tl.cutDrag = null;
+  if (d.moved) {
+    if (keptS() < KEPT_MIN_S - 0.01) {
+      Object.assign(d.cut, d.before);
+      toast("Il faut garder au moins une demi-seconde de vidéo", true);
+    }
+    // On réécoute juste avant la coupure, pour juger le raccord.
+    clipVideo.currentTime = Math.max(trimA(), d.cut.from - 1.5);
+    tl.cuts = cutsIn(0, tl.dur);
+    cutsChanged();
+  }
+  if (d.playing) tlPlay();
+}
+/** Où reprendre si `t` tombe dans un passage enlevé. */
+function afterCut(t) {
+  const c = cutsIn(trimA(), trimB()).find((c) => t >= c.from - 0.01 && t < c.to - 0.02);
+  return c ? c.to : t;
+}
+/** Pendant la lecture du passage : l'image saute ce qui est enlevé. */
+function skipCut() {
+  if (!tlPlaying || !tl.loop || !tl.cuts.length || clipVideo.seeking) return;
+  const t = clipVideo.currentTime;
+  const next = afterCut(t);
+  if (next !== t) clipVideo.currentTime = next;
 }
 function tlHeadUi() {
   const t = clipVideo.currentTime || 0;
@@ -6824,7 +6943,7 @@ function tlDraw() {
       for (let i = i0; i < i1; i++) p = Math.max(p, tl.peaks[i] || 0);
       const bh = Math.max(2, p * (bottom - top - pad * 2 - 6));
       const tm = (t0 + t1) / 2;
-      ctx.fillStyle = tm >= a && tm <= b ? accent : v("--wave-off", muted);
+      ctx.fillStyle = tm >= a && tm <= b && !tl.cuts.some((c) => tm >= c.from && tm < c.to) ? accent : v("--wave-off", muted);
       ctx.beginPath();
       ctx.roundRect(x, mid - bh / 2, bw, bh, bw / 2);
       ctx.fill();
@@ -6865,6 +6984,36 @@ function tlDraw() {
       ctx.globalAlpha = 1;
     }
   }
+  // Passages enlevés : voile rouge et deux bords, comme dans l'éditeur de son.
+  const danger = v("--danger", "#d33");
+  for (const c of cutsIn(a, b)) {
+    const ca = tlX(c.from), cb = tlX(c.to);
+    if (cb < 0 || ca > w) continue;
+    ctx.fillStyle = danger;
+    ctx.globalAlpha = 0.14;
+    ctx.fillRect(ca, top + 3, cb - ca, bottom - top - 6);
+    ctx.globalAlpha = 1;
+    for (const cx of [ca, cb]) {
+      ctx.fillStyle = danger;
+      ctx.beginPath();
+      ctx.roundRect(cx - 1.5, top + 3, 3, bottom - top - 6, 1.5);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, mid, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(cx, mid, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (cb - ca > 46) {
+      ctx.fillStyle = danger;
+      ctx.font = '600 11px -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("enlevé", (ca + cb) / 2, top + 18);
+      ctx.textAlign = "start";
+    }
+  }
   // La règle : un trait et l'heure tous les « pas », choisis selon le zoom.
   const pxPerS = (w - TL_THUMB) / Math.max(0.001, v1 - v0);
   const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find((s) => s * pxPerS >= 56) || 3600;
@@ -6885,7 +7034,7 @@ function tlDraw() {
 }
 function trimUi() {
   const a = trimA(), b = trimB();
-  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${(b - a).toFixed(1).replace(".", ",")} s)`;
+  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${keptS().toFixed(1).replace(".", ",")} s${cutsIn(a, b).length ? " gardées" : ""})`;
   dlgClip.querySelectorAll("[data-zoom]").forEach((x) => x.classList.toggle("active", x.dataset.zoom === tl.zoom));
   dlgClip.querySelectorAll("[data-len]").forEach((x) => x.classList.toggle("active", Math.abs(b - a - Number(x.dataset.len)) < 0.05));
   tlDraw();
@@ -6971,7 +7120,7 @@ function tlAudio() {
   tl.audioEnd = endS;
   const seq = ++tl.audioSeq;
   clipListening = true;
-  invoke("clip_listen", { media: media.path, soundId: null, startS, endS, volume: Number(formClip.cvol.value), atS: Math.max(startS, t) }).then(
+  invoke("clip_listen", { media: media.path, soundId: null, startS, endS, volume: Number(formClip.cvol.value), atS: Math.max(startS, t), cuts: tl.loop ? cutsMs() : [] }).then(
     () => {
       // Mis en pause pendant que le son se préparait.
       if (!tlPlaying && seq === tl.audioSeq) invoke("stop_preview");
@@ -6988,6 +7137,8 @@ function tlPlay() {
   if (clipMedia?.kind !== "video") return;
   tlPlaying = true;
   if (clipVideo.ended || clipVideo.currentTime >= tl.dur - 0.05) clipVideo.currentTime = trimA();
+  const from = afterCut(clipVideo.currentTime);
+  if (from !== clipVideo.currentTime) clipVideo.currentTime = from < trimB() - 0.05 ? from : afterCut(trimA());
   clipVideo.play().catch(() => {});
   tlAudio();
   tlPlayUi();
@@ -7009,6 +7160,7 @@ tlPlayBtn.addEventListener("click", () => (tlPlaying ? tlPause() : tlPlay()));
 clipVideo.addEventListener("click", () => (tlPlaying ? tlPause() : tlPlay()));
 let tlRaf = 0;
 function tlTick() {
+  skipCut();
   tlHeadUi();
   tlRaf = clipVideo.paused ? 0 : requestAnimationFrame(tlTick);
 }
@@ -7024,7 +7176,7 @@ clipVideo.addEventListener("ended", () => {
   tlAudio();
 });
 clipVideo.addEventListener("timeupdate", () => {
-  if (clipMedia?.kind !== "video" || trimDrag) return;
+  if (clipMedia?.kind !== "video" || trimDrag || tl.cutDrag) return;
   tlHeadUi();
   if (!tlPlaying) return;
   const t = clipVideo.currentTime;
@@ -7103,10 +7255,45 @@ function loadClipWaveform(media) {
 tlBox.addEventListener("pointerdown", (e) => {
   if (e.target === formClip.start || e.target === formClip.end || e.button !== 0 || !tl.dur) return;
   tlBox.setPointerCapture(e.pointerId);
-  tlSeek(tlT(e.clientX - tlBox.getBoundingClientRect().left));
+  const x = e.clientX - tlBox.getBoundingClientRect().left;
+  const hit = cutAt(x);
+  if (!hit) return tlSeek(tlT(x));
+  tl.cutDrag = { ...hit, x, moved: false, before: { ...hit.cut }, playing: tlPlaying };
+  if (tlPlaying) tlPause();
+});
+tlBox.addEventListener("pointerup", endCutDrag);
+tlBox.addEventListener("pointercancel", endCutDrag);
+// Double-clic sur un passage enlevé : il revient.
+tlBox.addEventListener("dblclick", (e) => {
+  const hit = cutAt(e.clientX - tlBox.getBoundingClientRect().left);
+  if (!hit) return;
+  tl.cuts = tl.cuts.filter((c) => c !== hit.cut);
+  cutsChanged();
+});
+// « Enlever un passage » : posé là où on en est, sinon au milieu du passage.
+$('[data-action="clip-cut"]', dlgClip).addEventListener("click", () => {
+  if (!tl.dur) return;
+  const a = trimA(), b = trimB(), t = clipVideo.currentTime, kept = keptS();
+  const len = r1(Math.min(3, Math.max(0.3, kept * 0.2)));
+  if (kept - len < KEPT_MIN_S) return toast("Le passage est trop court pour en enlever un morceau", true);
+  const fits = (from) => from >= a && from + len <= b + 0.001 && !tl.cuts.some((c) => from < c.to && from + len > c.from);
+  // Libre à cet endroit, sinon au milieu, sinon la première place qui reste.
+  const from = [t > a + 0.1 ? t : -1, (a + b - len) / 2, a, ...tl.cuts.map((c) => c.to + 0.2)].map(r1).find(fits);
+  if (from == null || tl.cuts.length >= 32) return toast("Plus de place ici : agrandis plutôt un passage déjà enlevé", true);
+  tl.cuts.push({ from, to: r1(from + len) });
+  tl.cuts.sort((x, y) => x.from - y.from);
+  cutsChanged();
 });
 tlBox.addEventListener("pointermove", (e) => {
   const x = e.clientX - tlBox.getBoundingClientRect().left;
+  if (tl.cutDrag) {
+    // Un simple clic ne déplace rien.
+    if (!tl.cutDrag.moved && Math.abs(x - tl.cutDrag.x) < 3) return;
+    tl.cutDrag.moved = true;
+    return moveCut(tlT(x));
+  }
+  const over = e.buttons ? null : cutAt(x);
+  tlBox.style.cursor = over ? (over.side === "move" ? "grab" : "ew-resize") : "";
   if (e.buttons) {
     if (tlBox.hasPointerCapture(e.pointerId)) tlSeek(tlT(x));
     return;
@@ -7169,6 +7356,8 @@ function setSendStatus(text, kind = "") {
 }
 sendBtn.addEventListener("click", () => {
   if (!clipMedia) return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   sendClip({
     media: clipMedia.path,
     soundId: clipMedia.kind === "image" ? formClip.sound.value || null : null,
@@ -7177,6 +7366,7 @@ sendBtn.addEventListener("click", () => {
     endS: clipMedia.kind === "video" ? Number(formClip.end.value) || null : null,
     volume: clipMedia.kind === "video" ? Number(formClip.cvol.value) : null,
     style: formClip.title.value.trim() ? clipStyle() : "",
+    cuts,
   });
 });
 // Le son d'un passage de vidéo devient un son de la soundboard (rangé dans
@@ -7184,13 +7374,13 @@ sendBtn.addEventListener("click", () => {
 // ou l'ajuster. Un passage déjà transformé n'est pas refait sans le dire.
 const toSoundBtn = $('[data-action="to-sound"]', dlgClip);
 let toSoundBusy = false;
-async function clipToSound({ media, startS, endS, name }) {
+async function clipToSound({ media, startS, endS, name, cuts = [] }) {
   if (toSoundBusy) return toast("Un son est déjà en train d'être récupéré, patiente un instant", true);
   toSoundBusy = true;
   toSoundBtn.disabled = true;
   toSoundBtn.textContent = "Récupération du son…";
   setSendStatus("Récupération du son de la vidéo…", "busy");
-  const args = { media, startS, endS, name, category: tabCategory() };
+  const args = { media, startS, endS, name, category: tabCategory(), cuts };
   try {
     let res = await invoke("clip_to_sound", { ...args, force: false });
     if (res.existed) {
@@ -7220,7 +7410,10 @@ async function clipToSound({ media, startS, endS, name }) {
 }
 toSoundBtn.addEventListener("click", () => {
   if (clipMedia?.kind !== "video") return;
+  const cuts = clipCuts();
+  if (!cuts) return;
   clipToSound({
+    cuts,
     media: clipMedia.path,
     startS: Number(formClip.start.value) || 0,
     endS: Number(formClip.end.value) || 0,

@@ -8,6 +8,7 @@
 //! afficher direct.
 
 use super::*;
+use crate::cuts::Cut;
 use crate::room::Msg;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -97,6 +98,9 @@ pub struct Recent {
     /// « Mes extraits » : l'extrait de l'historique dont il vient.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Vidéo : passages enlevés au milieu (ms dans la vidéo).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Cut>,
 }
 
 /// Vidéo reçue par son lien : l'appli la télécharge elle-même.
@@ -237,7 +241,7 @@ fn clips_for_phone(kept: Vec<Recent>, mut history: Vec<Recent>, settings: impl F
         .filter_map(|(kept, clip)| {
             let name = Path::new(&clip.path).file_name()?.to_string_lossy().into_owned();
             let id = crate::share::key_of(name.as_bytes());
-            let key = serde_json::json!([clip.start_s, clip.end_s, clip.volume, settings(&clip)]);
+            let key = serde_json::json!([clip.start_s, clip.end_s, clip.volume, clip.cuts, settings(&clip)]);
             seen.insert(name).then(|| PhoneClip { id, version: crate::share::key_of(key.to_string().as_bytes()), kept, clip })
         })
         .collect()
@@ -309,7 +313,8 @@ fn phone_args(state: &AppState, clip: &Recent, dir: &Path) -> Result<Vec<std::ff
     if clip.kind != "image" {
         let side = video_sound(media.parent().unwrap_or(Path::new("")), media);
         let side = (side != media).then_some(side.as_path());
-        return Ok(youtube::phone_args(media, side, passage, lufs, volume, &out));
+        let cuts = rel_cuts(&clip.cuts, start_ms, end_ms);
+        return Ok(youtube::phone_args(media, side, passage, &cuts, lufs, volume, &out));
     }
     // Photo ou GIF : le son d'un pad, celui reçu avec, ou rien.
     let pad = clip.sound_id.as_deref().and_then(|id| find_sound(state, id).ok());
@@ -854,6 +859,22 @@ fn video_end(start_ms: u64, end_s: Option<f64>) -> Option<u64> {
     (end_ms > start_ms).then(|| end_ms.min(start_ms + 30_000))
 }
 
+/// Passages enlevés d'une vidéo, rangés et gardés dans le passage envoyé.
+fn video_cuts(cuts: Option<Vec<Cut>>, start_ms: u64, end_ms: Option<u64>) -> Vec<Cut> {
+    crate::cuts::clean(cuts.unwrap_or_default(), start_ms, end_ms.unwrap_or(start_ms + 30_000))
+}
+
+/// Les mêmes passages, en secondes depuis le début du passage (pour ffmpeg).
+fn rel_cuts(cuts: &[Cut], start_ms: u64, end_ms: Option<u64>) -> Vec<(f64, f64)> {
+    video_cuts(Some(cuts.to_vec()), start_ms, end_ms)
+        .iter()
+        .map(|c| ((c.from_ms - start_ms) as f64 / 1000.0, (c.to_ms - start_ms) as f64 / 1000.0))
+        .collect()
+}
+
+/// Message quand ffmpeg manque pour recoller une vidéo coupée.
+const NEED_FFMPEG_FOR_CUTS: &str = "pour enlever un passage de la vidéo, l'appli installe son outil vidéo : réessaie dans une minute";
+
 /// Le son d'une vidéo prête à l'envoi : à part (« <nom>-son.m4a ») ou dans la vidéo.
 pub(crate) fn video_sound(dir: &Path, media: &Path) -> PathBuf {
     let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
@@ -871,6 +892,7 @@ pub async fn clip_listen(
     end_s: Option<f64>,
     volume: Option<f32>,
     at_s: Option<f64>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let media = sendable(&state, &media)?;
@@ -883,7 +905,8 @@ pub async fn clip_listen(
         }
         None if kind_of(&ext) == Some("video") => {
             let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
-            (video_sound(&dir, &media), start_ms, video_end(start_ms, end_s), volume.unwrap_or(1.0), Vec::new())
+            let end_ms = video_end(start_ms, end_s);
+            (video_sound(&dir, &media), start_ms, end_ms, volume.unwrap_or(1.0), video_cuts(cuts, start_ms, end_ms))
         }
         None => return Err("pas de son à écouter".into()),
     };
@@ -898,7 +921,8 @@ const READY_KEEP: usize = 10;
 /// `youtube::normalize_clip`). `None` : ffmpeg pas encore là (installé en
 /// arrière-plan pour les prochains envois), conversion ratée ou trop
 /// lourde : la vidéo part alors telle quelle, comme avant.
-async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Option<f64>, end_s: Option<f64>, with_sound: bool) -> Option<PathBuf> {
+/// `cuts` : passages enlevés au milieu (ms dans la vidéo), recollés ici.
+async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Option<f64>, end_s: Option<f64>, with_sound: bool, cuts: &[Cut]) -> Option<PathBuf> {
     let state = app.state::<AppState>();
     let data_dir = state.data_dir();
     let tools = data_dir.join("tools");
@@ -914,17 +938,19 @@ async fn prepare_video(app: &AppHandle, dir: &Path, media: &Path, start_s: Optio
     let start_ms = if with_sound { (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64 } else { 0 };
     let end_ms = if with_sound { video_end(start_ms, end_s) } else { None };
     let dur_ms = end_ms.map(|e| e - start_ms).unwrap_or(30_000);
+    let rel = if with_sound { rel_cuts(cuts, start_ms, end_ms) } else { Vec::new() };
     let side = video_sound(dir, media);
     let side = (side != media).then_some(side);
     let ready_dir = clips_dir(&state).join("pret");
     fs::create_dir_all(&ready_dir).ok()?;
     let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("video");
-    let out = ready_dir.join(format!("{stem}-{start_ms}-{dur_ms}{}.mp4", if with_sound { "" } else { "-muet" }));
+    let cut_tag = if rel.is_empty() { String::new() } else { format!("-c{:x}", crate::cuts::fingerprint(&video_cuts(Some(cuts.to_vec()), start_ms, end_ms))) };
+    let out = ready_dir.join(format!("{stem}-{start_ms}-{dur_ms}{cut_tag}{}.mp4", if with_sound { "" } else { "-muet" }));
     if !out.exists() {
         let (media, out2) = (media.to_path_buf(), out.clone());
         let t = Instant::now();
         let res = tauri::async_runtime::spawn_blocking(move || {
-            youtube::normalize_clip(&ff, &media, side.as_deref(), start_ms as f64 / 1000.0, dur_ms as f64 / 1000.0, with_sound, &out2)
+            youtube::normalize_clip(&ff, &media, side.as_deref(), start_ms as f64 / 1000.0, dur_ms as f64 / 1000.0, with_sound, &rel, &out2)
         })
         .await
         .map_err(|e| e.to_string())
@@ -1142,6 +1168,7 @@ pub async fn send_clip(
     end_s: Option<f64>,
     volume: Option<f32>,
     style: Option<String>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
     let style = text_style(style.as_deref().unwrap_or(""));
@@ -1150,6 +1177,13 @@ pub async fn send_clip(
     let dir = clips_dir(&state).join("envoi");
     let media_ext = media.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     kind_of(&media_ext).ok_or("format non pris en charge")?;
+    // Passages enlevés au milieu d'une vidéo : elle part recollée, en fichier.
+    let cuts = if kind_of(&media_ext) == Some("video") {
+        let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
+        video_cuts(cuts, start_ms, video_end(start_ms, end_s))
+    } else {
+        Vec::new()
+    };
     let path_key = media.to_string_lossy().into_owned();
     // Par lien seulement si tous ceux qui reçoivent ont une appli qui sait
     // le faire : une version d'avant ne recevrait rien (envoi muet).
@@ -1158,6 +1192,7 @@ pub async fn send_clip(
         .then(|| link_for(&state, &path_key))
         .flatten()
         .filter(|(l, _)| youtube::is_shareable_link(l))
+        .filter(|_| cuts.is_empty())
         .filter(|(_, cut)| match cut {
             Some(_) => state.extras.room.cut_links_ok(receivers),
             None => state.extras.room.links_ok(receivers),
@@ -1207,6 +1242,7 @@ pub async fn send_clip(
             cut_ms,
             style: recent_style,
             origin: None,
+            cuts: Vec::new(),
         });
         return Ok(());
     }
@@ -1260,6 +1296,7 @@ pub async fn send_clip(
             cut_ms: None,
             style: recent_style,
             origin: None,
+            cuts: Vec::new(),
         });
         return Ok(());
     }
@@ -1267,11 +1304,14 @@ pub async fn send_clip(
     // lit sans à-coup chez le pote et commence à 0. Sinon, telle quelle.
     // Une photo lourde est allégée de la même façon.
     let ready = match kind_of(&media_ext) {
-        Some("video") => prepare_video(&app, &dir, &media, start_s, end_s, !pad_sound).await,
+        Some("video") => prepare_video(&app, &dir, &media, start_s, end_s, !pad_sound, &cuts).await,
         Some("image") => prepare_image(&app, &media, &media_ext).await,
         _ => None,
     };
     let video_ready = ready.is_some() && kind_of(&media_ext) == Some("video");
+    if !cuts.is_empty() && !video_ready {
+        return Err(NEED_FFMPEG_FOR_CUTS.into());
+    }
     let media_data = fs::read(ready.as_deref().unwrap_or(&media)).map_err(|_| "image ou vidéo introuvable, choisis-la à nouveau".to_string())?;
     let media_ext = match &ready {
         Some(p) => p.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_lowercase(),
@@ -1371,6 +1411,7 @@ pub async fn send_clip(
         cut_ms: None,
         style: recent_style,
         origin: None,
+        cuts,
     });
     Ok(())
 }
@@ -1583,6 +1624,7 @@ pub async fn receive(
         cut_ms,
         style: show.style.clone(),
         origin: None,
+        cuts: Vec::new(),
     });
     if quiet {
         journal::write(&format!("Extrait de {} gardé dans l'historique (ne pas déranger)", show.from));
@@ -1983,16 +2025,32 @@ pub async fn clip_preview(
     end_s: Option<f64>,
     volume: Option<f32>,
     style: Option<String>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let media = sendable(&state, &media)?;
+    let mut media = sendable(&state, &media)?;
     let dir = clips_dir(&state).join("envoi");
     if !media.exists() {
         return Err("choisis d'abord une image ou une vidéo".into());
     }
     let ext = media.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let kind = kind_of(&ext).ok_or("format non pris en charge")?;
-    let (sound, start_ms, end_ms, volume) = if kind == "video" {
+    // Passages enlevés : l'aperçu montre la vidéo recollée, comme le pote la verra.
+    let cut_video = if kind == "video" {
+        let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
+        let cuts = video_cuts(cuts, start_ms, video_end(start_ms, end_s));
+        if cuts.is_empty() {
+            None
+        } else {
+            Some(prepare_video(&app, &dir, &media, start_s, end_s, true, &cuts).await.ok_or(NEED_FFMPEG_FOR_CUTS)?)
+        }
+    } else {
+        None
+    };
+    let (sound, start_ms, end_ms, volume) = if let Some(ready) = cut_video {
+        media = ready;
+        (None, 0, None, volume.unwrap_or(1.0).clamp(0.0, 2.0))
+    } else if kind == "video" {
         let start_ms = (start_s.unwrap_or(0.0).clamp(0.0, 36_000.0) * 1000.0) as u64;
         let side = video_sound(&dir, &media);
         let sound = (side != media).then(|| side.to_string_lossy().into_owned());
@@ -2329,6 +2387,18 @@ mod tests {
         youtube::run_ffmpeg(ff, youtube::frame_args(&mute, 1.0, &frame), &frame).unwrap();
         assert!(probe(&frame, "stream=width").contains("width=320"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn video_cuts_stay_inside_the_sent_passage() {
+        let cut = |from_ms, to_ms| Cut { from_ms, to_ms };
+        // Passage de 10 s à 20 s : ce qui dépasse est ignoré, le reste est
+        // compté depuis le début du passage.
+        let cuts = [cut(15_000, 16_500), cut(8_000, 11_000), cut(25_000, 26_000)];
+        assert_eq!(rel_cuts(&cuts, 10_000, Some(20_000)), [(0.0, 1.0), (5.0, 6.5)]);
+        assert!(rel_cuts(&[], 10_000, None).is_empty());
+        // Tout enlever ne veut rien dire : la vidéo reste entière.
+        assert!(rel_cuts(&[cut(0, 60_000)], 10_000, Some(20_000)).is_empty());
     }
 
     #[test]

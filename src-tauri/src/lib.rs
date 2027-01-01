@@ -353,12 +353,12 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
             Ok(serde_json::to_value(pick).map_err(|e| e.to_string())?)
         }
         phone::Request::ClipSend { media, title, to, start, sound } => {
-            tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None))?;
+            tauri::async_runtime::block_on(clip::send_clip(app.clone(), media, sound, title, to, start, None, None, None, None))?;
             Ok(serde_json::json!({ "ok": true }))
         }
         phone::Request::ClipResend { id, title, to } => {
             let r = clip::phone_clip(&state, &id)?.clip;
-            let send = clip::send_clip(app.clone(), r.path, r.sound_id, title, to, r.start_s, r.end_s, r.volume, Some(r.style));
+            let send = clip::send_clip(app.clone(), r.path, r.sound_id, title, to, r.start_s, r.end_s, r.volume, Some(r.style), Some(r.cuts));
             tauri::async_runtime::block_on(send)?;
             Ok(serde_json::json!({ "ok": true }))
         }
@@ -3034,13 +3034,26 @@ async fn clip_to_sound(
     name: String,
     category: Option<String>,
     force: bool,
+    cuts: Option<Vec<cuts::Cut>>,
 ) -> Result<ClipSound, String> {
     let src = PathBuf::from(&media);
     if !src.is_file() {
         return Err("vidéo introuvable : choisis-la à nouveau".into());
     }
     let state = app.state::<AppState>();
-    let origin = clip_origin(&media, start_s, end_s);
+    let start = start_s.max(0.0);
+    let dur = if end_s > start { end_s - start } else { 30.0 };
+    // Passages enlevés de la vidéo : le son les garde en réglage, donc on
+    // peut encore les remettre dans sa fiche.
+    let start_ms = (start * 1000.0) as u64;
+    let cuts: Vec<cuts::Cut> = cuts::clean(cuts.unwrap_or_default(), start_ms, start_ms + (dur * 1000.0) as u64)
+        .into_iter()
+        .map(|c| cuts::Cut { from_ms: c.from_ms - start_ms, to_ms: c.to_ms - start_ms })
+        .collect();
+    let mut origin = clip_origin(&media, start_s, end_s);
+    if !cuts.is_empty() {
+        origin.push_str(&format!("-c{:x}", cuts::fingerprint(&cuts)));
+    }
     if !force {
         let found = state.config.lock_ok().sounds.iter().find(|s| s.clip_origin.as_deref() == Some(origin.as_str())).map(|s| s.id.clone());
         if let Some(id) = found {
@@ -3056,8 +3069,6 @@ async fn clip_to_sound(
     fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
     let stamp = uuid::Uuid::new_v4().simple().to_string();
     let (out, frame) = (work_dir.join(format!("{stamp}.m4a")), work_dir.join(format!("{stamp}.jpg")));
-    let start = start_s.max(0.0);
-    let dur = if end_s > start { end_s - start } else { 30.0 };
     let index = state.config.lock_ok().sounds.len();
     let sounds_dir = state.sounds_dir.clone();
     let name = match name.trim() {
@@ -3087,6 +3098,7 @@ async fn clip_to_sound(
         config.sounds.push(Sound {
             category: clean_category(category),
             clip_origin: Some(origin),
+            cuts,
             ..sound
         });
         state.save(&config)?;
