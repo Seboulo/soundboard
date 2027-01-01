@@ -64,6 +64,10 @@ pub struct ClipShow {
     /// Discord. Envoyé à tous, chacun l'entend chez soi : s'il partait dans
     /// Discord chez chacun, on l'entendrait plusieurs fois.
     pub direct: bool,
+    /// « Essayer » dans les réglages : place et taille pas encore
+    /// enregistrées, à utiliser à la place des réglages.
+    #[serde(skip)]
+    pub look: Option<(String, String)>,
 }
 
 /// Un extrait envoyé récemment (pour le renvoyer en un clic).
@@ -1576,6 +1580,7 @@ pub async fn receive(
         ask: mode != "auto",
         preview: false,
         direct,
+        look: None,
     };
     add_to_list(&received_file(&state), Recent {
         path: show.media.clone(),
@@ -1632,24 +1637,79 @@ fn target_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
     app.primary_monitor().ok().flatten()
 }
 
-/// Coin en bas à droite de l'écran du jeu, au-dessus de la barre des
-/// tâches (en pixels logiques).
-fn corner(app: &AppHandle, (width, height): (f64, f64)) -> Option<(f64, f64)> {
-    let m = target_monitor(app)?;
+/// Agrandissement de l'extrait pour la taille choisie dans les réglages.
+fn size_factor(size: &str) -> f64 {
+    match size {
+        "petite" => 0.75,
+        "grande" => 1.35,
+        "tres-grande" => 1.75,
+        _ => 1.0,
+    }
+}
+
+/// Place et taille choisies : celles de l'essai en cours, sinon les réglages.
+fn look(app: &AppHandle) -> (String, String) {
+    let state = app.state::<AppState>();
+    if let Some(l) = state.clips.pending.lock_ok().as_ref().and_then(|c| c.look.clone()) {
+        return l;
+    }
+    let s = &state.config.lock_ok().settings;
+    (s.clips_place.clone(), s.clips_size.clone())
+}
+
+/// Écart entre la carte et le bord de l'écran.
+const EDGE: f64 = 20.0;
+
+/// Taille et position de la carte dans `area` (x, y, largeur, hauteur de la
+/// zone utile de l'écran, en pixels logiques). La carte agrandie garde sa
+/// forme et ne dépasse jamais de l'écran.
+fn layout(area: (f64, f64, f64, f64), base: (f64, f64), place: &str, factor: f64) -> ((f64, f64), (f64, f64)) {
+    let (ax, ay, aw, ah) = area;
+    let (mut w, mut h) = (base.0 * factor, base.1 * factor);
+    let room = ((aw - 2.0 * EDGE) / w).min((ah - 2.0 * EDGE) / h);
+    if room < 1.0 && room > 0.0 {
+        w *= room;
+        h *= room;
+    }
+    let (w, h) = (w.round(), h.round());
+    let (vert, horiz) = place.split_once('-').unwrap_or(("bas", "droite"));
+    let x = match horiz {
+        "gauche" => ax + EDGE,
+        "milieu" => ax + (aw - w) / 2.0,
+        _ => ax + aw - w - EDGE,
+    };
+    let y = if vert == "haut" { ay + EDGE } else { ay + ah - h - EDGE };
+    ((w, h), (x.round(), y.round()))
+}
+
+/// Taille et place de la carte sur l'écran du jeu, au-dessus de la barre
+/// des tâches (en pixels logiques). La petite carte « Afficher / Refuser »
+/// garde sa taille : seule la place compte pour elle.
+fn spot(app: &AppHandle, base: (f64, f64), ask: bool) -> ((f64, f64), Option<(f64, f64)>) {
+    let (place, size) = look(app);
+    let factor = if ask { 1.0 } else { size_factor(&size) };
+    let Some(m) = target_monitor(app) else {
+        return ((base.0 * factor, base.1 * factor), None);
+    };
     let scale = m.scale_factor();
-    let area = m.work_area();
-    let x = (area.position.x as f64 + area.size.width as f64) / scale - width - 20.0;
-    let y = (area.position.y as f64 + area.size.height as f64) / scale - height - 20.0;
-    Some((x, y))
+    let a = m.work_area();
+    let area = (
+        a.position.x as f64 / scale,
+        a.position.y as f64 / scale,
+        a.size.width as f64 / scale,
+        a.size.height as f64 / scale,
+    );
+    let (size, pos) = layout(area, base, &place, factor);
+    (size, Some(pos))
 }
 
 /// Taille et place de la fenêtre déjà ouverte. (Pas de show/hide après la
 /// création : sous Windows, `show()` active la fenêtre et sortirait le
 /// pote de son jeu ; on ferme la fenêtre à la fin et on la recrée.)
-fn place(app: &AppHandle, w: &tauri::WebviewWindow, size: (f64, f64)) {
-    let (width, height) = size;
+fn place(app: &AppHandle, w: &tauri::WebviewWindow, base: (f64, f64), ask: bool) {
+    let ((width, height), pos) = spot(app, base, ask);
     let _ = w.set_size(LogicalSize::new(width, height));
-    if let Some((x, y)) = corner(app, size) {
+    if let Some((x, y)) = pos {
         let _ = w.set_position(tauri::LogicalPosition::new(x, y));
     }
 }
@@ -1808,8 +1868,7 @@ fn show_now(app: &AppHandle, show: ClipShow) -> Result<(), String> {
     // en train de se fermer.
     let label = format!("{WINDOW_PREFIX}{}", state.clips.counter.fetch_add(1, Ordering::SeqCst) + 1);
     warm_level(app, &show);
-    let size = if ask { ASK_SIZE } else { SHOW_SIZE };
-    let (width, height) = size;
+    let ((width, height), pos) = spot(app, if ask { ASK_SIZE } else { SHOW_SIZE }, ask);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("clip.html".into()))
         .title("Soundboard — extrait")
         .inner_size(width, height)
@@ -1827,7 +1886,7 @@ fn show_now(app: &AppHandle, show: ClipShow) -> Result<(), String> {
         // la page soit chargée.
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .visible(true);
-    if let Some((x, y)) = corner(app, size) {
+    if let Some((x, y)) = pos {
         builder = builder.position(x, y);
     }
     // La fenêtre se charge puis lit l'extrait en attente (clip_pending).
@@ -2048,6 +2107,41 @@ pub async fn clip_preview(
         ask: false,
         preview: true,
         direct: false,
+        look: None,
+    };
+    show_window(&app, show)
+}
+
+/// Image de l'essai (« Essayer » dans Réglages › Potes).
+const TRY_IMAGE: &[u8] = include_bytes!("../assets/essai-extrait.png");
+
+/// « Essayer » : une carte d'essai s'affiche à la place et à la taille
+/// choisies (pas encore enregistrées), comme un extrait de pote.
+/// (Le nom « Essai » avec `preview` dit à la fenêtre que c'est l'essai.)
+#[tauri::command]
+pub fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let dir = clips_dir(&state).join("envoi");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let media = dir.join("essai-extrait.png");
+    fs::write(&media, TRY_IMAGE).map_err(|e| e.to_string())?;
+    close(&app);
+    let show = ClipShow {
+        from: "Essai".into(),
+        title: String::new(),
+        style: String::new(),
+        kind: "image",
+        media: media.to_string_lossy().into_owned(),
+        sound: None,
+        start_ms: 0,
+        end_ms: None,
+        volume: 1.0,
+        gain: 1.0,
+        from_id: String::new(),
+        ask: false,
+        preview: true,
+        direct: false,
+        look: Some((place, size)),
     };
     show_window(&app, show)
 }
@@ -2112,8 +2206,9 @@ pub fn clip_fit(app: AppHandle, window: tauri::WebviewWindow, ask: Option<bool>,
     if !is_clip_window(window.label()) {
         return;
     }
-    let size = if ask == Some(true) { ASK_SIZE } else { fit_size(width.unwrap_or(0.0), height.unwrap_or(0.0)) };
-    place(&app, &window, size);
+    let ask = ask == Some(true);
+    let base = if ask { ASK_SIZE } else { fit_size(width.unwrap_or(0.0), height.unwrap_or(0.0)) };
+    place(&app, &window, base, ask);
 }
 
 /// Mesure à l'avance le niveau du son de l'extrait (pendant que la fenêtre
@@ -2206,6 +2301,29 @@ mod tests {
     }
 
     #[test]
+    fn clip_card_goes_where_asked_and_stays_on_screen() {
+        // Écran 1920 × 1040 utile (barre des tâches en bas).
+        let area = (0.0, 0.0, 1920.0, 1040.0);
+        let base = (498.0, 340.0);
+        assert_eq!(layout(area, base, "bas-droite", 1.0), ((498.0, 340.0), (1402.0, 680.0)));
+        assert_eq!(layout(area, base, "haut-gauche", 1.0), ((498.0, 340.0), (20.0, 20.0)));
+        assert_eq!(layout(area, base, "bas-milieu", 1.0).1, (711.0, 680.0));
+        assert_eq!(layout(area, base, "haut-milieu", 1.0).1 .1, 20.0);
+        // Réglage inconnu : en bas à droite, comme avant.
+        assert_eq!(layout(area, base, "", 1.0), layout(area, base, "bas-droite", 1.0));
+        // Plus grande : même forme.
+        let ((w, h), _) = layout(area, base, "bas-droite", size_factor("tres-grande"));
+        assert_eq!((w, h), (872.0, 595.0));
+        // Sur un petit écran, la très grande carte rétrécit pour tenir.
+        let small = (0.0, 0.0, 800.0, 560.0);
+        let ((w, h), (x, y)) = layout(small, (438.0, 490.0), "bas-droite", 1.75);
+        assert!(h <= 520.0 && w <= 760.0 && x >= 20.0 && y >= 20.0, "{w}×{h} à {x},{y}");
+        assert!(((w / h) - 438.0 / 490.0).abs() < 0.01);
+        // Deuxième écran à gauche (coordonnées négatives).
+        assert_eq!(layout((-1280.0, 0.0, 1280.0, 984.0), base, "haut-gauche", 1.0).1, (-1260.0, 20.0));
+    }
+
+    #[test]
     fn friend_clip_comes_back_after_my_own_preview() {
         let clip = |preview: bool| ClipShow {
             from: String::new(),
@@ -2222,6 +2340,7 @@ mod tests {
             ask: false,
             preview,
             direct: false,
+            look: None,
         };
         // Mon aperçu passe devant l'extrait d'un pote : il repassera après.
         assert!(comes_back(&clip(false), &clip(true)));

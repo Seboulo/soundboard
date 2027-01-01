@@ -4316,6 +4316,7 @@ pub fn run() {
             clip::send_clip,
             clip::clip_pending,
             clip::clip_fit,
+            clip::clip_try,
             clip::clip_close,
         ])
         .build(tauri::generate_context!())
