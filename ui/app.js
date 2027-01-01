@@ -7303,7 +7303,7 @@ $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () =>
   toast("Code créé : copie-le et donne-le à tes potes, puis enregistre");
 });
 // Invitation : de quoi installer l'appli et rejoindre le salon, en un message.
-const DOWNLOAD_URL = "https://github.com/Seboulo/soundboard/releases/latest";
+const DOWNLOAD_URL = "https://seboulo.github.io/soundboard/";
 const invitation = (code) =>
   `Rejoins mon salon Soundboard 🎧\n1. Installe l'appli : ${DOWNLOAD_URL}\n2. Copie ce message et colle-le dans l'appli (Ctrl + V).\nCode du salon : ${code}`;
 /** Le code d'une invitation collée (ou d'un code seul collé dans le champ). */

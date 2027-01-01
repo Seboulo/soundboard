@@ -878,7 +878,7 @@ function fakeApp() {
     }),
     test('17. invitation au salon : copiée avec le lien, collée pour rejoindre', async ({ p, config, shot }) => {
       const text = await p.evaluate(() => invitation('WXYZ-2345-6789'));
-      assert.match(text, /releases\/latest/);
+      assert.match(text, /seboulo\.github\.io\/soundboard/);
       assert.strictEqual(await p.evaluate((t) => invitedCode(t), text), 'WXYZ-2345-6789');
       await p.evaluate((t) => {
         const dt = new DataTransfer();
