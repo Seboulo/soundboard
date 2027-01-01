@@ -690,34 +690,37 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        // Écriture atomique pour ne pas corrompre la config en cas de crash.
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        // Sous Windows, un antivirus ou l'indexation peut tenir le fichier
-        // ouvert un court instant : le remplacement échoue alors (« accès
-        // refusé »). Sans nouvel essai, le son ajouté n'était pas enregistré
-        // et disparaissait au lancement suivant.
-        let Err(err) = patiently(&[20, 50, 100, 200, 400], || fs::rename(&tmp, path)) else {
-            return Ok(());
-        };
-        // Dernier recours : écrire par-dessus (moins sûr, mais rien n'est perdu).
-        if fs::copy(&tmp, path).is_ok() {
-            let _ = fs::remove_file(&tmp);
-            return Ok(());
-        }
-        Err(err.to_string())
+        write_atomic(path, &serde_json::to_string_pretty(self).map_err(|e| e.to_string())?)
     }
+}
+
+/// Écriture atomique d'un .json : un crash en plein milieu n'abîme rien.
+pub fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    // Sous Windows, un antivirus ou l'indexation peut tenir le fichier
+    // ouvert un court instant : le remplacement échoue alors (« accès
+    // refusé »). Sans nouvel essai, le son ajouté n'était pas enregistré
+    // et disparaissait au lancement suivant.
+    let Err(err) = patiently(&[20, 50, 100, 200, 400], || fs::rename(&tmp, path)) else {
+        return Ok(());
+    };
+    // Dernier recours : écrire par-dessus (moins sûr, mais rien n'est perdu).
+    if fs::copy(&tmp, path).is_ok() {
+        let _ = fs::remove_file(&tmp);
+        return Ok(());
+    }
+    Err(err.to_string())
 }
 
 /// Lit un fichier présent mais bloqué un instant (antivirus au démarrage de
 /// Windows) en réessayant : sinon il passait pour disparu, la sauvegarde de
 /// secours (plus ancienne) le remplaçait et les derniers sons ajoutés étaient
 /// perdus.
-fn read_patiently(p: &Path) -> Option<String> {
+pub fn read_patiently(p: &Path) -> Option<String> {
     let read = || match fs::read_to_string(p) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

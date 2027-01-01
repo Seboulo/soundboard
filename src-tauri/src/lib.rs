@@ -34,6 +34,7 @@ mod magic_watch;
 mod winpos;
 mod vbcable;
 mod discord;
+mod display;
 
 use audio::{AudioEvent, AudioHandle, DeviceList, PlayOutcome, PlayRequest};
 use config::{Config, Scheduled, Settings, Sound};
@@ -3890,7 +3891,8 @@ async fn export_backup(app: AppHandle) -> Result<Option<usize>, String> {
         return Ok(None);
     };
     let config = app.state::<AppState>().config.lock_ok().clone();
-    tauri::async_runtime::spawn_blocking(move || backup::write(&dest, &config))
+    let extra = app.path().app_config_dir().map(|d| display::backup_files(&d)).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || backup::write(&dest, &config, &extra))
         .await
         .map_err(|e| e.to_string())?
         .map(Some)
@@ -3914,9 +3916,11 @@ async fn import_backup(app: AppHandle, path: Option<String>) -> Result<Option<Sn
     // Avant d'écrire : sous Windows, un son en cours de lecture est verrouillé
     // et ne pourrait pas être remplacé (il disparaîtrait de la restauration).
     state.audio.stop_all();
-    let restored = tauri::async_runtime::spawn_blocking(move || backup::read(&src, &sounds_dir, &images))
-        .await
-        .map_err(|e| e.to_string())??;
+    let (restored, look) = tauri::async_runtime::spawn_blocking(move || {
+        backup::read(&src, &sounds_dir, &images).map(|config| (config, backup::read_display(&src)))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     empty_trash(&state);
     let settings = restored.settings.clone();
     {
@@ -3930,6 +3934,9 @@ async fn import_backup(app: AppHandle, path: Option<String>) -> Result<Option<Sn
             config.settings.room_id = room_id;
         }
         state.save(&config)?;
+    }
+    if let (Some((text, images)), Ok(dir)) = (look, app.path().app_config_dir()) {
+        display::restore(&dir, &text, images);
     }
     state.waveforms.lock_ok().clear();
     journal::write("Sauvegarde restaurée");
@@ -4229,6 +4236,12 @@ pub fn run() {
             replace_sound_file,
             log_ui,
             set_zoom,
+            display::load_display,
+            display::save_display,
+            display::load_background,
+            display::save_background,
+            display::export_display,
+            display::import_display,
             diagnostic_report,
             move_sound,
             update_settings,
