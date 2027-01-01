@@ -1,19 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Le pad allumé : l'onde est découpée dans le pad et laisse voir le fond. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#e8e8e8"
-        android:pathData="M37,31h8a6,6 0 0 1 6,6v8a6,6 0 0 1 -6,6h-8a6,6 0 0 1 -6,-6v-8a6,6 0 0 1 6,-6z" />
-    <path
-        android:fillColor="#6e6e6e"
-        android:pathData="M63,31h8a6,6 0 0 1 6,6v8a6,6 0 0 1 -6,6h-8a6,6 0 0 1 -6,-6v-8a6,6 0 0 1 6,-6z" />
-    <path
-        android:fillColor="#6e6e6e"
-        android:pathData="M37,57h8a6,6 0 0 1 6,6v8a6,6 0 0 1 -6,6h-8a6,6 0 0 1 -6,-6v-8a6,6 0 0 1 6,-6z" />
-    <path
-        android:fillColor="#0a84ff"
-        android:pathData="M63,57h8a6,6 0 0 1 6,6v8a6,6 0 0 1 -6,6h-8a6,6 0 0 1 -6,-6v-8a6,6 0 0 1 6,-6z" />
+        android:fillColor="#f5b83d"
+        android:fillType="evenOdd"
+        android:pathData="M43.5,32h21a11.5,11.5 0 0 1 11.5,11.5v21a11.5,11.5 0 0 1 -11.5,11.5h-21a11.5,11.5 0 0 1 -11.5,-11.5v-21a11.5,11.5 0 0 1 11.5,-11.5zM41.5,47.1a2.1,2.1 0 0 1 4.2,0v13.8a2.1,2.1 0 0 1 -4.2,0zM48.4,41.3a2.1,2.1 0 0 1 4.2,0v25.4a2.1,2.1 0 0 1 -4.2,0zM55.4,44.7a2.1,2.1 0 0 1 4.2,0v18.6a2.1,2.1 0 0 1 -4.2,0zM62.3,49.4a2.1,2.1 0 0 1 4.2,0v9.2a2.1,2.1 0 0 1 -4.2,0z" />
 </vector>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Le pad allumé. Source des icônes de 48 px et plus. -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#26292f"/>
+  <rect x="13" y="13" width="38" height="38" rx="10" fill="#f5b83d"/>
+  <path d="M23 26v12M29 21v22M35 24v16M41 28v8" fill="none" stroke="#1b1d21" stroke-width="3.6" stroke-linecap="round"/>
+</svg>

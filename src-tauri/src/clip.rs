@@ -296,6 +296,15 @@ pub(crate) fn phone_file(app: &AppHandle, id: &str, image: bool) -> Result<fs::F
     fs::File::open(&out).map_err(|e| e.to_string())
 }
 
+/// La vidéo préparée pour un envoi, ou sa piste audio à part : le téléphone la
+/// montre pour choisir le passage.
+pub(crate) fn phone_media(app: &AppHandle, media: &str, sound: bool) -> Result<fs::File, String> {
+    let state = app.state::<AppState>();
+    let media = sendable(&state, media)?;
+    let file = if sound { video_sound(media.parent().unwrap_or(Path::new("")), &media) } else { media };
+    fs::File::open(&file).map_err(|_| "cette vidéo n'est plus sur le PC".into())
+}
+
 /// Réglages de ffmpeg pour préparer un extrait pour le téléphone (dans
 /// `dir/en-cours`), avec le son que l'on entend sur le PC.
 fn phone_args(state: &AppState, clip: &Recent, dir: &Path) -> Result<Vec<std::ffi::OsString>, String> {

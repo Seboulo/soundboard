@@ -56,6 +56,8 @@ public class AppTest {
         Intent pair = new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class);
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(pair)) {
             waitFor(app, STATUS, "\"À jour\"");
+            // La police est bien rangée dans l'appli.
+            waitFor(app, "[...document.fonts].some((f) => f.status === 'loaded')", "true");
             // L'image est copiée avec les sons, et l'emoji trouvé d'après le nom.
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
             assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));
@@ -226,9 +228,11 @@ public class AppTest {
         }
         assertArrayEquals(data, pc.uploaded);
         assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/upload?t=" + CODE + "&ext=" + ext + " ")).count());
+        // La vidéo se montre, et son passage se choisit sur la barre de temps.
+        if (!photo) waitFor(app, "document.getElementById('passage').hidden", "false");
         js(app, "document.getElementById('csend').click()");
         waitFor(app, "document.getElementById('sheet').hidden", "true");
-        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone." + ext + "&")).count());
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone." + ext + "&") && (photo || r.contains("&end="))).count());
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
     }
 
@@ -389,7 +393,7 @@ public class AppTest {
                     type = "application/octet-stream";
                     body = wav();
                 }
-                if (request.contains("/api/clip?")) {
+                if (request.contains("/api/clip?") || request.contains("/api/clip/media?")) {
                     type = "application/octet-stream";
                     body = clip();
                 }

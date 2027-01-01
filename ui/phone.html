@@ -4,8 +4,7 @@
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1b1d21">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Soundboard</title>
@@ -19,114 +18,158 @@
         l.href = `${href}?t=${t}`;
         document.head.append(l);
       }
+      // La police du PC, servie avec la page (l'adresse porte le code secret).
+      const font = new FontFace("Schibsted Grotesk", `url("/font.woff2?t=${t}")`, { weight: "400 900", display: "swap" });
+      document.fonts.add(font);
+      font.load().catch(() => {});
     })();
+    // Nuit (d'office, comme sur le PC), Jour ou comme le téléphone : posé avant
+    // l'affichage, pour ne pas clignoter.
+    const night = matchMedia("(prefers-color-scheme: dark)");
+    function theme(choice) {
+      if (choice) try { localStorage.setItem("theme", choice); } catch {}
+      else try { choice = localStorage.getItem("theme"); } catch {}
+      const dark = choice === "system" ? night.matches : choice !== "light";
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      document.querySelector("meta[name=theme-color]").content = dark ? "#1b1d21" : "#eef0f3";
+      window.Appli?.theme?.(dark);
+      return choice || "dark";
+    }
+    theme();
+    night.addEventListener("change", () => theme());
   </script>
   <style>
-    /* Mêmes couleurs et mêmes tuiles que la fenêtre du PC (style.css, version 3). */
+    /* Design « Signal », comme la fenêtre du PC (fin de style.css) : l'appli
+       reste calme, l'ambre ne sert qu'à ce qui joue et à l'action principale,
+       le rouge qu'à arrêter et aux erreurs. Quatre tailles : 28, 17, 14, 12. */
     :root {
-      --bg: #fff; --panel: #fff; --sheet: #f5f5f7; --border: #e3e3e8; --text: #1d1d1f; --muted: #6e6e73;
-      --accent: #0a7cff; --danger: #e5484d; --ok: #16a34a; --fill: rgba(118, 118, 128, .12); --thumb: #fff;
-      --pad-base: #fff; --ink-base: #1c1e23; --tint-amount: 21%; --ink-amount: 45%;
-      color-scheme: light;
+      --bg: #1b1d21; --panel: #22252a; --panel-2: #2d3138; --border: #3a3f47; --text: #eeebe5; --muted: #a4a9b1;
+      --accent: #f5b83d; --on-accent: #1a1c20; --accent-ink: #f5b83d; --danger: #d63b40; --danger-ink: #ff8a8d; --ok: #4cc38a; --warn: #e5a345;
+      --fill: rgba(255, 255, 255, .07); --pad-bg: #272a31; --pad-bd: #383d45; --wave-off: #4a4f58; --on: #3a3f47;
+      --dock: 77px; color-scheme: dark;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #1c1c1e; --panel: #2a2a2d; --sheet: #242427; --border: #3a3a3f; --text: #f2f2f5; --muted: #a1a1a8;
-        --accent: #2f8fff; --ok: #30a46c; --fill: rgba(118, 118, 128, .24); --thumb: #5b5b61;
-        --pad-base: #2a2a2d; --ink-base: #fff; --tint-amount: 24%; --ink-amount: 55%; color-scheme: dark;
-      }
+    :root[data-theme=light] {
+      --bg: #eef0f3; --panel: #fff; --panel-2: #f3f4f6; --border: #d9dde3; --text: #1b1e23; --muted: #555c66;
+      --accent-ink: #7a5200; --danger-ink: #b3262b; --ok: #1f8a4c; --warn: #b45309;
+      --fill: rgba(27, 30, 35, .06); --pad-bg: #fff; --pad-bd: #d9dde3; --wave-off: #c3c8d0; --on: #fff; color-scheme: light;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     [hidden] { display: none !important; }
     body {
       margin: 0; background: var(--bg); color: var(--text); user-select: none; -webkit-user-select: none;
-      font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+      font: 14px/1.4 "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
     }
-    #home { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+    #home { padding-bottom: calc(var(--dock) + 16px); }
     button, input, select { font: inherit; color: inherit; }
-    button, a.btn { transition: transform .1s, background .15s; }
+    button, a.btn { transition: transform .1s, background .15s, border-color .15s; }
     button:active, a.btn:active { transform: scale(.97); }
+    button:focus-visible, a.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
     .ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-    header { position: sticky; top: 0; z-index: 2; padding: 14px 16px 10px; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-    .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.4px; line-height: 1.2; }
+    header {
+      position: sticky; top: 0; z-index: 2; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: var(--bg);
+      border-bottom: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+    }
+    .title { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+    .logo { width: 26px; height: 26px; flex: none; }
+    .title h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .status {
-      display: flex; align-items: center; gap: 7px; border: 0; border-radius: 999px; padding: 7px 12px;
-      background: var(--fill); font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums;
+      flex: none; display: flex; align-items: center; gap: 7px; border: 0; padding: 10px 6px; background: none; color: var(--muted);
+      font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
     }
     .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     .status.ok::before { background: var(--ok); }
-    .status.busy::before { background: var(--accent); }
+    .status.busy::before { background: var(--warn); }
+    .status.off { color: var(--text); }
     .status.off::before { background: var(--danger); }
 
-    .title h1 { flex: 1; min-width: 0; }
-    .round { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--fill); display: grid; place-items: center; }
-    .round .ico { width: 17px; height: 17px; }
-    .search { display: flex; align-items: center; gap: 12px; min-height: 34px; }
-    .search label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 11px; background: var(--fill); color: var(--muted); }
-    .search .ico { width: 17px; height: 17px; }
-    .search input { flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: none; color: var(--text); outline: none; font-size: 16px; user-select: text; -webkit-user-select: text; }
+    .round { flex: none; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); display: grid; place-items: center; padding: 0; }
+    .round .ico { width: 18px; height: 18px; }
+    .round.add { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .round.add .ico { width: 20px; height: 20px; }
+    .round:disabled { opacity: .35; }
+    .search { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+    .search label {
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--panel); color: var(--muted);
+    }
+    .search label:focus-within { border-color: var(--muted); }
+    .search .ico { width: 18px; height: 18px; }
+    /* 16 px : en dessous, l'iPhone zoome dans la page dès qu'on écrit. */
+    .search input { flex: 1; min-width: 0; min-height: 38px; padding: 0; border: 0; background: none; color: var(--text); outline: none; font-size: 16px; user-select: text; -webkit-user-select: text; }
     .search input::-webkit-search-cancel-button { display: none; }
-    .search button { border: 0; background: none; padding: 8px 0; color: var(--accent); font-weight: 500; }
-    @media (max-width: 350px) { h1 { font-size: 22px; } }
+    .search button { border: 0; background: none; padding: 8px 0; font-weight: 600; }
+    ::placeholder { color: var(--muted); opacity: 1; }
 
-    .seg { display: flex; gap: 2px; padding: 2px; border-radius: 11px; background: var(--fill); }
-    .seg button { flex: 1; border: 0; border-radius: 9px; background: none; padding: 8px 4px; font-size: 14px; font-weight: 500; }
-    .seg button.on { background: var(--thumb); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
-    .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+    /* Un choix parmi plusieurs : neutre, jamais en couleur. */
+    .seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--fill); }
+    .seg button { flex: 1; border: 1px solid transparent; border-radius: 8px; background: none; min-height: 34px; padding: 5px 6px; color: var(--muted); font-weight: 500; }
+    .seg button.on { background: var(--on); color: var(--text); font-weight: 600; }
+    :root[data-theme=light] .seg button.on { border-color: var(--border); }
+    .tabs { display: flex; gap: 2px; overflow-x: auto; scroll-padding: 0 16px; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab { flex: none; border: 0; border-radius: 999px; padding: 7px 14px; background: var(--fill); font-size: 14px; font-weight: 500; }
-    .tab.active { background: var(--text); color: var(--bg); }
-    .room { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
-    .room.away select { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .tab {
+      flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; border: 1px solid transparent; border-radius: 8px;
+      padding: 0 11px; background: none; color: var(--muted); font-weight: 500; white-space: nowrap;
+    }
+    .tab.active { background: var(--panel); border-color: var(--border); color: var(--text); font-weight: 600; }
+    .tab[data-n]::after { content: attr(data-n); font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .time i, .left i, .times i { font-style: normal; font-variant-numeric: normal; }
+    .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+    .dot.emoji { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; background: color-mix(in srgb, var(--c) 34%, var(--pad-bg)); }
+    .dot.emoji::before { content: attr(data-e); }
+    .room { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+    .room.away select { border-color: var(--text); font-weight: 600; }
 
     main { padding: 0 16px; }
-    .group { display: flex; align-items: baseline; gap: 7px; margin: 14px 0 8px; font-size: 15px; font-weight: 650; }
-    .group small { font-size: 13px; font-weight: 400; color: var(--muted); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; padding: 4px 0; }
+    .group { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font-weight: 600; }
+    .group small { font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; padding: 14px 0 4px; }
+    .group + .grid { padding-top: 0; }
     .pad {
-      --ink: color-mix(in srgb, var(--c) var(--ink-amount), var(--ink-base));
-      position: relative; overflow: hidden; height: 96px; display: flex; flex-direction: column; justify-content: space-between;
-      align-items: flex-start; padding: 10px 11px; border-radius: 14px; text-align: left; color: var(--ink);
-      background: color-mix(in srgb, var(--c) var(--tint-amount), var(--pad-base));
-      border: 1px solid;
-      border-color: color-mix(in srgb, var(--c) 28%, var(--pad-base)); /* à part : ignoré dans `border` par des WebView un peu anciennes */
+      position: relative; isolation: isolate; overflow: hidden; height: 100px; display: flex; flex-direction: column; justify-content: space-between;
+      align-items: flex-start; padding: 10px; border: 1px solid var(--pad-bd); border-radius: 12px; text-align: left; background: var(--pad-bg); color: var(--text);
     }
-    .pad:active { transform: scale(.95); }
-    .pad .icon { height: 34px; display: grid; place-items: center; font-size: 26px; line-height: 1; }
-    .pad .icon img { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; display: block; }
-    .pad .icon .ico { width: 24px; height: 24px; color: color-mix(in srgb, var(--c) 80%, var(--text)); }
+    .pad:active { transform: scale(.96); background: var(--panel-2); }
+    .pad .icon {
+      width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 20px; line-height: 1;
+      background: color-mix(in srgb, var(--c) 30%, var(--pad-bg));
+    }
+    .pad .icon img { width: 36px; height: 36px; border-radius: 10px; object-fit: cover; display: block; }
+    .pad .icon .ico { color: color-mix(in srgb, var(--c) 70%, var(--text)); }
     .pad .name {
-      width: 100%; font-size: 13.5px; font-weight: 600; line-height: 1.2; overflow: hidden; hyphens: auto;
+      width: 100%; font-weight: 600; line-height: 1.2; overflow: hidden; hyphens: auto;
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
     }
-    .pad .name.long { font-size: 12px; letter-spacing: -.2px; }
-    .pad .fav { position: absolute; top: 9px; right: 9px; width: 15px; height: 15px; color: #f5a524; fill: currentColor; }
-    .pad .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; background: var(--c); transform: scaleX(0); transform-origin: left; }
-    .pad.playing {
-      background: color-mix(in srgb, var(--c) calc(var(--tint-amount) + 18%), var(--pad-base));
-      border-color: var(--c); box-shadow: 0 0 0 1px var(--c);
-    }
+    .pad .name.long { font-size: 12px; }
+    .pad .time { position: absolute; top: 11px; right: 10px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pad .fav { position: absolute; top: 3px; left: 38px; width: 14px; height: 14px; color: var(--accent); fill: currentColor; stroke: var(--pad-bg); stroke-width: 3; paint-order: stroke; }
+    /* Avancée : la couleur du son remplit la tuile, sous le texte. */
+    .pad .bar { position: absolute; inset: 0; z-index: -1; background: color-mix(in srgb, var(--c) 36%, var(--pad-bg)); transform: scaleX(0); transform-origin: left; }
+    .pad.playing { border-color: var(--accent); }
+    /* Second pixel du contour, au-dessus de la couleur qui avance. */
+    .pad.playing::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--accent); border-radius: 11px; pointer-events: none; }
+    .pad.playing .time { color: var(--text); font-weight: 600; }
+    .pad .later { position: absolute; top: 10px; right: 8px; font-size: 12px; font-weight: 600; line-height: 18px; color: var(--warn); }
     .pad.missing { opacity: .45; }
     @keyframes run { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-    .empty { text-align: center; color: var(--muted); padding: 48px 24px; margin: 0; }
+    .empty { text-align: center; color: var(--muted); padding: 56px 24px; margin: 0; }
 
     .clips { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); }
     .tile {
-      position: relative; aspect-ratio: 4 / 3; padding: 0; border: 0; border-radius: 14px; overflow: hidden;
-      background: #2a2a2d; color: #fff; text-align: left;
+      position: relative; aspect-ratio: 4 / 3; padding: 0; border: 1px solid var(--pad-bd); border-radius: 12px; overflow: hidden;
+      background: #272a31; color: #fff; text-align: left;
     }
     .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .tile .play, .player .play {
       position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px; padding: 9px 8px 9px 10px; border-radius: 50%;
-      background: rgba(0, 0, 0, .5); color: #fff; fill: currentColor;
+      background: rgba(20, 22, 25, .7); color: #fff; fill: currentColor;
     }
     .tile .name {
-      position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 8px; background: linear-gradient(transparent, rgba(0, 0, 0, .7));
-      font-size: 13.5px; font-weight: 600; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 10px 8px; background: linear-gradient(transparent, rgba(0, 0, 0, .75));
+      font-weight: 600; line-height: 1.25; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     }
-    .tile .name small { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+    .tile .name small { display: block; font-size: 12px; font-weight: 500; opacity: .85; }
     .tile.missing { opacity: .45; }
 
     .player { position: fixed; inset: 0; z-index: 7; background: #000; color: #fff; display: grid; place-items: center; overflow: hidden; }
@@ -137,94 +180,116 @@
     .player .meme { font-size: 32px; bottom: 16px; }
     .player .meme.top { bottom: auto; top: 16px; }
     .player .meme.small { font-size: 21px; }
-    .player button { position: absolute; border: 0; background: rgba(60, 60, 64, .75); color: #fff; }
-    .player .x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }
+    .player button { position: absolute; border: 1px solid rgba(255, 255, 255, .16); border-radius: 10px; background: rgba(34, 37, 42, .85); color: #eeebe5; }
+    .player .x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px; display: grid; place-items: center; }
     .player .send {
       bottom: calc(20px + env(safe-area-inset-bottom)); left: 50%; translate: -50%; display: flex; align-items: center; gap: 8px;
-      min-height: 46px; padding: 0 18px; border-radius: 999px; font-weight: 600; white-space: nowrap;
+      min-height: 46px; padding: 0 16px; font-weight: 600; white-space: nowrap;
     }
     @media (orientation: landscape) { .player .send { bottom: auto; top: 11px; left: 12px; translate: none; } }
-    .player .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: #fff; transform: scaleX(0); transform-origin: left; }
-    .player .wait { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: turn .8s linear infinite; }
+    .player .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+    .player .wait { position: absolute; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .25); border-top-color: #fff; animation: turn .8s linear infinite; }
     @keyframes turn { to { transform: rotate(1turn); } }
 
+    /* Barre du bas : ce qui joue et son temps restant, puis les commandes. */
     footer {
-      position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; background: var(--bg);
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: var(--panel);
       padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
     }
-    footer button {
-      flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px;
-      border: 0; border-radius: 14px; background: var(--fill); font-weight: 600;
+    .now { display: flex; align-items: center; gap: 12px; }
+    .now .badge { flex: none; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; overflow: hidden; font-size: 24px; line-height: 1; background: color-mix(in srgb, var(--c) 34%, var(--panel)); }
+    .now .badge img { width: 44px; height: 44px; object-fit: cover; display: block; }
+    .now .who { flex: 1; min-width: 0; }
+    .now b, .now small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .now b { font-weight: 600; }
+    .now small { font-size: 12px; color: var(--muted); }
+    .now .left { flex: none; font-size: 28px; font-weight: 600; letter-spacing: -.5px; line-height: 1; font-variant-numeric: tabular-nums; }
+    .now .track { position: absolute; left: 0; right: 0; top: -2px; height: 3px; overflow: hidden; }
+    .now .track i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+    .keys { display: flex; gap: 8px; }
+    .keys button {
+      flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 48px; padding: 0 8px;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-weight: 600; white-space: nowrap;
     }
-    footer .clip { flex: 0 0 56px; }
-    @media (max-width: 350px) { footer button { padding: 0 8px; gap: 8px; white-space: nowrap; } }
-    footer .stop.on { background: var(--danger); color: #fff; }
+    .keys .ico { width: 18px; height: 18px; }
+    .keys .stop { color: var(--muted); }
+    .keys .stop.on { background: var(--danger); border-color: var(--danger); color: #fff; }
+    @media (max-width: 379px) { #clip { flex: 0 0 48px; } #clip span { display: none; } }
 
     .notice {
-      display: flex; gap: 10px; align-items: flex-start; margin: 4px 16px 8px; padding: 12px 14px;
-      border-radius: 14px; background: var(--fill); font-size: 14px;
+      display: flex; gap: 10px; align-items: flex-start; margin: 12px 16px 0; padding: 12px 14px; border: 1px solid var(--border);
+      border-radius: 12px; background: var(--panel);
     }
     .notice > div { flex: 1; min-width: 0; }
-    .notice b { display: block; }
-    .notice p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+    .notice b { display: block; font-weight: 600; }
+    .notice p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
     .notice .row { margin-top: 10px; }
-    .notice.offline { background: color-mix(in srgb, var(--danger) 11%, var(--bg)); }
+    .notice.offline { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
     #update-btn { min-width: 118px; text-align: center; }
     #update-btn.off { opacity: .6; pointer-events: none; }
-    .sheet .foot .link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); }
+    .sheet .foot .link { border: 0; background: none; padding: 0; font: inherit; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
     .notice .x { border: 0; background: none; color: var(--muted); padding: 2px; margin: -2px -4px 0 0; }
     .toast {
-      position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 9; padding: 12px 14px;
-      border-radius: 14px; background: #1d1d1f; color: #fff; font-size: 14px; text-align: center; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+      position: fixed; left: 16px; right: 16px; bottom: calc(var(--dock) + 12px); z-index: 9; padding: 12px 14px; border: 1px solid var(--border);
+      border-radius: 12px; background: var(--panel-2); color: var(--text); font-weight: 500; text-align: center; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
     }
+    #error { border-color: var(--danger); }
 
     .row { display: flex; gap: 8px; flex-wrap: wrap; }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; min-height: 42px;
-      padding: 8px 16px; background: var(--fill); color: var(--text); font-weight: 600; font-size: 14.5px; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; min-height: 44px;
+      padding: 8px 14px; background: var(--panel-2); color: var(--text); font-weight: 600; text-decoration: none;
     }
-    .btn.primary { background: var(--accent); color: #fff; }
-    .btn.big { width: 100%; min-height: 50px; font-size: 16px; border-radius: 14px; }
+    .btn .ico { width: 18px; height: 18px; }
+    .btn .ico.full { fill: currentColor; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn.big { width: 100%; min-height: 48px; }
+    .btn.risky { color: var(--danger-ink); }
     .btn:disabled { opacity: .45; }
+    .btn.busy { opacity: .5; pointer-events: none; }
     .field, .sheet input, .sheet select, .room select {
-      flex: 1; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px;
-      background: var(--panel); color: var(--text); user-select: text; -webkit-user-select: text;
+      flex: 1; min-width: 0; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--bg); color: var(--text); font-size: 16px; user-select: text; -webkit-user-select: text;
     }
-    .field:focus, .sheet input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    .room select { min-height: 40px; background: var(--panel); font-size: 14px; }
+    :root[data-theme=light] .sheet input, :root[data-theme=light] .sheet select, :root[data-theme=light] .field { background: #fff; }
+    .field:focus, .sheet input:focus { outline: none; border-color: var(--text); }
 
-    .sheet-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 5; }
+    .sheet-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 5; }
     .sheet {
-      position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 88vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
-      padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--sheet); animation: up .2s ease-out;
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 88vh; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+      padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); border-radius: 18px 18px 0 0;
+      background: var(--panel); animation: up .2s ease-out;
     }
     @keyframes up { from { transform: translateY(24px); opacity: 0; } }
-    .sheet h2 { margin: 0; font-size: 19px; letter-spacing: -.2px; }
+    .sheet h2 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
     .sheet p { margin: 0; color: var(--muted); }
     .sheet .row { flex-wrap: nowrap; }
-    .sheet .foot { font-size: 13px; }
+    .sheet .foot, .sheet .hint { font-size: 12px; }
+    .lbl { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: -8px; }
 
-    .pair { max-width: 420px; margin: 0 auto; padding: 10vh 24px 20px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
-    .pair > svg { width: 76px; height: 76px; margin: 0 auto 6px; }
-    .pair h2 { margin: 0; font-size: 24px; letter-spacing: -.4px; }
+    .pair { max-width: 420px; margin: 0 auto; padding: 12vh 24px 20px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    .pair > svg { width: 64px; height: 64px; margin: 0 auto 8px; }
+    .pair h2 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.6px; line-height: 1.15; }
     .pair p { margin: 0; color: var(--muted); }
-    .pair .steps { margin: 6px 0; padding: 14px 16px; border-radius: 14px; background: var(--fill); color: var(--text); text-align: left; }
-    .pair .or { margin-top: 10px; font-size: 13.5px; }
+    .pair .steps { margin: 8px 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); text-align: left; }
+    .pair .or { margin-top: 10px; font-size: 12px; }
     .pair .row { flex-wrap: nowrap; }
 
     .gifs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .gifs img { width: 100%; height: 84px; object-fit: cover; border-radius: 10px; border: 2px solid transparent; }
-    .gifs img.on { border-color: var(--accent); }
+    .gifs img.on { border-color: var(--text); }
     .vids { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
-    .vids button { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: none; text-align: left; }
-    .vids button.on { border-color: var(--accent); }
+    .vids button { position: relative; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--panel-2); text-align: left; }
+    .vids button.on { border-color: var(--text); }
     .vids img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
-    .vids .name { display: block; font-size: 12px; padding: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .vids .tag { position: absolute; top: 4px; right: 4px; font-size: 11px; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, .75); color: #fff; }
+    .vids .name { display: block; font-size: 12px; padding: 5px 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .vids .tag { position: absolute; top: 5px; right: 5px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 5px; background: rgba(0, 0, 0, .75); color: #fff; }
     .vids .tag.long { background: #b45309; }
-    .vids .more { grid-column: 1 / -1; padding: 10px; background: var(--fill); text-align: center; font-weight: 600; }
-    .ready { position: relative; border-radius: 14px; overflow: hidden; background: #000; color: #fff; min-height: 96px; display: grid; place-items: start center; }
+    .vids .more { grid-column: 1 / -1; padding: 10px; border: 1px solid var(--border); text-align: center; font-weight: 600; }
+    .ready { position: relative; flex: none; border-radius: 12px; overflow: hidden; background: #000; color: #fff; min-height: 96px; display: grid; place-items: start center; }
     .ready img { max-width: 100%; max-height: 200px; display: block; }
-    .ready .msg { padding: 14px; font-size: 14px; }
+    .ready .msg { padding: 14px; }
     .meme { position: absolute; left: 6px; right: 6px; bottom: 8px; text-align: center; text-transform: uppercase;
       font: 900 22px/1.05 Impact, "Arial Black", sans-serif; color: #fff; -webkit-text-stroke: 1.2px #000; paint-order: stroke fill;
       overflow-wrap: anywhere; pointer-events: none; }
@@ -232,42 +297,67 @@
     .meme.small { font-size: 15px; }
     /* Un extrait déjà choisi : rien d'autre à chercher. */
     .sheet.chosen #src, .sheet.chosen [data-pane] { display: none; }
-    .lbl { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
 
     /* Ajouter un son (appli Android) */
-    .round.add { background: var(--accent); color: #fff; }
-    .round.add .ico { width: 20px; height: 20px; stroke-width: 2.4; }
-    .pad .later { position: absolute; top: 7px; right: 7px; font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 999px; background: var(--panel); color: #b45309; }
     .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chips .tab { border-color: var(--border); min-height: 38px; color: var(--text); }
+    .chips .tab.active { background: var(--on); border-color: var(--text); }
     .chips .tab.off { opacity: .55; }
-    .btn.busy { opacity: .5; pointer-events: none; }
     .sheet.tall { height: 88vh; height: 88dvh; }
     .hits { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -16px; padding: 0 16px; }
-    .hit { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+    .hit { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
     .hit .n { flex: 1; min-width: 0; }
     .hit b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .hit small { color: var(--muted); font-size: 12.5px; }
-    .hit button { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 0; background: var(--fill); color: var(--text); }
+    .hit small { color: var(--muted); font-size: 12px; }
+    .hit button { flex: none; width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); padding: 0; }
     .hit button .ico { width: 18px; height: 18px; }
     .hit .pv .ico { fill: currentColor; stroke: none; }
-    .hit .pv.on { background: var(--accent); color: #fff; }
-    .hit .plus { background: none; border: 2px solid var(--accent); color: var(--accent); font-size: 22px; font-weight: 600; }
-    .hit .plus.done { background: var(--ok); border-color: var(--ok); color: #fff; font-size: 16px; }
-    .hit .state { font-size: 12.5px; font-weight: 650; padding: 3px 9px; border-radius: 999px; background: var(--fill); white-space: nowrap; }
-    .hit .state.w { color: #b45309; }
+    .hit .pv.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .hit .plus { font-size: 17px; font-weight: 600; }
+    .hit .plus.done { background: none; border-color: transparent; color: var(--ok); }
+    .hit .state { font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+    .hit .state.w { color: var(--warn); }
     .hit .state.k { color: var(--ok); }
-    .hit .state.e { color: var(--danger); }
-    .hit .act { width: auto; height: 34px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 600; }
-    .hint { font-size: 13.5px; }
-    .hint.bad { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #d97706 14%, var(--bg)); color: var(--text); }
-    .sheet .search label { background: var(--panel); border: 1px solid var(--border); }
+    .hit .state.e { color: var(--danger-ink); }
+    .hit .act { width: auto; height: 36px; padding: 0 10px; font-size: 12px; font-weight: 600; }
+    .hint.bad { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--warn) 12%, var(--panel)); color: var(--text); }
+    .sheet .search input { padding: 0; border: 0; background: none !important; }
+    .sheet .search label { background: var(--bg); }
     .emojis { display: flex; gap: 6px; flex-wrap: wrap; }
-    .emojis button { width: 42px; height: 42px; border-radius: 11px; border: 0; background: var(--fill); font-size: 21px; }
-    .emojis button.on { outline: 2px solid var(--accent); }
+    .emojis button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); font-size: 20px; padding: 0; }
+    .emojis button.on { background: var(--on); border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
     .emojis input { width: 96px; flex: none; }
     .toast.top { top: calc(12px + env(safe-area-inset-top)); bottom: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
-    .toast button { border: 0; background: none; color: #7cb8ff; font-weight: 650; padding: 4px 2px; }
+    .toast button { border: 0; background: none; color: var(--accent-ink); font-weight: 600; padding: 4px 2px; }
     #queue { display: grid; }
+
+    /* Découper un son ou une vidéo */
+    .head { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+    .head h2 { flex: 1; min-width: 0; }
+    #edit-panes button, #theme button { flex: auto; white-space: nowrap; }
+    #add-close { margin-top: auto; }
+    .pane { display: flex; flex-direction: column; gap: 12px; }
+    /* Les gestes sont pour la barre : la fiche ne défile pas sous le doigt. */
+    .cutter { display: block; width: calc(100% + 16px); margin: 0 -8px; touch-action: none; }
+    #wave { height: 148px; }
+    #film { height: 76px; }
+    .times { font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+    .sheet .times { color: var(--text); }
+    .slide { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-weight: 500; }
+    .slide span { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .sheet input[type=range] { grid-column: 1 / -1; min-height: 34px; padding: 0; border: 0; background: none !important; appearance: none; -webkit-appearance: none; }
+    input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--wave-off); }
+    input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--wave-off); }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border: 0; border-radius: 50%; background: var(--accent); }
+    input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--accent); }
+    .sheet input[type=range]:focus { outline: none; }
+    details.fine summary { padding: 6px 0; font-weight: 600; }
+    #fx-fine { display: grid; gap: 10px; padding-top: 6px; }
+    .ready video { width: 100%; max-height: 34vh; display: block; object-fit: contain; }
+    .sheet.cutting #src, .sheet.cutting [data-pane] { display: none; }
+    #recut { align-items: center; }
+    #recut .foot { flex: 1; }
+    #recut input { flex: 0 0 76px; text-align: center; }
     @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
   </style>
 </head>
@@ -283,13 +373,17 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z" stroke="none"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" stroke="none"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
-    <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 2C9 2 2 9 2 32s7 30 30 30 30-7 30-30S55 2 32 2z" fill="#1d1d1f" stroke="none"/><rect x="15" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".9" stroke="none"/><rect x="34" y="15" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="15" y="34" width="15" height="15" rx="4.5" fill="#fff" fill-opacity=".35" stroke="none"/><rect x="34" y="34" width="15" height="15" rx="4.5" fill="#0a84ff" stroke="none"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="#26292f" stroke="none"/><rect x="13" y="13" width="38" height="38" rx="10" fill="#f5b83d" stroke="none"/><path d="M23 26v12M29 21v22M35 24v16M41 28v8" fill="none" stroke="#1b1d21" stroke-width="3.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6.5" r="2.8"/><circle cx="6" cy="17.5" r="2.8"/><path d="M8.4 8 20 17.5M8.4 16 20 6.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
   </svg>
 
   <div id="home">
     <header>
-      <div class="title"><h1>Soundboard</h1><button type="button" class="round" id="search-open" aria-label="Chercher un son" hidden><svg class="ico"><use href="#i-search"/></svg></button><button type="button" class="round add" id="add-open" aria-label="Ajouter un son" hidden><svg class="ico"><use href="#i-plus"/></svg></button><button type="button" class="status" id="status"></button></div>
+      <div class="title"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>Soundboard</h1><button type="button" class="status" id="status"></button><button type="button" class="round" id="search-open" aria-label="Chercher un son" hidden><svg class="ico"><use href="#i-search"/></svg></button><button type="button" class="round add" id="add-open" aria-label="Ajouter un son" hidden><svg class="ico"><use href="#i-plus"/></svg></button></div>
       <form class="search" id="search-row" hidden><label><svg class="ico"><use href="#i-search"/></svg><input type="search" id="search" placeholder="Chercher un son…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label><button type="button" id="search-close">Annuler</button></form>
       <div class="seg" id="where">
         <button type="button" data-where="pc">Sur le PC</button>
@@ -316,9 +410,17 @@
     </div>
     <main id="grid"></main>
     <footer>
-      <button type="button" id="random"><svg class="ico"><use href="#i-dice"/></svg>Au hasard</button>
-      <button type="button" class="clip" id="clip" hidden aria-label="Envoyer un extrait à un pote"><svg class="ico"><use href="#i-send"/></svg></button>
-      <button type="button" class="stop" id="stop"><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
+      <div class="now" id="now" hidden>
+        <div class="track"><i id="now-bar"></i></div>
+        <span class="badge" id="now-badge"></span>
+        <div class="who"><b id="now-name"></b><small id="now-sub"></small></div>
+        <span class="left" id="now-left"></span>
+      </div>
+      <div class="keys">
+        <button type="button" id="random"><svg class="ico"><use href="#i-dice"/></svg>Au hasard</button>
+        <button type="button" id="clip" hidden aria-label="Envoyer un extrait à un pote"><svg class="ico"><use href="#i-send"/></svg><span>Envoyer</span></button>
+        <button type="button" class="stop" id="stop"><svg class="ico"><use href="#i-stop"/></svg>Tout arrêter</button>
+      </div>
     </footer>
   </div>
 
@@ -355,6 +457,12 @@
       <form class="row" data-paste><input class="field" inputmode="url" placeholder="ou colle son adresse" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn">Relier</button></form>
       <p class="foot"><span id="pc-foot"></span> <button type="button" class="link" id="update-check" hidden>Chercher une mise à jour</button></p>
     </div>
+    <div class="lbl">Couleurs</div>
+    <div class="seg" id="theme">
+      <button type="button" data-theme-is="dark">Nuit</button>
+      <button type="button" data-theme-is="light">Jour</button>
+      <button type="button" data-theme-is="system">Comme le téléphone</button>
+    </div>
     <button type="button" class="btn big" id="pc-close">Fermer</button>
   </div>
 
@@ -373,7 +481,13 @@
     </div>
     <div data-pane="file" hidden><label class="btn big">Choisir une photo ou une vidéo<input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,video/quicktime" hidden></label>
       <p class="foot" style="margin-top:10px">Une longue vidéo est coupée à 1 min 20.</p></div>
-    <div class="ready" id="ready" hidden><img id="ready-img" alt="" hidden><div class="msg" id="ready-msg"></div><div class="meme" id="meme"></div></div>
+    <div class="ready" id="ready" hidden><img id="ready-img" alt="" hidden><video id="cut-video" playsinline preload="auto" hidden></video><div class="msg" id="ready-msg"></div><div class="meme" id="meme"></div></div>
+    <div class="pane" id="passage" hidden>
+      <canvas class="cutter" id="film"></canvas>
+      <p class="times" id="film-info"></p>
+      <div class="row"><button type="button" class="btn" id="other">Autre vidéo</button><button type="button" class="btn" id="film-play" style="flex:1"><svg class="ico full"><use href="#i-play"/></svg>Voir le passage</button></div>
+      <div class="row" id="recut" hidden><p class="foot">Vidéo longue : 40 s sont prises à partir de</p><input id="recut-at" maxlength="8" autocomplete="off" aria-label="Moment de la vidéo"><button type="button" class="btn" id="recut-go">Reprendre</button></div>
+    </div>
     <div class="lbl">Texte en gros (facultatif)</div>
     <input id="ctitle" maxlength="60" placeholder="QUAND KEVIN RATE SON TIR">
     <div class="lbl" id="start-lbl" hidden>Commencer à (secondes)</div>
@@ -396,7 +510,7 @@
         <button type="button" class="tab active" data-site="myinstants">MyInstants</button>
         <button type="button" class="tab" data-site="freesound">Freesound</button>
       </div>
-      <p class="hint" id="add-hint">▶ s'écoute sur ce téléphone seulement, jamais dans Discord. + l'ajoute.</p>
+      <p class="hint" id="add-hint">L'écoute reste sur ce téléphone, jamais dans Discord. + ajoute le son.</p>
       <div class="hits" id="add-hits"></div>
       <form class="search" id="add-form"><label><svg class="ico"><use href="#i-search"/></svg><input type="search" id="add-q" placeholder="Chercher un son…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label></form>
     </div>
@@ -413,14 +527,35 @@
   </div>
 
   <div class="sheet" id="edit-sheet" hidden>
-    <h2>Modifier le son</h2>
+    <div class="head"><h2>Modifier le son</h2>
+      <button type="button" class="round" id="undo" aria-label="Annuler la dernière retouche" hidden><svg class="ico"><use href="#i-undo"/></svg></button>
+      <button type="button" class="round" id="redo" aria-label="Refaire" hidden><svg class="ico"><use href="#i-redo"/></svg></button></div>
+    <div class="seg" id="edit-panes" hidden>
+      <button type="button" data-pane2="cut">Couper</button>
+      <button type="button" data-pane2="fx">Volume et effets</button>
+      <button type="button" data-pane2="name">Nom</button>
+    </div>
+    <div class="pane" data-edit="cut" hidden>
+      <canvas class="cutter" id="wave"></canvas>
+      <p class="times" id="cut-info"></p>
+      <div class="row"><button type="button" class="btn" id="cut-add" style="flex:1"><svg class="ico"><use href="#i-scissors"/></svg>Enlever un passage</button><button type="button" class="btn" id="cut-back" aria-label="Remettre ce passage" hidden>Remettre</button></div>
+      <p class="foot">Glisse les poignées. Écarte deux doigts pour zoomer. Touche l'onde pour écouter à partir de là.</p>
+    </div>
+    <div class="pane" data-edit="fx" hidden>
+      <label class="slide">Volume de ce son <span id="vol-text"></span><input type="range" id="vol" min="0" max="200" step="5"></label>
+      <div class="chips" id="fx"></div>
+      <details class="fine"><summary>Régler plus finement</summary><div id="fx-fine"></div></details>
+    </div>
+    <div class="pane" data-edit="name">
     <input id="edit-name" maxlength="80" placeholder="Nom du son" autocomplete="off">
     <div class="lbl">Emoji</div>
     <div class="emojis" id="edit-emojis"></div>
     <div class="lbl">Onglet</div>
     <div class="chips" id="edit-tabs"></div>
     <p class="foot" id="edit-foot"></p>
-    <div class="row"><button class="btn" id="edit-remove">Supprimer</button><button class="btn primary" id="edit-ok" style="flex:1">OK</button></div>
+    <button type="button" class="btn risky" id="edit-remove"><svg class="ico"><use href="#i-trash"/></svg>Supprimer</button>
+    </div>
+    <div class="row"><button type="button" class="btn" id="edit-cancel">Annuler</button><button type="button" class="btn" id="listen" style="flex:1" hidden><svg class="ico full"><use href="#i-play"/></svg>Écouter</button><button type="button" class="btn primary" id="edit-ok" style="flex:1">Enregistrer</button></div>
   </div>
 
   <div class="sheet" id="share-sheet" hidden>
@@ -452,6 +587,8 @@
     let inRoom = false;
     let picked = null;
     let playing = new Set(); // sons en cours sur le PC
+    const pcNow = new Map(); // leur avancée : id → { from, ms, loop } (PC récent)
+    let tabStyles = {};
     let tab = null;
     try { tab = localStorage.getItem("tab"); } catch {}
 
@@ -465,7 +602,7 @@
       const signal = path === "/api/state" ? AbortSignal.timeout?.(8000) : undefined;
       return fetch(`${path}?${q}`, { method, body: file, signal, cache: "no-store" }).then(async (r) => {
         const body = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(body.error || `erreur ${r.status}`);
+        if (!r.ok) throw Object.assign(new Error(body.error || `erreur ${r.status}`), { status: r.status });
         return body;
       }, () => { throw new Error("Le PC ne répond pas"); });
     }
@@ -487,6 +624,8 @@
       svg.append(use);
       return svg;
     }
+    /** Bouton avec icône et texte. */
+    const label = (id, name, text) => $(id).replaceChildren(icon(name, "full"), text);
 
     // ---------- Copies gardées dans le téléphone ----------
     // Une copie par version : « id:version », « img/id:version », « clip/id:version »…
@@ -680,6 +819,16 @@
       [...local.keys()].forEach(stopLocal);
       markPlaying();
     }
+    /** La sortie des sons joués ici, avec de quoi ne pas saturer quand plusieurs se superposent. */
+    function audioOut() {
+      if (!ctx) {
+        ctx = new AudioContext();
+        out = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.1 });
+        out.connect(ctx.destination);
+      }
+      ctx.resume();
+      return out;
+    }
     /** Comme sur le PC : retoucher un son l'arrête. */
     async function playHere(s) {
       if (stopLocal(s.id)) return markPlaying();
@@ -688,13 +837,7 @@
       local.set(s.id, p);
       markPlaying();
       try {
-        if (!ctx) {
-          ctx = new AudioContext();
-          // Évite de saturer quand plusieurs sons se superposent.
-          out = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.002, release: 0.1 });
-          out.connect(ctx.destination);
-        }
-        ctx.resume();
+        audioOut();
         const data = s.local ? await localData(s) : await fileData(soundItem(s), "Ce son");
         if (p.cancelled) return;
         const audio = new Audio(URL.createObjectURL(new Blob([data])));
@@ -834,6 +977,30 @@
       img.src = imageUrls.get(item.key);
     }
 
+    /** Un temps qui change : chiffres tous de la même largeur, ponctuation serrée. Rien ne tremble. */
+    function showTime(el, text) {
+      if (el.textContent === text) return;
+      el.replaceChildren(...text.split(/([:,.]+)/).map((part, i) => (i % 2 ? Object.assign(document.createElement("i"), { textContent: part }) : part)));
+    }
+    /** 4 200 ms → « 0:04 » */
+    const clock = (ms) => `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, "0")}`;
+    /** Repère d'un onglet, comme sur le PC : son emoji, sinon un point de la couleur la plus présente parmi ses sons. */
+    function tabMark(name) {
+      const style = tabStyles[name] || {};
+      const seen = new Map();
+      let best = "";
+      for (const s of sounds) {
+        if (s.category !== name || !s.color) continue;
+        seen.set(s.color, (seen.get(s.color) || 0) + 1);
+        if (!best || seen.get(s.color) > seen.get(best)) best = s.color;
+      }
+      const dot = document.createElement("i");
+      dot.className = style.emoji ? "dot emoji" : "dot";
+      if (style.emoji) dot.dataset.e = style.emoji;
+      dot.style.setProperty("--c", style.color || best || "var(--muted)");
+      return dot;
+    }
+
     function padElement(s) {
       const b = document.createElement("button");
       b.type = "button";
@@ -858,6 +1025,13 @@
       bar.className = "bar";
       b.append(pic, name, bar);
       if (s.favorite) b.append(icon("star", "fav"));
+      if (!s.waiting) {
+        const time = document.createElement("span");
+        time.className = "time";
+        time.dataset.ms = s.ms || "";
+        showTime(time, s.ms ? clock(s.ms) : "");
+        b.append(time);
+      }
       if (s.waiting) {
         const later = document.createElement("span");
         later.className = "later";
@@ -865,7 +1039,7 @@
         b.append(later);
       }
       b.onclick = () => press(s);
-      // Appui long : nom, emoji et onglet.
+      // Appui long : couper, volume, effets, nom…
       if (APP) b.oncontextmenu = (e) => { e.preventDefault(); openEdit(s); };
       return b;
     }
@@ -911,6 +1085,7 @@
       tab = value;
       try { value ? localStorage.setItem("tab", value) : localStorage.removeItem("tab"); } catch {}
       render();
+      document.querySelector("#tabs .active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
       scrollTo(0, 0);
     }
 
@@ -925,7 +1100,9 @@
         const b = document.createElement("button");
         b.type = "button";
         b.className = "tab" + (tab === value ? " active" : "");
-        b.textContent = label;
+        b.dataset.n = !value ? sounds.length : value === FAV ? sounds.filter((s) => s.favorite).length : value === CLIPS ? clips.length : sounds.filter((s) => s.category === value).length;
+        if (value && value !== FAV && value !== CLIPS) b.append(tabMark(value));
+        b.append(label);
         b.onclick = () => setTab(value);
         return b;
       }));
@@ -937,12 +1114,13 @@
         return div;
       };
       const parts = [];
-      const group = (label, list, element) => {
+      const group = (label, list, element, mark) => {
         if (!list.length) return;
         const head = document.createElement("div");
         head.className = "group";
         const count = document.createElement("small");
         count.textContent = list.length;
+        if (mark) head.append(tabMark(label));
         head.append(label, count);
         parts.push(head, grid(list, element));
       };
@@ -968,7 +1146,7 @@
         parts.push(grid(visible()));
       } else {
         // « Tous » : un groupe par onglet, comme sur le PC.
-        for (const c of cats) group(c, favFirst(sounds.filter((s) => s.category === c)));
+        for (const c of cats) group(c, favFirst(sounds.filter((s) => s.category === c)), padElement, true);
         group("Sans onglet", favFirst(sounds.filter((s) => !s.category)));
       }
       $("grid").replaceChildren(...parts);
@@ -976,18 +1154,95 @@
       markMissing();
     }
 
+    /** Où en sont les sons du PC. Un écart minuscule d'une réponse à l'autre ne fait pas sauter la barre. */
+    function followPc(list) {
+      const ids = new Set(list.map((p) => p.id));
+      for (const id of [...pcNow.keys()]) if (!ids.has(id)) pcNow.delete(id);
+      for (const p of list) {
+        const from = performance.now() - p.at;
+        const old = pcNow.get(p.id);
+        if (!old || Math.abs(old.from - from) > 350) pcNow.set(p.id, { from, ms: p.ms || 0, loop: p.loop });
+      }
+    }
+    /** Avancée d'un son en cours : { at, ms, loop } en millisecondes (ms : 0 si on ne la connaît pas). */
+    function progressOf(id) {
+      if (here) {
+        const audio = local.get(id)?.audio;
+        if (!audio || !Number.isFinite(audio.duration)) return { at: 0, ms: 0 };
+        return { at: audio.currentTime * 1000, ms: audio.duration * 1000, loop: audio.loop };
+      }
+      const p = pcNow.get(id);
+      if (!p) return { at: 0, ms: 0 };
+      const at = performance.now() - p.from;
+      return { at: p.ms ? (p.loop ? at % p.ms : Math.min(at, p.ms)) : at, ms: p.ms, loop: p.loop };
+    }
+    /** « −3,2 » sous une minute, « −1:23 » au-delà, comme sur le PC. */
+    const leftOf = ({ at, ms }) => !ms ? "" : ms - at >= 60000 ? `−${clock(ms - at)}` : `−${Math.max(0, (ms - at) / 1000).toFixed(1).replace(".", ",")}`;
+    const fill = (p) => p.ms ? `run ${p.ms}ms linear -${p.at}ms ${p.loop ? "infinite" : "1 forwards"}` : "";
+
+    let ticking = 0;
     /** Allume les pads en cours, sans refaire la grille. */
     function markPlaying() {
       const now = here ? local : playing;
       all(".pad").forEach((pad) => {
         const on = now.has(pad.dataset.id);
         pad.classList.toggle("playing", on);
-        const audio = on && here ? local.get(pad.dataset.id).audio : null;
-        const length = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
-        pad.querySelector(".bar").style.animation = length ? `run ${length}s linear -${audio.currentTime}s ${audio.loop ? "infinite" : "1 forwards"}` : "";
+        pad.querySelector(".bar").style.animation = on ? fill(progressOf(pad.dataset.id)) : "";
+        const time = pad.querySelector(".time");
+        if (time && !on) showTime(time, time.dataset.ms ? clock(time.dataset.ms) : "");
       });
       $("stop").classList.toggle("on", now.size > 0);
+      renderNow();
+      if (now.size && !ticking) ticking = setInterval(countDown, 100);
+      if (!now.size) ticking = clearInterval(ticking) || 0;
+      countDown();
     }
+    /** Dernier son lancé : il est affiché dans la barre du bas. */
+    function latest() {
+      const now = here ? local : playing;
+      return [...now.keys()].reduce((a, b) => (a !== null && progressOf(a).at < progressOf(b).at ? a : b), null);
+    }
+    let shown = null; // son affiché dans la barre du bas
+    function renderNow() {
+      const id = latest();
+      const s = id !== null && sounds.find((x) => x.id === id);
+      $("now").hidden = id === null;
+      if (id === null) return (shown = null);
+      if (shown !== id) {
+        shown = id;
+        $("now").style.setProperty("--c", s?.color || "var(--muted)");
+        const badge = $("now-badge");
+        const plain = () => badge.replaceChildren(s?.emoji || autoEmoji(s?.name || "") || icon("note"));
+        plain();
+        if (s?.img) {
+          const img = document.createElement("img");
+          img.alt = "";
+          img.onload = () => shown === id && badge.replaceChildren(img);
+          setImage(img, imageItem(s));
+        }
+        $("now-name").textContent = s?.name || "Un son du PC";
+      }
+      const p = progressOf(id);
+      const others = (here ? local : playing).size - 1;
+      const friend = !here && room.members.find((m) => m.id === room.target);
+      $("now-sub").textContent = others ? `Et ${plural(others, "autre son", "autres sons")} en même temps` : p.loop ? "En boucle" : here ? "Sur ce téléphone" : friend ? `Chez ${friend.name}` : "Dans Discord";
+      $("now-bar").style.animation = fill(p);
+    }
+    function countDown() {
+      for (const pad of all(".pad.playing")) {
+        const time = pad.querySelector(".time");
+        const left = time && leftOf(progressOf(pad.dataset.id));
+        if (left) showTime(time, left);
+      }
+      if (shown !== null) showTime($("now-left"), leftOf(progressOf(shown)));
+    }
+    // Les messages et la fin de la liste restent au-dessus de la barre du bas.
+    new ResizeObserver(([e]) => document.documentElement.style.setProperty("--dock", `${e.target.offsetHeight}px`)).observe(document.querySelector("footer"));
+
+    all("#theme button").forEach((b) => (b.onclick = () => { theme(b.dataset.themeIs); showTheme(); }));
+    const showTheme = () => all("#theme button").forEach((b) => b.classList.toggle("on", b.dataset.themeIs === theme()));
+    showTheme();
+
     function markMissing() {
       const lost = (list, item) => new Set(list.filter((x) => refused.has(item(x).key)).map((x) => x.id));
       const [pads, tiles] = [lost(pcSounds, soundItem), lost(clips, clipItem)];
@@ -1001,6 +1256,7 @@
       mergeAdded();
       clips = state.clips || [];
       tabOrder = state.tabs || [];
+      tabStyles = state.tab_styles || {};
       stopPrevious = state.stop_previous;
     }
     const newer = (a, b) => {
@@ -1066,11 +1322,12 @@
         if (key !== last) {
           last = key;
           playing = new Set(state.playing);
+          followPc(state.now || []);
           inRoom = state.in_room;
           room = state.room || room;
           renderRoom();
-          const { sounds: list, clips: extras, tabs, stop_previous } = state;
-          const saved = JSON.stringify({ sounds: list, clips: extras, tabs, stop_previous });
+          const { sounds: list, clips: extras, tabs, tab_styles, stop_previous } = state;
+          const saved = JSON.stringify({ sounds: list, clips: extras, tabs, tab_styles, stop_previous });
           if (saved !== lastSounds) {
             lastSounds = saved;
             apply(state);
@@ -1129,22 +1386,719 @@
     // ---------- Panneaux ----------
     function openPanel(id) {
       if (id !== "add-sheet") stopPreview();
+      if (id !== "edit-sheet") closeEditor();
+      if (id !== "sheet") pausePassage();
       for (const sheet of all(".sheet")) sheet.hidden = sheet.id !== id;
       $("sheet-bg").hidden = !id;
     }
-    $("sheet-bg").onclick = () => (shareOpen() ? cancelShare() : openPanel(null));
+    $("sheet-bg").onclick = () => (shareOpen() ? cancelShare() : !$("edit-sheet").hidden ? leaveEdit() : openPanel(null));
     $("pc-close").onclick = () => openPanel(null);
     $("status").onclick = () => { renderQueue(); openPanel("pc-sheet"); };
     /** Touche retour d'Android : vrai si elle a fermé quelque chose. */
     function goBack() {
       if (watching) closeClip();
       else if (shareOpen()) cancelShare();
-      else if (!$("edit-sheet").hidden && editFrom) openPanel(editFrom);
+      else if (!$("edit-sheet").hidden) leaveEdit();
       else if (!$("sheet-bg").hidden) openPanel(null);
       else if (search !== null) setSearch(null);
       else return false;
       return true;
     }
+
+    // ---------- Barre de temps à découper (sons et vidéos) ----------
+    // Un doigt : déplacer une poignée, ou toucher pour écouter de là.
+    // Deux doigts : zoomer et se déplacer. `max` : durée gardée au plus.
+    const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+    /** 62 300 ms → « 1:02,3 » */
+    function fmtTime(ms, digits = 1) {
+      const unit = 10 ** digits;
+      const n = Math.round((Math.max(0, ms) / 1000) * unit);
+      const sec = String(Math.floor(n / unit) % 60).padStart(2, "0");
+      return `${Math.floor(n / unit / 60)}:${sec}${digits ? `,${String(n % unit).padStart(digits, "0")}` : ""}`;
+    }
+    const fmtLong = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1).replace(".", ",")} s`;
+
+    function timeline(canvas, on) {
+      const PAD = 20; // place des poignées, dessinées autour de la partie gardée
+      const REACH = 30; // un doigt est large : la poignée se prend d'aussi loin
+      const MIN = 50;
+      const t = { total: 0, start: 0, end: 0, cuts: [], peaks: [], frames: null, color: "", max: Infinity, view: [0, 1], head: null, sel: -1 };
+      const fingers = new Map();
+      let grab = null; // { what, dx } poignée tenue
+      let moved = false;
+      let from = null; // début d'un geste à un doigt hors d'une poignée
+      let pinch = null;
+      let edge = 0;
+      let drawing = 0;
+      const width = () => canvas.clientWidth || 1;
+      const inner = () => width() - PAD * 2;
+      const x = (ms) => PAD + ((ms - t.view[0]) / (t.view[1] - t.view[0])) * inner();
+      const at = (px) => t.view[0] + ((px - PAD) / inner()) * (t.view[1] - t.view[0]);
+      const draw = () => (drawing ||= requestAnimationFrame(() => { drawing = 0; paint(); }));
+
+      function look(a, span) {
+        span = clamp(span, Math.min(300, t.total), t.total);
+        a = clamp(a, 0, t.total - span);
+        t.view = [a, a + span];
+        on.view?.();
+        draw();
+      }
+      /** Les poignées et leur place ; celles de la partie gardée sont dehors. */
+      function handles() {
+        const list = [{ what: "start", px: x(t.start) - 7, ms: t.start }, { what: "end", px: x(t.end) + 7, ms: t.end }];
+        t.cuts.forEach((c, i) => list.push({ what: "from", i, px: x(c.from_ms), ms: c.from_ms }, { what: "to", i, px: x(c.to_ms), ms: c.to_ms }));
+        return list;
+      }
+      function nearest(px) {
+        let best = null;
+        for (const h of handles()) {
+          const d = Math.abs(h.px - px);
+          if (h.px >= 0 && h.px <= width() && d <= REACH && (!best || d < best.d)) best = { ...h, d };
+        }
+        return best;
+      }
+      function put(ms) {
+        ms = Math.round(ms);
+        if (grab.what === "start") {
+          t.start = clamp(ms, 0, t.end - MIN);
+          if (t.end - t.start > t.max) t.end = t.start + t.max;
+        } else if (grab.what === "end") {
+          t.end = clamp(ms, t.start + MIN, t.total);
+          if (t.end - t.start > t.max) t.start = t.end - t.max;
+        } else {
+          const c = t.cuts[grab.i];
+          const [before, after] = [t.cuts[grab.i - 1]?.to_ms ?? t.start, t.cuts[grab.i + 1]?.from_ms ?? t.end];
+          if (grab.what === "from") c.from_ms = clamp(ms, before, c.to_ms - 20);
+          else c.to_ms = clamp(ms, c.from_ms + 20, after);
+        }
+        on.move?.(grab.what === "start" ? t.start : grab.what === "end" ? t.end : t.cuts[grab.i][`${grab.what}_ms`]);
+        draw();
+      }
+      /** Poignée tenue contre le bord d'une barre zoomée : la barre défile. */
+      function crawl() {
+        if (!grab) return (edge = 0);
+        const px = [...fingers.values()][0]?.x ?? 0;
+        const way = px < 16 ? -1 : px > width() - 16 ? 1 : 0;
+        const span = t.view[1] - t.view[0];
+        if (way && span < t.total) {
+          look(t.view[0] + way * span * 0.012, span);
+          put(at(px - grab.dx));
+        }
+        edge = requestAnimationFrame(crawl);
+      }
+      const spot = (e) => ({ x: e.clientX - canvas.getBoundingClientRect().left });
+
+      canvas.onpointerdown = (e) => {
+        if (!t.total) return;
+        canvas.setPointerCapture(e.pointerId);
+        fingers.set(e.pointerId, spot(e));
+        if (fingers.size === 2) {
+          const [a, b] = [...fingers.values()].map((f) => f.x);
+          pinch = { gap: Math.max(20, Math.abs(a - b)), ms: at((a + b) / 2), span: t.view[1] - t.view[0] };
+          if (grab && moved) on.commit?.();
+          grab = from = null;
+          return;
+        }
+        if (fingers.size > 2) return;
+        const px = spot(e).x;
+        moved = false;
+        const h = nearest(px);
+        if (h) {
+          grab = { what: h.what, i: h.i, dx: px - x(h.ms) };
+          t.sel = h.i ?? -1;
+          on.hold?.();
+          on.select?.();
+          draw();
+          edge ||= requestAnimationFrame(crawl);
+        } else from = { px, view: t.view[0], start: t.start, slide: on.slide && at(px) > t.start && at(px) < t.end };
+      };
+      canvas.onpointermove = (e) => {
+        if (!fingers.has(e.pointerId)) return;
+        fingers.set(e.pointerId, spot(e));
+        if (pinch) {
+          if (fingers.size < 2) return;
+          const [a, b] = [...fingers.values()].map((f) => f.x);
+          const span = clamp((pinch.span * pinch.gap) / Math.max(20, Math.abs(a - b)), Math.min(300, t.total), t.total);
+          return look(pinch.ms - (((a + b) / 2 - PAD) / inner()) * span, span);
+        }
+        const px = spot(e).x;
+        if (grab) {
+          moved = true;
+          return put(at(px - grab.dx));
+        }
+        if (!from || (!moved && Math.abs(px - from.px) < 8)) return;
+        const span = t.view[1] - t.view[0];
+        const by = ((px - from.px) / inner()) * span;
+        if (from.slide) {
+          // Tout le passage glisse, sans changer de durée.
+          if (!moved) on.hold?.();
+          const length = t.end - t.start;
+          t.start = Math.round(clamp(from.start + by, 0, t.total - length));
+          t.end = t.start + length;
+          on.move?.(t.start);
+          draw();
+        } else look(from.view - by, span);
+        moved = true;
+      };
+      canvas.onpointerup = canvas.onpointercancel = (e) => {
+        if (!fingers.delete(e.pointerId)) return;
+        if (pinch) {
+          if (!fingers.size) pinch = null;
+          return;
+        }
+        const [held, tap] = [grab || (from?.slide && moved), from && !moved && e.type === "pointerup" ? at(from.px) : null];
+        grab = from = null;
+        if (held && moved) on.commit?.();
+        if (tap != null) {
+          t.sel = t.cuts.findIndex((c) => tap >= c.from_ms && tap <= c.to_ms);
+          on.select?.();
+          if (t.sel < 0) on.tap?.(clamp(tap, 0, t.total));
+        }
+        draw();
+      };
+
+      function paint() {
+        const dpr = devicePixelRatio || 1;
+        const [w, h] = [width(), canvas.clientHeight];
+        if (!canvas.clientWidth) return;
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        const c = canvas.getContext("2d");
+        c.scale(dpr, dpr);
+        const css = getComputedStyle(document.documentElement);
+        const v = (name) => css.getPropertyValue(name).trim();
+        const box = (a, y, bw, bh, r) => { c.beginPath(); c.roundRect(a, y, bw, bh, r); };
+        const [top, tall] = [16, h - 20];
+        const [xs, xe] = [x(t.start), x(t.end)];
+        const text = (s, px, y, color, max = w) => {
+          c.font = '600 12px "Schibsted Grotesk", system-ui, sans-serif';
+          const half = c.measureText(s).width / 2;
+          c.textAlign = "center";
+          c.fillStyle = color;
+          c.fillText(s, clamp(px, half + 2, max - half - 2), y);
+        };
+        if (t.frames) {
+          // La vidéo : des images côte à côte, assombries hors du passage.
+          const slot = Math.max(28, tall * t.frames.ratio);
+          c.save();
+          box(PAD, top, inner(), tall, 8);
+          c.clip();
+          c.fillStyle = "#272a31";
+          c.fillRect(0, top, w, tall);
+          for (let px = PAD; px < w - PAD; px += slot) {
+            const img = t.frames.near(at(px + slot / 2));
+            if (img) c.drawImage(img, px, top, slot, tall);
+          }
+          c.fillStyle = "rgba(0, 0, 0, .62)";
+          if (xs > PAD) c.fillRect(PAD, top, xs - PAD, tall);
+          if (xe < w - PAD) c.fillRect(xe, top, w, tall);
+          c.restore();
+        } else {
+          const n = t.peaks.length;
+          const loud = Math.max(0.05, ...t.peaks);
+          for (let px = PAD; px < w - PAD; px += 4) {
+            const [a, b] = [at(px), at(px + 4)];
+            const i = clamp(Math.floor((a / t.total) * n), 0, n - 1);
+            let peak = 0;
+            for (let k = i; k < Math.max(i + 1, Math.ceil((b / t.total) * n)); k++) peak = Math.max(peak, t.peaks[k] || 0);
+            const bar = Math.max(2, (peak / loud) * (tall - 14));
+            const ms = (a + b) / 2;
+            const kept = ms >= t.start && ms <= t.end && !t.cuts.some((k) => ms >= k.from_ms && ms < k.to_ms);
+            c.fillStyle = kept ? t.color || v("--accent") : v("--wave-off");
+            box(px, top + (tall - bar) / 2, 2.6, bar, 1.3);
+            c.fill();
+          }
+        }
+        // Passages enlevés.
+        const danger = v("--danger");
+        t.cuts.forEach((cut, i) => {
+          const [a, b] = [Math.max(x(cut.from_ms), 0), Math.min(x(cut.to_ms), w)];
+          if (b <= a) return;
+          c.globalAlpha = i === t.sel ? 0.26 : 0.14;
+          c.fillStyle = danger;
+          c.fillRect(a, top, b - a, tall);
+          c.globalAlpha = 1;
+          for (const ms of [cut.from_ms, cut.to_ms]) {
+            const px = x(ms);
+            box(px - 1.5, top, 3, tall, 1.5);
+            c.fillStyle = danger;
+            c.fill();
+            c.beginPath();
+            c.arc(px, top + tall / 2, 8, 0, Math.PI * 2);
+            c.fill();
+            c.beginPath();
+            c.arc(px, top + tall / 2, 3.5, 0, Math.PI * 2);
+            c.fillStyle = "#fff";
+            c.fill();
+          }
+          if (b - a > 62) text("enlevé", (a + b) / 2, top + 13, danger);
+        });
+        // Cadre de la partie gardée et ses deux poignées.
+        const accent = v("--accent");
+        c.fillStyle = accent;
+        c.fillRect(xs, top, xe - xs, 2.5);
+        c.fillRect(xs, top + tall - 2.5, xe - xs, 2.5);
+        for (const [px, r] of [[xs - 14, [7, 0, 0, 7]], [xe, [0, 7, 7, 0]]]) {
+          box(px, top, 14, tall, r);
+          c.fillStyle = accent;
+          c.fill();
+          box(px + 5.75, top + tall / 2 - 10, 2.5, 20, 1.25);
+          c.fillStyle = v("--on-accent");
+          c.fill();
+        }
+        if (t.head != null) {
+          const px = x(t.head);
+          box(px - 1, top - 3, 2, tall + 6, 1);
+          c.fillStyle = t.frames ? "#fff" : v("--text");
+          c.fill();
+        }
+        // Le temps au-dessus de la poignée tenue : le doigt la cache.
+        if (grab) {
+          const ms = grab.what === "start" ? t.start : grab.what === "end" ? t.end : t.cuts[grab.i]?.[`${grab.what}_ms`] ?? 0;
+          text(fmtTime(ms, 2), x(ms), 11, v("--text"));
+        } else if (t.view[1] - t.view[0] < t.total - 1) {
+          // Zoomé : où l'on est dans le fichier entier.
+          const [a, b] = t.view.map((ms) => PAD + (ms / t.total) * inner());
+          box(PAD, 5, inner(), 3, 1.5);
+          c.fillStyle = v("--border");
+          c.fill();
+          box(a, 5, Math.max(6, b - a), 3, 1.5);
+          c.fillStyle = v("--muted");
+          c.fill();
+        }
+      }
+      new ResizeObserver(draw).observe(canvas);
+      return Object.assign(t, { draw, zoomOut: () => look(0, t.total) });
+    }
+
+    /** Les morceaux joués entre `a` et `b`, passages enlevés sautés. */
+    function keptParts(a, b, cuts) {
+      const parts = [];
+      for (const c of [...cuts].sort((p, q) => p.from_ms - q.from_ms)) {
+        if (c.from_ms >= b || c.to_ms <= a) continue;
+        if (c.from_ms > a) parts.push([a, c.from_ms]);
+        a = Math.max(a, c.to_ms);
+      }
+      if (a < b) parts.push([a, b]);
+      return parts;
+    }
+
+    // ---------- Éditeur de sons : couper, volume, effets ----------
+    // Rien n'est changé avant « Enregistrer ». L'écoute est faite par le PC
+    // (mêmes effets que dans Discord) et jouée sur ce téléphone seulement.
+    const LISTEN_MS = 30_000; // comme PHONE_PREVIEW_MS (lib.rs)
+    const FX_DEFAULT = { speed: 1, pitch: 0, reverse: false, tone: "normal", echo: 0, fade_in_ms: 0, fade_out_ms: 0 };
+    // Mêmes effets que sur le PC (app.js, FX_PRESETS).
+    const FX_PRESETS = [
+      ["🐿️ Écureuil", { pitch: 7, speed: 1.15 }], ["😈 Démon", { pitch: -7 }], ["⚡ Plus vite", { speed: 1.5 }], ["🐢 Ralenti", { speed: 0.7 }],
+      ["🔁 À l'envers", { reverse: true }], ["🏔️ Écho", { echo: 0.6 }], ["📻 Radio", { tone: "radio" }], ["🧱 Derrière un mur", { tone: "muffled" }],
+      ["🔊 Basses", { tone: "bass" }], ["🌅 Fondu", { fade_in_ms: 300, fade_out_ms: 1000 }],
+    ];
+    const FX_SLIDERS = [
+      ["speed", "Vitesse", 0.5, 2, 0.05, (v) => `× ${v.toFixed(2).replace(/0$/, "").replace(".", ",")}`],
+      ["pitch", "Hauteur", -12, 12, 1, (v) => (v ? `${v > 0 ? "+" : ""}${v} demi-ton${Math.abs(v) > 1 ? "s" : ""}` : "normale")],
+      ["echo", "Écho", 0, 1, 0.05, (v) => (v ? `${Math.round(v * 100)} %` : "aucun")],
+      ["fade_in_ms", "Fondu au début", 0, 3000, 100, (v) => (v ? fmtLong(v) : "aucun")],
+      ["fade_out_ms", "Fondu à la fin", 0, 3000, 100, (v) => (v ? fmtLong(v) : "aucun")],
+    ];
+    let ed = null; // { id, gain, volume, fx, past, at }
+    const wave = timeline($("wave"), {
+      hold: () => stopListen(),
+      move: () => showPassage(),
+      commit: () => editDone(),
+      select: () => ($("cut-back").hidden = wave.sel < 0),
+      tap: (ms) => (ms >= wave.start && ms <= wave.end ? listen(ms) : showError("Cette partie est coupée : écarte la poignée pour la garder")),
+    });
+    const draftOf = () => ({ start_ms: wave.start, end_ms: wave.end < wave.total ? wave.end : null, cuts: wave.cuts, volume: ed.volume, fx: ed.fx });
+    const edChanged = () => !!ed && ed.past[ed.at] !== ed.saved;
+
+    function showPassage() {
+      const kept = keptParts(wave.start, wave.end, wave.cuts).reduce((n, [a, b]) => n + b - a, 0);
+      showTime($("cut-info"), `${fmtTime(wave.start, 2)} → ${fmtTime(wave.end, 2)} · dure ${fmtLong(kept / ed.fx.speed)}`);
+    }
+    function showDraft() {
+      showPassage();
+      wave.draw();
+      $("cut-back").hidden = wave.sel < 0;
+      $("vol").value = Math.round(ed.volume * 100);
+      $("vol-text").textContent = `${Math.round(ed.volume * 100)} %`;
+      const on = (preset) => Object.entries(preset).every(([k, v]) => ed.fx[k] === v);
+      [...$("fx").children].forEach((b, i) => b.classList.toggle("active", on(i ? FX_PRESETS[i - 1][1] : FX_DEFAULT)));
+      for (const [key, , , , , say] of FX_SLIDERS) {
+        $(`fx-${key}`).value = ed.fx[key];
+        $(`fx-${key}-text`).textContent = say(ed.fx[key]);
+      }
+      $("undo").disabled = ed.at === 0;
+      $("redo").disabled = ed.at === ed.past.length - 1;
+    }
+    /** Fin d'un geste : une étape de plus pour « Annuler ». */
+    function editDone() {
+      const now = JSON.stringify(draftOf());
+      if (now !== ed.past[ed.at]) ed.past.splice(++ed.at, Infinity, now);
+      showDraft();
+    }
+    function setDraft(d) {
+      Object.assign(wave, { start: d.start_ms, end: d.end_ms ?? wave.total, cuts: d.cuts.map((c) => ({ ...c })), sel: -1 });
+      ed.volume = d.volume;
+      ed.fx = { ...d.fx };
+    }
+    const travel = (by) => () => {
+      stopListen();
+      ed.at = clamp(ed.at + by, 0, ed.past.length - 1);
+      setDraft(JSON.parse(ed.past[ed.at]));
+      showDraft();
+    };
+    $("undo").onclick = travel(-1);
+    $("redo").onclick = travel(1);
+
+    $("cut-add").onclick = () => {
+      stopListen();
+      // Au milieu du plus grand morceau gardé que l'on voit.
+      const [a, b] = [Math.max(wave.start, wave.view[0]), Math.min(wave.end, wave.view[1])];
+      const [from, to] = keptParts(a, b, wave.cuts).sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0] || [0, 0];
+      if (to - from < 150) return showError("Trop court pour enlever un passage ici");
+      if (wave.cuts.length >= 32) return showError("32 passages enlevés au plus");
+      const cut = { from_ms: Math.round(from + (to - from) * 0.35), to_ms: Math.round(from + (to - from) * 0.65) };
+      wave.cuts = [...wave.cuts, cut].sort((p, q) => p.from_ms - q.from_ms);
+      wave.sel = wave.cuts.indexOf(cut);
+      editDone();
+    };
+    $("cut-back").onclick = () => {
+      stopListen();
+      wave.cuts.splice(wave.sel, 1);
+      wave.sel = -1;
+      editDone();
+    };
+    $("vol").oninput = () => {
+      ed.volume = $("vol").value / 100;
+      $("vol-text").textContent = `${$("vol").value} %`;
+      if (heard?.volume) heard.volume.gain.value = ed.gain * ed.volume;
+    };
+    $("vol").onchange = () => editDone();
+    $("fx").replaceChildren(...[["Sans effet", FX_DEFAULT], ...FX_PRESETS].map(([label, preset]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tab";
+      b.textContent = label;
+      b.onclick = () => {
+        // Un effet en route se retire au second appui ; sinon il s'ajoute aux autres.
+        const off = b.classList.contains("active") && preset !== FX_DEFAULT;
+        for (const [k, v] of Object.entries(preset)) ed.fx[k] = off ? FX_DEFAULT[k] : v;
+        editDone();
+        listen();
+      };
+      return b;
+    }));
+    $("fx-fine").append(...FX_SLIDERS.map(([key, label, min, max, step, say]) => {
+      const box = document.createElement("label");
+      box.className = "slide";
+      const value = document.createElement("span");
+      value.id = `fx-${key}-text`;
+      const input = Object.assign(document.createElement("input"), { type: "range", id: `fx-${key}`, min, max, step });
+      input.oninput = () => { ed.fx[key] = Number(input.value); value.textContent = say(ed.fx[key]); };
+      input.onchange = () => { editDone(); listen(); };
+      box.append(label, value, input);
+      return box;
+    }));
+
+    let heard = null; // écoute en cours (ou en préparation)
+    function stopListen() {
+      const h = heard;
+      heard = null;
+      label("listen", "play", "Écouter");
+      wave.head = null;
+      wave.draw();
+      if (!h?.audio) return;
+      h.audio.pause();
+      URL.revokeObjectURL(h.audio.src);
+      h.nodes.forEach((n) => n.disconnect());
+    }
+    async function listen(from = null) {
+      stopListen();
+      stopAllLocal();
+      const me = (heard = {});
+      const fx = { ...ed.fx };
+      let [a, b] = [wave.start, wave.end];
+      if (fx.reverse) a = Math.max(a, b - LISTEN_MS);
+      else {
+        a = from ?? a;
+        b = Math.min(b, a + LISTEN_MS);
+      }
+      // Écoute d'un morceau : le fondu reste au vrai début et à la vraie fin.
+      if (a > wave.start) fx[fx.reverse ? "fade_out_ms" : "fade_in_ms"] = 0;
+      if (b < wave.end) fx.fade_out_ms = 0;
+      const parts = keptParts(a, b, wave.cuts);
+      if (fx.reverse) parts.reverse();
+      $("listen").textContent = "…";
+      try {
+        const set = JSON.stringify({ ...draftOf(), start_ms: Math.round(a), end_ms: Math.round(b), fx });
+        const data = await download({ path: "/api/sound/preview", params: { id: ed.id, set } }).catch((e) => {
+          throw e.refused ? e : new Error("Le PC ne répond pas");
+        });
+        if (heard !== me) return;
+        const into = audioOut();
+        const audio = new Audio(URL.createObjectURL(new Blob([data], { type: "audio/wav" })));
+        me.volume = new GainNode(ctx, { gain: ed.gain * ed.volume });
+        const source = ctx.createMediaElementSource(audio);
+        source.connect(me.volume).connect(into);
+        Object.assign(me, { audio, nodes: [source, me.volume] });
+        audio.onended = () => heard === me && stopListen();
+        await audio.play();
+        if (heard !== me) return;
+        label("listen", "stop", "Arrêter");
+        const follow = () => {
+          if (heard !== me) return;
+          let played = audio.currentTime * 1000 * fx.speed;
+          const part = parts.find(([p, q]) => played <= q - p || ((played -= q - p), false));
+          wave.head = !part ? null : fx.reverse ? part[1] - played : part[0] + played;
+          wave.draw();
+          requestAnimationFrame(follow);
+        };
+        follow();
+      } catch (e) {
+        if (heard !== me) return;
+        stopListen();
+        showError(e.message);
+      }
+    }
+    $("listen").onclick = () => (heard ? stopListen() : listen());
+
+    function editPane(name) {
+      for (const b of $("edit-panes").children) b.classList.toggle("on", b.dataset.pane2 === name);
+      for (const p of all("[data-edit]")) p.hidden = p.dataset.edit !== name;
+      $("undo").hidden = $("redo").hidden = $("listen").hidden = !ed || name === "name";
+      if (ed) showDraft();
+    }
+    for (const b of $("edit-panes").children) b.onclick = () => editPane(b.dataset.pane2);
+
+    function closeEditor() {
+      if (!ed) return;
+      stopListen();
+      ed = null;
+    }
+    /** La forme du son et ses réglages, demandés au PC. */
+    async function openEditor(s, pane) {
+      closeEditor();
+      const mine = editing;
+      $("edit-panes").hidden = true;
+      editPane("name");
+      const later = (text) => ($("edit-foot").textContent = text);
+      if (!s.pcId) return later("Il se coupe et se règle dès qu'il est arrivé sur le PC.");
+      if (gone()) return later("Le PC ne répond pas : allume-le pour changer ce son.");
+      const mineStill = () => editing === mine && !$("edit-sheet").hidden;
+      try {
+        const info = await api("/api/sound/info", { id: s.pcId });
+        if (!mineStill()) return;
+        if (!info.duration_ms || !info.peaks.length) return later("Ce son ne se coupe pas : le PC n'arrive pas à le lire.");
+        Object.assign(wave, { total: info.duration_ms, peaks: info.peaks, color: s.color, view: [0, info.duration_ms], head: null });
+        ed = { id: s.pcId, gain: info.gain, volume: 1, fx: {}, past: [], at: 0 };
+        // Le PC dit 1,149999976 pour 1,15 : arrondi, sinon l'effet ne se reconnaît plus.
+        const tidy = (v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v);
+        const fx = Object.fromEntries(Object.entries({ ...FX_DEFAULT, ...info.fx }).map(([k, v]) => [k, tidy(v)]));
+        setDraft({ ...info, volume: tidy(info.volume), fx });
+        ed.saved = JSON.stringify(draftOf());
+        ed.past = [ed.saved];
+        $("edit-panes").hidden = false;
+        // Nom déjà en train d'être tapé : on ne change pas de page sous ses doigts.
+        editPane(document.activeElement === $("edit-name") ? "name" : pane);
+      } catch (e) {
+        if (!mineStill()) return;
+        later(e.status === 404 ? "Mets à jour la soundboard du PC pour couper ce son et changer son volume d'ici." : e.message);
+      }
+    }
+    // Un appui à côté ne perd pas une découpe d'un coup.
+    let leaving = 0;
+    function leaveEdit() {
+      if (edChanged() && Date.now() - leaving > 4000) {
+        leaving = Date.now();
+        return showError("Pas encore enregistré. Appuie encore pour tout abandonner.");
+      }
+      leaving = 0;
+      openPanel(editFrom);
+    }
+    $("edit-cancel").onclick = () => openPanel(editFrom);
+
+    // ---------- Passage d'une vidéo à envoyer ----------
+    // La vidéo préparée par le PC est montrée ici ; on garde 30 s au plus.
+    const cv = $("cut-video");
+    const side = new Audio(); // piste audio à part de certaines vidéos (Shorts)
+    let passage = null; // { ready, sound } vidéo montrée
+    let link = null; // { url, start } d'où vient la vidéo, pour en prendre un autre morceau
+    let seekTo = null;
+    const film = timeline($("film"), {
+      slide: true,
+      hold: () => pausePassage(),
+      move: (ms) => { seek(ms); showFilm(); },
+      commit: () => seek(film.start),
+      tap: (ms) => playPassage(ms >= film.start && ms < film.end ? ms : film.start),
+      view: () => passage?.ready && shoot(),
+    });
+    film.max = 30_000;
+    /** Une recherche d'image à la fois : la dernière demandée gagne. */
+    function seek(ms) {
+      if (cv.seeking) seekTo = ms;
+      else cv.currentTime = ms / 1000;
+    }
+    cv.onseeked = () => {
+      if (seekTo == null) return;
+      cv.currentTime = seekTo / 1000;
+      seekTo = null;
+    };
+    const showFilm = () => (showTime($("film-info"), `${fmtTime(film.start)} → ${fmtTime(film.end)} · dure ${fmtLong(film.end - film.start)}${film.total > film.max ? " (30 s au plus)" : ""}`));
+    function pausePassage() {
+      cv.pause();
+      side.pause();
+      film.head = null;
+      film.draw();
+    }
+    function playPassage(ms) {
+      stopAllLocal();
+      seekTo = null;
+      cv.currentTime = ms / 1000;
+      if (passage.sound) {
+        side.currentTime = ms / 1000;
+        side.play().catch(() => {});
+      }
+      cv.play().catch(() => {});
+    }
+    cv.onplay = () => {
+      label("film-play", "stop", "Arrêter");
+      const follow = () => {
+        if (cv.paused) return;
+        const ms = cv.currentTime * 1000;
+        if (ms >= film.end) {
+          pausePassage();
+          return seek(film.start);
+        }
+        if (passage?.sound && !cv.seeking && Math.abs(side.currentTime - cv.currentTime) > 0.2) side.currentTime = cv.currentTime;
+        film.head = ms;
+        film.draw();
+        requestAnimationFrame(follow);
+      };
+      follow();
+    };
+    cv.onpause = () => {
+      label("film-play", "play", "Voir le passage");
+      side.pause();
+      film.head = null;
+      film.draw();
+    };
+    $("film-play").onclick = () => (cv.paused ? playPassage(film.start) : pausePassage());
+
+    // Les petites images de la barre : prises dans la vidéo, sur le téléphone.
+    const lens = Object.assign(document.createElement("video"), { muted: true, playsInline: true, preload: "auto" });
+    let shooting = 0;
+    let shootLater = 0;
+    function shoot() {
+      clearTimeout(shootLater);
+      shootLater = setTimeout(async () => {
+        const mine = ++shooting;
+        const frames = film.frames;
+        if (!frames) return;
+        const [a, b] = film.view;
+        const n = Math.ceil($("film").clientWidth / Math.max(28, ($("film").clientHeight - 20) * frames.ratio)) || 8;
+        for (let i = 0; i < n; i++) {
+          const ms = a + ((i + 0.5) / n) * (b - a);
+          if (frames.list.some((f) => Math.abs(f.ms - ms) < (b - a) / n / 3)) continue;
+          await new Promise((ok) => {
+            lens.onseeked = ok;
+            setTimeout(ok, 1500); // image introuvable : on passe à la suivante
+            lens.currentTime = ms / 1000;
+          });
+          if (mine !== shooting || film.frames !== frames) return;
+          const img = document.createElement("canvas");
+          img.height = 120;
+          img.width = Math.round(120 * frames.ratio);
+          try { img.getContext("2d").drawImage(lens, 0, 0, img.width, img.height); } catch { continue; }
+          frames.list.push({ ms, img });
+          if (frames.list.length > 80) frames.list.shift();
+          film.draw();
+        }
+      }, 120);
+    }
+
+    function dropPassage() {
+      passage = null;
+      shooting++;
+      clearTimeout(shootLater);
+      seekTo = null;
+      cv.pause();
+      side.pause();
+      for (const m of [cv, lens, side]) {
+        if (!m.src) continue;
+        URL.revokeObjectURL(m.src);
+        m.removeAttribute("src");
+        m.load();
+      }
+      film.frames = null;
+      film.total = 0;
+      cv.hidden = $("passage").hidden = true;
+      $("sheet").classList.remove("cutting");
+    }
+    /** Montre la vidéo choisie. Ratée (vieille soundboard, format) : reste la case en secondes. */
+    async function showPassageOf(p, startMs) {
+      dropPassage();
+      const me = (passage = { ready: false, sound: false });
+      const mine = () => passage === me;
+      const get = async (extra) => URL.createObjectURL(new Blob([await download({ path: "/api/clip/media", params: { media: p.path, ...extra } })], { type: p.path.endsWith(".webm") ? "video/webm" : "video/mp4" }));
+      const loaded = (m) => new Promise((ok, ko) => { m.onloadeddata = ok; m.onerror = () => ko(new Error("vidéo illisible")); });
+      const label = $("ready-msg").textContent;
+      try {
+        $("ready-msg").textContent = "Chargement de la vidéo…";
+        const url = await get({});
+        if (!mine()) return URL.revokeObjectURL(url);
+        cv.hidden = false;
+        const ready = loaded(cv);
+        cv.src = url;
+        await ready;
+        if (!mine()) return;
+        if (!Number.isFinite(cv.duration) || !cv.videoWidth) throw new Error("vidéo illisible");
+        if (p.has_audio) {
+          const sound = await get({ sound: "1" }).catch(() => null);
+          if (!mine()) return sound && URL.revokeObjectURL(sound);
+          if (sound) side.src = sound;
+          me.sound = !!sound;
+        }
+        film.total = Math.round(cv.duration * 1000);
+        film.start = clamp(startMs, 0, Math.max(0, film.total - 1000));
+        film.end = Math.min(film.total, film.start + film.max);
+        film.view = [0, film.total];
+        const list = [];
+        film.frames = {
+          ratio: clamp(cv.videoWidth / cv.videoHeight, 0.4, 2.4), list,
+          near: (ms) => list.reduce((best, f) => (!best || Math.abs(f.ms - ms) < Math.abs(best.ms - ms) ? f : best), null)?.img,
+        };
+        me.ready = true;
+        lens.src = cv.src;
+        $("ready-msg").hidden = true;
+        $("start-lbl").hidden = $("cstart").hidden = true;
+        $("passage").hidden = false;
+        $("sheet").classList.add("cutting");
+        $("recut").hidden = !(p.cut && link);
+        $("recut-at").value = link ? fmtTime(link.start * 1000, 0) : "";
+        $("sheet").scrollTop = 0;
+        seek(film.start);
+        showFilm();
+        film.draw();
+        shoot();
+      } catch {
+        if (!mine()) return;
+        dropPassage();
+        $("ready-msg").textContent = label;
+        $("start-lbl").hidden = $("cstart").hidden = false;
+      }
+    }
+    $("other").onclick = () => setPicked(null);
+    /** « 1:30 », « 1 30 » ou « 90 » → 90 secondes. */
+    const seconds = (text) => {
+      const n = text.trim().split(/[:h\s]+/).map(Number);
+      return n.length <= 3 && n.every((v) => Number.isFinite(v) && v >= 0) ? n.reduce((s, v) => s * 60 + v, 0) : null;
+    };
+    $("recut-go").onclick = (e) => {
+      const start = seconds($("recut-at").value);
+      if (start == null) return showError("Écris un moment comme 1:30");
+      fetchLink(link.url, e.currentTarget, start);
+    };
 
     // ---------- Extraits ----------
     /** `chosen` : un extrait de l'onglet « Extraits », déjà prêt à partir. */
@@ -1181,6 +2135,7 @@
     function setPicked(p, preview, msg) {
       picks++;
       picked = p;
+      dropPassage();
       $("ready").hidden = !p;
       $("ready-img").hidden = !preview;
       if (preview) $("ready-img").src = preview;
@@ -1256,15 +2211,19 @@
       if (/^https?:\/\/\S+$/i.test(v) && !/spotify\./i.test(v)) fetchLink(v, e.currentTarget);
       else busy(e.currentTarget, () => searchVids(false));
     };
-    const fetchLink = (url, btn) => busy(btn, async () => {
+    const fetchLink = (url, btn, start = null) => busy(btn, async () => {
       const latest = newPick("Récupération de la vidéo… (jusqu'à une minute)");
       try {
-        const p = await api("/api/clip/link", { url }, "POST");
+        if (start == null) try { const t = new URL(url).searchParams.get("t") || ""; const m = t.match(/^(?:(\d+)m)?(\d+)s?$/); if (m) start = Number(m[1] || 0) * 60 + Number(m[2]); } catch {}
+        start ??= 0;
+        const p = await api("/api/clip/link", { url, start }, "POST");
         if (!latest()) return;
-        let start = 0;
-        try { const t = new URL(url).searchParams.get("t") || ""; const m = t.match(/^(?:(\d+)m)?(\d+)s?$/); if (m) start = Number(m[1] || 0) * 60 + Number(m[2]); } catch {}
-        $("cstart").value = String(start);
+        // Vidéo longue : le PC n'a pris que 40 s à partir de là, le fichier commence à 0.
+        const at = p.cut ? 0 : start;
+        $("cstart").value = String(at);
         setPicked(p, null, `Vidéo prête${p.title ? " : " + p.title : ""}`);
+        link = { url, start };
+        if (p.kind === "video") showPassageOf(p, at * 1000);
       } catch (err) {
         if (!latest()) return;
         setPicked(null);
@@ -1312,6 +2271,8 @@
         if (!latest()) return;
         $("cstart").value = "0";
         setPicked(body, body.kind === "image" ? URL.createObjectURL(f) : null, "Vidéo prête");
+        link = null;
+        if (body.kind === "video") showPassageOf(body, 0);
       } catch (err) {
         if (!latest()) return;
         setPicked(null);
@@ -1323,7 +2284,10 @@
       if (!room.members.length) throw new Error("Aucun pote en ligne dans le salon");
       const to = { title: $("ctitle").value, to: $("cto").value };
       if (picked.chosen) await api("/api/clip/resend", { id: picked.chosen.id, ...to }, "POST");
-      else await api("/api/clip/send", { media: picked.path, ...to, start: picked.kind === "video" ? $("cstart").value : "" }, "POST");
+      else {
+        const part = passage?.ready ? { start: film.start / 1000, end: film.end / 1000 } : { start: picked.kind === "video" ? $("cstart").value : "" };
+        await api("/api/clip/send", { media: picked.path, ...to, ...part }, "POST");
+      }
       if (navigator.vibrate) navigator.vibrate(30);
       openSheet(false);
       setPicked(null);
@@ -1565,7 +2529,7 @@
         const seen = new Set(hits.list.map((h) => h.url));
         hits.list.push(...results.filter((h) => !seen.has(h.url)));
         hits.more = results.length >= 10;
-        hint(hits.list.length ? "▶ s'écoute sur ce téléphone seulement, jamais dans Discord. + l'ajoute." : `Rien trouvé sur ${siteName()} pour « ${q} ».`);
+        hint(hits.list.length ? "L'écoute reste sur ce téléphone, jamais dans Discord. + ajoute le son." : `Rien trouvé sur ${siteName()} pour « ${q} ».`);
         renderHits();
       } catch (x) {
         if (mine !== searchId) return;
@@ -1640,7 +2604,7 @@
       });
     };
 
-    // Fiche « Modifier » : nom, emoji, onglet. Un son du PC change sur le PC.
+    // Fiche « Modifier » : découpe, volume, effets, nom, emoji, onglet. Un son du PC change sur le PC.
     const EMOJIS = ["😂", "💥", "🔊", "👏", "😱", "🎵", "🤡", "💀"];
     let editing = null;
     let editFrom = null;
@@ -1689,19 +2653,24 @@
       $("edit-remove").hidden = !mineHere;
       $("edit-foot").textContent = mineHere ? "" : "Le changement est fait sur le PC.";
       openPanel("edit-sheet");
+      // Son tout juste ajouté : d'abord son nom.
+      openEditor(editing, from ? "name" : "cut");
     }
     $("edit-ok").onclick = () => busy($("edit-ok"), async () => {
       const s = editing;
       const params = { name: $("edit-name").value.trim() || s.name, emoji: editEmoji || "", cat: editCat || "" };
-      const onPc = () => api("/api/sound/edit", { id: s.pcId, ...params }, "POST");
-      if (!s.local) await onPc();
-      else {
+      const set = edChanged() ? { set: JSON.stringify(draftOf()) } : {};
+      stopListen();
+      const onPc = () => api("/api/sound/edit", { id: s.pcId, ...params, ...set }, "POST");
+      // La découpe, le volume et les effets sont toujours rangés sur le PC.
+      if (!s.local || set.set) await onPc();
+      if (s.local) {
         try {
           await app("/app/edit", { uid: s.local, ...params }, "POST");
         } catch (x) {
           // Reçu par le PC entre-temps, et oublié ici : le changement va au PC.
           if (x.code !== "gone" || !s.pcId) throw x;
-          await onPc();
+          if (!set.set) await onPc();
         }
       }
       addedChanged();

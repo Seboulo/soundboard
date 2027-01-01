@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Calé sur les pixels : trois barres, quatre seraient floues à 16 px. -->
+  <rect width="16" height="16" rx="4" fill="#26292f"/>
+  <rect x="2" y="2" width="12" height="12" rx="3" fill="#f5b83d"/>
+  <path d="M4 6h2v4H4zM7 4h2v8H7zM10 5h2v6h-2z" fill="#1b1d21"/>
+</svg>
