@@ -33,7 +33,7 @@ async function eventually(check, what, ms = 5000) {
 
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
-  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: process.env.THEME || 'light' });
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
@@ -47,6 +47,8 @@ async function eventually(check, what, ms = 5000) {
       { id: 'b', name: 'Bruh', emoji: '😐', color: '#ed4245', category: 'Memes', v: 'b1', gain: 1 },
     ],
   };
+  // THEME=light : toutes les captures en Jour.
+  if (process.env.THEME) await page.addInitScript((t) => { if (!localStorage.getItem('theme')) localStorage.setItem('theme', t); }, process.env.THEME);
   await page.addInitScript(() => { window.Appli = { fullScreen() {}, findPc() {}, pcHere() {}, done() {}, checkUpdate() {}, update() {} }; });
   await page.route(`${HOST}/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -55,10 +57,11 @@ async function eventually(check, what, ms = 5000) {
     const none = () => route.fulfill({ status: 404, contentType: 'text/plain', body: 'introuvable' });
     switch (url.pathname) {
       case '/': return route.fulfill({ status: 200, contentType: 'text/html', body: fs.readFileSync(path.join(UI, 'phone.html')) });
+      case '/font.woff2': return route.fulfill({ status: 200, contentType: 'font/woff2', body: fs.readFileSync(path.join(UI, 'fonts/SchibstedGrotesk-latin.woff2')) });
       case '/emoji.js': return route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(UI, 'emoji.js')) });
       case '/app/added': return json({ sounds: pc.added || [], sending: null, oldPc: false, freesound: false });
       case '/app/shared': return json({ kind: 'none' });
-      case '/api/state': return json({ version: '4.2.0', sounds: pc.sounds, tabs: ['Memes'], playing: [], stop_previous: false, clips: [], in_room: true, room: { members: [{ id: 'm1', name: 'Kevin' }], target: null } });
+      case '/api/state': return json({ version: '4.2.0', sounds: pc.sounds, tabs: ['Memes'], playing: [], ...pc.live, stop_previous: false, clips: [], in_room: true, room: { members: [{ id: 'm1', name: 'Kevin' }], target: null } });
       case '/api/sound': case '/app/file': return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: wav(0.2) });
       case '/api/sound/info':
         if (pc.old) return none();
@@ -291,6 +294,35 @@ async function eventually(check, what, ms = 5000) {
     await page.click('#csend');
     await eventually(() => pc.sent.start === '7', 'envoyée');
     assert.strictEqual(pc.sent.end, undefined);
+  });
+
+  await step('barre du bas : ce qui joue sur le PC et son temps restant', async () => {
+    await page.evaluate('openPanel(null)');
+    await page.click('[data-where=pc]');
+    assert.strictEqual(await page.isVisible('#now'), false);
+    pc.sounds[0].ms = 9000;
+    pc.live = { playing: ['a'], now: [{ id: 'a', at: 2000, ms: 9000, loop: false }] };
+    await eventually(() => page.isVisible('#now'), 'barre');
+    assert.strictEqual(await text('#now-name'), 'Vine boom');
+    await eventually(async () => /^−[67],\d$/.test(await text('#now-left')), 'temps restant');
+    assert.match(await text('.pad.playing .time'), /^−[67],\d$/);
+    // Soundboard du PC plus ancienne : elle ne donne pas l'avancée.
+    pc.live = { playing: ['b'] };
+    await eventually(async () => (await text('#now-name')) === 'Bruh' && (await text('#now-left')) === '', 'sans temps');
+    pc.live = null;
+    await eventually(async () => !(await page.isVisible('#now')), 'plus rien ne joue');
+    assert.strictEqual(await text('.pad[data-id=a] .time'), '0:09');
+  });
+
+  await step('Nuit d\'office, Jour si on le choisit, et c\'est retenu', async () => {
+    const shown = () => page.evaluate(() => document.documentElement.dataset.theme);
+    assert.strictEqual(await shown(), process.env.THEME || 'dark');
+    await page.click('#status');
+    await page.click('[data-theme-is=light]');
+    assert.strictEqual(await shown(), 'light');
+    await page.reload();
+    await page.waitForSelector('.pad');
+    assert.strictEqual(await shown(), 'light');
   });
 
   await step('aucune erreur dans la page', async () => assert.deepStrictEqual(errors, []));

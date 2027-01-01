@@ -56,6 +56,8 @@ public class AppTest {
         Intent pair = new Intent(Intent.ACTION_VIEW, link).setClass(context, MainActivity.class);
         try (ActivityScenario<MainActivity> app = ActivityScenario.launch(pair)) {
             waitFor(app, STATUS, "\"À jour\"");
+            // La police est bien rangée dans l'appli.
+            waitFor(app, "[...document.fonts].some((f) => f.status === 'loaded')", "true");
             // L'image est copiée avec les sons, et l'emoji trouvé d'après le nom.
             waitFor(app, "document.querySelector('.pad img').naturalWidth", "2");
             assertEquals("\"🔔\"", js(app, "document.querySelectorAll('.pad .icon')[1].textContent"));

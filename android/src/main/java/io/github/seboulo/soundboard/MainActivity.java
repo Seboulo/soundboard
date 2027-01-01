@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.media.AudioManager;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.database.Cursor;
@@ -95,7 +96,6 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.bg));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new Files());
         web.addJavascriptInterface(new Bridge(), "Appli");
         setContentView(web);
+        theme(prefs().getBoolean("dark", true));
         pc = Pc.parse(prefs().getString("pc", null));
         added = new Added(new File(getFilesDir(), "added"));
         sender = new Sender(added, new Sender.Target() {
@@ -388,6 +389,20 @@ public class MainActivity extends Activity {
             }
         }
         return found;
+    }
+
+    /** Fond et barres d'Android aux couleurs de la page. */
+    private void theme(boolean dark) {
+        int bg = getColor(dark ? R.color.bg : R.color.bg_day);
+        int bar = getColor(dark ? R.color.bar : R.color.bar_day);
+        web.setBackgroundColor(bg);
+        getWindow().setBackgroundDrawable(new ColorDrawable(bg));
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bar);
+        View decor = getWindow().getDecorView();
+        int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (Build.VERSION.SDK_INT >= 27 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        int now = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(dark ? now & ~light : now | light);
     }
 
     /** Cache les barres d'Android pendant un extrait. */
@@ -699,6 +714,13 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> MainActivity.this.fullScreen(on));
         }
 
+        /** Nuit ou Jour, choisi dans la page : les barres d'Android suivent. */
+        @JavascriptInterface
+        public void theme(boolean dark) {
+            prefs().edit().putBoolean("dark", dark).apply();
+            runOnUiThread(() -> MainActivity.this.theme(dark));
+        }
+
         @JavascriptInterface
         public void findPc() {
             MainActivity.this.findPc();
@@ -776,6 +798,7 @@ public class MainActivity extends Activity {
             if (path.startsWith("/app/")) return local(url);
             try {
                 if (path.equals("/")) return answer(200, "OK", "text/html", getAssets().open("phone.html"));
+                if (path.equals("/font.woff2")) return answer(200, "OK", "font/woff2", getAssets().open("SchibstedGrotesk-latin.woff2"));
                 if (path.equals("/emoji.js")) return answer(200, "OK", "text/javascript", getAssets().open("emoji.js"));
             } catch (IOException e) {
                 return error(500, "Erreur", "page absente de l'appli");

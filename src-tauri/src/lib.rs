@@ -93,6 +93,8 @@ struct AppState {
     phone: Mutex<Option<phone::PhoneServer>>,
     /// Sons en cours (pour la page du téléphone).
     playing_ids: Mutex<Vec<String>>,
+    /// Les mêmes, avec leur avancée (temps restant affiché sur le téléphone).
+    playing_now: Mutex<Vec<audio::PlayingStatus>>,
     /// Un seul téléchargement YouTube à la fois.
     youtube_busy: AtomicBool,
     /// Ajouts par lien en cours : ✕ les arrête (voir `LinkImport`).
@@ -306,12 +308,20 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                         "img": s.image_still.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy()),
                         "v": phone_sound_version(s), "gain": gain * s.volume * level,
                         "loop": s.looping || s.background, "keep": s.keep_playing || s.background,
+                        "ms": s.play_duration_ms(),
                     })
                 })
                 .collect();
             let stop_previous = config.settings.stop_previous;
             let tabs = config.categories.clone();
+            let tab_styles = config.tab_styles.clone();
             let playing = state.playing_ids.lock_ok().clone();
+            let now: Vec<_> = state
+                .playing_now
+                .lock_ok()
+                .iter()
+                .map(|p| serde_json::json!({ "id": p.id, "at": p.elapsed_ms, "ms": p.duration_ms, "loop": p.looping }))
+                .collect();
             let in_room = !config.settings.room_code.trim().is_empty();
             let giphy = config.settings.giphy_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             drop(config);
@@ -327,7 +337,7 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
                 .collect();
             Ok(serde_json::json!({
                 "version": app.package_info().version.to_string(),
-                "sounds": sounds, "tabs": tabs, "playing": playing, "stop_previous": stop_previous,
+                "sounds": sounds, "tabs": tabs, "tab_styles": tab_styles, "playing": playing, "now": now, "stop_previous": stop_previous,
                 "clips": clips, "in_room": in_room, "giphy": giphy, "room": room,
             }))
         }
@@ -437,6 +447,7 @@ fn phone_request(app: &AppHandle, req: phone::Request) -> Result<serde_json::Val
         }
         // Traités avant d'arriver ici (phone.rs, `apply_phone`).
         phone::Request::Icon
+        | phone::Request::Font
         | phone::Request::Manifest
         | phone::Request::Sound(_)
         | phone::Request::SoundPreview(..)
@@ -3955,6 +3966,7 @@ pub fn run() {
                             .filter(|s| s.id != audio::PREVIEW_ID)
                             .map(|s| s.id.clone())
                             .collect();
+                        *state.playing_now.lock_ok() = status.iter().filter(|s| s.id != audio::PREVIEW_ID).cloned().collect();
                     }
                     let _ = handle.emit("playing", status);
                 }
@@ -4005,6 +4017,7 @@ pub fn run() {
                 devices: Mutex::new(devices),
                 waveforms: Mutex::new(HashMap::new()),
                 playing_ids: Mutex::new(Vec::new()),
+                playing_now: Mutex::new(Vec::new()),
                 last_random: Mutex::new(None),
                 trash: Mutex::new(Vec::new()),
                 surprise_on: AtomicBool::new(false),

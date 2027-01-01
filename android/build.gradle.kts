@@ -23,7 +23,7 @@ abstract class CopyPage : DefaultTask() {
     }
 }
 val copyPage = tasks.register<CopyPage>("copyPage") {
-    page.from("../ui/phone.html", "../ui/emoji.js")
+    page.from("../ui/phone.html", "../ui/emoji.js", "../ui/fonts/SchibstedGrotesk-latin.woff2")
 }
 androidComponents {
     onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyPage, CopyPage::out) }

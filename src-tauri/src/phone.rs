@@ -19,6 +19,8 @@ const EMOJI: &str = include_str!("../../ui/emoji.js");
 const EMOJI_TAG: &str = r#"<script src="emoji.js"></script>"#;
 /// Icône de la page posée sur l'écran d'accueil du téléphone.
 const ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
+/// La même écriture que la fenêtre du PC.
+const FONT: &[u8] = include_bytes!("../../ui/fonts/SchibstedGrotesk-latin.woff2");
 
 /// Ce que la page du téléphone demande à l'app.
 #[derive(Debug, PartialEq)]
@@ -28,6 +30,8 @@ pub enum Request {
     /// Icône et manifeste, pour « Ajouter à l'écran d'accueil ».
     Icon,
     Manifest,
+    /// Police de la page.
+    Font,
     Play(String),
     /// Le fichier d'un son, pour le jouer sur le téléphone lui-même.
     Sound(String),
@@ -291,6 +295,7 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         (Method::Get, "/") => Some(None),
         (Method::Get, "/api/state") => Some(Some(Request::State)),
         (Method::Get, "/icon.png") => Some(Some(Request::Icon)),
+        (Method::Get, "/font.woff2") => Some(Some(Request::Font)),
         (Method::Get, "/manifest.webmanifest") => Some(Some(Request::Manifest)),
         (Method::Post, "/api/play") => item_id(&params).map(|id| Some(Request::Play(id))),
         (Method::Get, "/api/sound") => item_id(&params).map(|id| Some(Request::Sound(id))),
@@ -439,9 +444,10 @@ fn respond(mut request: tiny_http::Request, token: &str, handler: &Handler) {
         ),
         Ok(None) => send(request, 404, "text/plain; charset=utf-8", "introuvable".into()),
         Ok(Some(None)) => send(request, 200, "text/html; charset=utf-8", page()),
-        Ok(Some(Some(Request::Icon))) => {
-            let response = Response::from_data(ICON)
-                .with_header(header("Content-Type", "image/png"))
+        Ok(Some(Some(file @ (Request::Icon | Request::Font)))) => {
+            let (data, kind) = if file == Request::Icon { (ICON, "image/png") } else { (FONT, "font/woff2") };
+            let response = Response::from_data(data)
+                .with_header(header("Content-Type", kind))
                 .with_header(header("Cache-Control", "max-age=86400"));
             let _ = request.respond(response);
         }
@@ -544,6 +550,7 @@ mod tests {
         assert_eq!(route(&Method::Get, "/api/state?t=abc123", t), Ok(Some(Some(Request::State))));
         assert_eq!(route(&Method::Get, "/icon.png?t=abc123", t), Ok(Some(Some(Request::Icon))));
         assert_eq!(route(&Method::Get, "/icon.png", t), Err(()));
+        assert_eq!(route(&Method::Get, "/font.woff2?t=abc123", t), Ok(Some(Some(Request::Font))));
         assert!(manifest(t).contains("/?t=abc123"));
         assert!(page().contains("function autoEmoji") && !page().contains(EMOJI_TAG));
         assert_eq!(
