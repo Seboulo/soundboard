@@ -1018,6 +1018,25 @@ function fakeApp() {
         assert.equal(l.title, 'flex', 'le titre de l\'onglet ouvert reste affiché');
         if (w === 960) await shot('onglets-a-gauche');
       }
+      // Le bord droit se glisse : plus large, plus étroit, limité, gardé ; double-clic = taille d'origine.
+      const listW = async () => (await layout()).list.width;
+      const drag = async (x) => {
+        const g = await p.$eval('#side-resize', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+        await p.mouse.move(g.x, g.y); await p.mouse.down(); await p.mouse.move(x, g.y, { steps: 4 }); await p.mouse.up();
+      };
+      await drag(320);
+      assert.ok(Math.abs((await listW()) - 320) <= 2, 'barre élargie à 320 px');
+      assert.ok((await layout()).main.left >= 319, 'les sons suivent');
+      await drag(60);
+      assert.ok(Math.abs((await listW()) - 150) <= 2, 'pas plus étroite que 150 px');
+      await drag(900);
+      assert.ok((await listW()) <= 385, 'pas plus large que 380 px');
+      await drag(260);
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.display')).sideTabsW), 260, 'largeur gardée');
+      await p.focus('#side-resize'); await p.keyboard.press('ArrowRight');
+      assert.ok(Math.abs((await listW()) - 280) <= 2, 'flèche droite : +20 px');
+      await p.dblclick('#side-resize');
+      assert.ok(Math.abs((await listW()) - 220) <= 2, 'double-clic : taille d\'origine');
       // Fenêtre très étroite : retour en ligne pour laisser la place aux sons.
       await p.setViewportSize({ width: 600, height: 680 });
       l = await layout();

@@ -3586,7 +3586,7 @@ async function verifySetup() {
 // Préférences gardées sur ce PC (comme le thème).
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, sideTabs: false };
+const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, sideTabs: false, sideTabsW: 220 };
 const ZOOMS = ["0.9", "1", "1.1", "1.25", "1.5"];
 const prefs = { ...PREF_DEFAULTS };
 try {
@@ -3594,6 +3594,9 @@ try {
 } catch {}
 const reducedMotion = () => prefs.reduceMotion || motionQuery.matches;
 
+// Largeur de la barre des onglets à gauche, glissée à la souris.
+const SIDE_W = { min: 150, max: 380, base: 220 };
+const clampSideW = (w) => Math.round(Math.min(SIDE_W.max, Math.max(SIDE_W.min, Number(w) || SIDE_W.base)));
 function applyDisplay() {
   const root = document.documentElement;
   // Zoom de la fenêtre elle-même (comme Ctrl + dans un navigateur).
@@ -3602,6 +3605,7 @@ function applyDisplay() {
   root.classList.toggle("reduce-motion", reducedMotion());
   // Onglets en colonne à gauche, pour qui préfère une barre latérale.
   root.classList.toggle("side-tabs", !!prefs.sideTabs);
+  root.style.setProperty("--side-tabs-user", clampSideW(prefs.sideTabsW) + "px");
   const sideLbl = document.getElementById("side-tabs-lbl");
   if (sideLbl) sideLbl.textContent = prefs.sideTabs ? "Onglets en haut" : "Onglets à gauche";
   for (const el of $$("[data-pref]", dlgSettings)) {
@@ -4549,6 +4553,36 @@ function setTabMoreMenu(open) {
   if (open) $("button", tabMoreMenu).focus();
 }
 tabMoreBtn.addEventListener("click", () => setTabMoreMenu(tabMoreMenu.hidden));
+{
+  const grip = $("#side-resize");
+  const root = document.documentElement;
+  const live = (w) => root.style.setProperty("--side-tabs-user", clampSideW(w) + "px");
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("dragging");
+    const move = (ev) => live(ev.clientX);
+    const up = (ev) => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      grip.classList.remove("dragging");
+      setPref("sideTabsW", clampSideW(ev.clientX));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+  grip.addEventListener("dblclick", () => setPref("sideTabsW", SIDE_W.base));
+  grip.addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 20 : e.key === "ArrowLeft" ? -20 : 0;
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPref("sideTabsW", clampSideW(prefs.sideTabsW + step));
+  });
+}
 $("#btn-side-tabs").addEventListener("click", () => {
   setPref("sideTabs", !prefs.sideTabs);
   toast(prefs.sideTabs ? "Onglets à gauche. Pour les remettre en haut : ⋯" : "Onglets en haut");
