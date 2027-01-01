@@ -27,6 +27,24 @@ pub struct OnlineSound {
     pub url: String,
 }
 
+/// Durée laissée à un site pour répondre à une recherche.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Ce qu'on dit quand une recherche n'aboutit pas.
+fn search_error(site: &str, e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        return format!("{site} met trop de temps à répondre.");
+    }
+    if e.is_connect() {
+        return format!("Impossible de joindre {site}. Vérifie ta connexion Internet.");
+    }
+    match e.status().map(|s| s.as_u16()) {
+        Some(403 | 429) => format!("{site} refuse la recherche pour le moment."),
+        Some(code) => format!("{site} a un souci en ce moment (erreur {code})."),
+        None => format!("La recherche sur {site} n'a pas abouti."),
+    }
+}
+
 /// Un seul client, qui garde ses connexions ouvertes (GIPHY, myinstants…).
 pub(crate) fn client() -> Result<reqwest::Client, String> {
     static SHARED: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
@@ -45,19 +63,20 @@ pub async fn search(query: &str, page: u32) -> Result<Vec<OnlineSound>, String> 
     let html = client()?
         .get(format!("{SITE}/fr/search/"))
         .query(&[("name", query), ("page", &page.max(1).to_string())])
+        .timeout(SEARCH_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("recherche impossible : {e}"))?;
+        .map_err(|e| search_error("MyInstants", &e))?;
     // Au-delà de la dernière page, le site répond 404 : ce n'est pas une erreur.
     if html.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(vec![]);
     }
     let html = html
         .error_for_status()
-        .map_err(|e| format!("recherche impossible : {e}"))?
+        .map_err(|e| search_error("MyInstants", &e))?
         .text()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| search_error("MyInstants", &e))?;
     Ok(parse_results(&html))
 }
 
@@ -132,9 +151,10 @@ pub async fn search_freesound(query: &str, page: u32, key: &str) -> Result<Vec<O
             ("fields", "id,name,previews"),
             ("token", key),
         ])
+        .timeout(SEARCH_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("recherche impossible : {e}"))?;
+        .map_err(|e| search_error("Freesound", &e))?;
     match res.status().as_u16() {
         // Au-delà de la dernière page.
         404 => return Ok(vec![]),
@@ -143,10 +163,10 @@ pub async fn search_freesound(query: &str, page: u32, key: &str) -> Result<Vec<O
     }
     let body = res
         .error_for_status()
-        .map_err(|e| format!("recherche impossible : {e}"))?
+        .map_err(|e| search_error("Freesound", &e))?
         .text()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| search_error("Freesound", &e))?;
     parse_freesound(&body)
 }
 

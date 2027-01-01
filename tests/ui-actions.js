@@ -143,6 +143,7 @@ function fakeApp() {
     redo_images_count: () => ({ auto: 1, unknown: 2 }),
     redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
   };
+  app.cmds = cmds;
   window.__TAURI__ = {
     core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => app.media?.[x] ?? x },
     event: { listen: async (name, f) => { (app.listeners[name] ??= []).push(f); return () => {}; } },
@@ -1266,6 +1267,34 @@ function fakeApp() {
       await p.click('#btn-settings');
       await p.click('.set-nav [data-tab=keys]');
       assert.strictEqual(await p.$eval('#dlg-settings [name=app_share_hotkey]', (i) => i.dataset.hotkey), 'Ctrl+Alt+KeyM');
+    }),
+    test('Recherche en ligne : site muet, réessai, page répétée', async ({ p }) => {
+      await p.evaluate(() => {
+        window.mode = 'mute';
+        window.app.cmds.search_online = () => {
+          if (window.mode === 'mute') return new Promise((ok) => { window.lateAnswer = ok; });
+          if (window.mode === 'down') return Promise.reject('MyInstants met trop de temps à répondre.');
+          return [{ name: 'Vine boom', url: 'u1' }];
+        };
+      });
+      await viaAdd(p, 'Chercher en ligne');
+      await p.fill('#online-form [name=q]', 'boom');
+      await p.click('#online-form button');
+      await p.waitForSelector('.online-wait');
+      // Une deuxième recherche remplace la première, dont la réponse tardive est ignorée.
+      await p.evaluate(() => { window.mode = 'down'; });
+      await p.click('#online-form button');
+      await p.waitForSelector('.online-wait button');
+      await p.evaluate(() => window.lateAnswer([{ name: 'Trop tard', url: 'u9' }]));
+      assert.match(await p.textContent('#online-results'), /^MyInstants met trop de temps à répondre\. Réessayer$/);
+      await p.evaluate(() => { window.mode = 'ok'; });
+      await p.click('.online-wait button');
+      await p.waitForSelector('#online-results .row');
+      // Le site redonne la même page : pas de doublon, et la liste s'arrête.
+      await p.click('#online-more');
+      await p.waitForSelector('#online-more', { state: 'hidden' });
+      await p.waitForSelector('.online-wait', { state: 'detached' });
+      assert.strictEqual(await p.locator('#online-results .row').count(), 1);
     }),
     test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
       await p.click('#btn-settings');
