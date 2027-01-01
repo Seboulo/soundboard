@@ -226,9 +226,11 @@ public class AppTest {
         }
         assertArrayEquals(data, pc.uploaded);
         assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/upload?t=" + CODE + "&ext=" + ext + " ")).count());
+        // La vidéo se montre, et son passage se choisit sur la barre de temps.
+        if (!photo) waitFor(app, "document.getElementById('passage').hidden", "false");
         js(app, "document.getElementById('csend').click()");
         waitFor(app, "document.getElementById('sheet').hidden", "true");
-        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone." + ext + "&")).count());
+        assertEquals(1, pc.requests.stream().filter(r -> r.startsWith("POST /api/clip/send?t=" + CODE + "&media=telephone." + ext + "&") && (photo || r.contains("&end="))).count());
         assertEquals("true", js(app, "document.getElementById('error').hidden"));
     }
 
@@ -389,7 +391,7 @@ public class AppTest {
                     type = "application/octet-stream";
                     body = wav();
                 }
-                if (request.contains("/api/clip?")) {
+                if (request.contains("/api/clip?") || request.contains("/api/clip/media?")) {
                     type = "application/octet-stream";
                     body = clip();
                 }

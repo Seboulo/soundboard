@@ -43,10 +43,13 @@ pub enum Request {
     Videos(String, u32),
     /// Extraits : préparer un GIF, une vidéo par lien, ou un fichier envoyé.
     ClipGif(String),
-    ClipLink(String),
+    /// Vidéo d'un lien, et où commencer si elle est trop longue pour être prise entière.
+    ClipLink(String, Option<f64>),
+    /// La vidéo préparée (ou sa piste audio à part), pour choisir le passage sur le téléphone.
+    ClipMedia(String, bool),
     ClipUpload { ext: String, file: PathBuf },
     /// Extraits : envoyer ce qui a été préparé.
-    ClipSend { media: String, title: String, to: Option<String>, start: Option<f64>, sound: Option<String> },
+    ClipSend { media: String, title: String, to: Option<String>, start: Option<f64>, end: Option<f64>, sound: Option<String> },
     /// Un extrait gardé ou de l'historique, en vidéo, et son image.
     Clip(String),
     ClipImage(String),
@@ -59,11 +62,28 @@ pub enum Request {
     /// son (YouTube, TikTok, Instagram, X).
     SoundLink { uid: String, url: String, name: Option<String>, category: Option<String> },
     /// Nom, emoji et onglet changés sur le téléphone (absent : inchangé, vide : enlevé).
-    SoundEdit { id: String, name: Option<String>, emoji: Option<String>, category: Option<String> },
+    /// `set` : découpe, volume et effets choisis dans l'éditeur du téléphone.
+    SoundEdit { id: String, name: Option<String>, emoji: Option<String>, category: Option<String>, set: Option<SoundSet> },
+    /// Éditeur : la forme du son et ses réglages actuels.
+    SoundInfo(String),
+    /// Éditeur : écouter sur le téléphone des réglages pas encore enregistrés.
+    SoundPreview(String, SoundSet),
     /// Son retiré sur le téléphone juste après l'avoir ajouté.
     SoundRemove(String),
     /// La clé Freesound, pour que l'appli cherche aussi sans le PC.
     FreesoundKey,
+}
+
+/// Réglages de l'éditeur de sons du téléphone.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct SoundSet {
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+    #[serde(default)]
+    pub cuts: Vec<crate::cuts::Cut>,
+    pub volume: f32,
+    #[serde(default)]
+    pub fx: crate::sound_fx::SoundFx,
 }
 
 /// Son ajouté depuis le téléphone : l'appli en refuse déjà au-delà de 50 Mo.
@@ -288,7 +308,10 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
         }),
         (Method::Get, "/api/gifs") => param(&params, "q").map(|q| Some(Request::Gifs(percent_decode(q)))),
         (Method::Post, "/api/clip/gif") => param(&params, "url").map(|u| Some(Request::ClipGif(percent_decode(u)))),
-        (Method::Post, "/api/clip/link") => param(&params, "url").map(|u| Some(Request::ClipLink(percent_decode(u)))),
+        (Method::Post, "/api/clip/link") => param(&params, "url")
+            .map(|u| Some(Request::ClipLink(percent_decode(u), param(&params, "start").and_then(|s| s.parse().ok())))),
+        (Method::Get, "/api/clip/media") => param(&params, "media")
+            .map(|m| Some(Request::ClipMedia(percent_decode(m), param(&params, "sound") == Some("1")))),
         (Method::Post, "/api/clip/upload") => param(&params, "ext")
             .map(str::to_ascii_lowercase)
             .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -300,6 +323,7 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
                 title: get("title").unwrap_or_default(),
                 to: get("to"),
                 start: get("start").and_then(|s| s.parse().ok()),
+                end: get("end").and_then(|s| s.parse().ok()),
                 sound: get("sound"),
             })
         }),
@@ -325,9 +349,19 @@ pub fn route(method: &Method, url: &str, token: &str) -> Result<Option<Option<Re
                 _ => None,
             }
         }
-        (Method::Post, "/api/sound/edit") => item_id(&params).map(|id| {
+        (Method::Post, "/api/sound/edit") => item_id(&params).and_then(|id| {
             let get = |k| param(&params, k).map(percent_decode);
-            Some(Request::SoundEdit { id, name: get("name"), emoji: get("emoji"), category: get("cat") })
+            // Réglages illisibles : tout est refusé, plutôt qu'enregistré à moitié.
+            let set = match get("set") {
+                Some(s) => Some(serde_json::from_str(&s).ok()?),
+                None => None,
+            };
+            Some(Some(Request::SoundEdit { id, name: get("name"), emoji: get("emoji"), category: get("cat"), set }))
+        }),
+        (Method::Get, "/api/sound/info") => item_id(&params).map(|id| Some(Request::SoundInfo(id))),
+        (Method::Get, "/api/sound/preview") => item_id(&params).and_then(|id| {
+            let set = serde_json::from_str(&percent_decode(param(&params, "set")?)).ok()?;
+            Some(Some(Request::SoundPreview(id, set)))
         }),
         (Method::Post, "/api/sound/remove") => item_id(&params).map(|id| Some(Request::SoundRemove(id))),
         (Method::Get, "/api/freesound") => Some(Some(Request::FreesoundKey)),
@@ -574,11 +608,45 @@ mod tests {
         assert_eq!(route(&Method::Post, "/api/sound/link?t=abc123&uid=0a1b2c3d-4e5f&url=file%3A%2F%2Fc%3A", t), Ok(None));
         assert_eq!(
             route(&Method::Post, "/api/sound/edit?t=abc123&id=a1&name=Bruh&cat=", t),
-            Ok(Some(Some(Request::SoundEdit { id: "a1".into(), name: Some("Bruh".into()), emoji: None, category: Some(String::new()) })))
+            Ok(Some(Some(Request::SoundEdit { id: "a1".into(), name: Some("Bruh".into()), emoji: None, category: Some(String::new()), set: None })))
         );
         assert_eq!(route(&Method::Post, "/api/sound/remove?t=abc123&id=a1", t), Ok(Some(Some(Request::SoundRemove("a1".into())))));
         assert_eq!(route(&Method::Get, "/api/freesound?t=abc123", t), Ok(Some(Some(Request::FreesoundKey))));
         assert_eq!(route(&Method::Get, "/api/freesound", t), Err(()));
+    }
+
+    #[test]
+    fn editor_routes() {
+        let t = "abc123";
+        assert_eq!(route(&Method::Get, "/api/sound/info?t=abc123&id=a1", t), Ok(Some(Some(Request::SoundInfo("a1".into())))));
+        let set = "%7B%22start_ms%22%3A250%2C%22end_ms%22%3Anull%2C%22volume%22%3A1.5%2C%22cuts%22%3A%5B%7B%22from_ms%22%3A500%2C%22to_ms%22%3A900%7D%5D%2C%22fx%22%3A%7B%22speed%22%3A2%7D%7D";
+        let want = SoundSet {
+            start_ms: 250,
+            end_ms: None,
+            cuts: vec![crate::cuts::Cut { from_ms: 500, to_ms: 900 }],
+            volume: 1.5,
+            fx: crate::sound_fx::SoundFx { speed: 2.0, ..Default::default() },
+        };
+        assert_eq!(
+            route(&Method::Get, &format!("/api/sound/preview?t=abc123&id=a1&set={set}"), t),
+            Ok(Some(Some(Request::SoundPreview("a1".into(), want.clone()))))
+        );
+        assert_eq!(
+            route(&Method::Post, &format!("/api/sound/edit?t=abc123&id=a1&set={set}"), t),
+            Ok(Some(Some(Request::SoundEdit { id: "a1".into(), name: None, emoji: None, category: None, set: Some(want) })))
+        );
+        // Réglages illisibles ou absents : rien n'est fait.
+        assert_eq!(route(&Method::Post, "/api/sound/edit?t=abc123&id=a1&name=x&set=%7B", t), Ok(None));
+        assert_eq!(route(&Method::Get, "/api/sound/preview?t=abc123&id=a1", t), Ok(None));
+        assert_eq!(route(&Method::Get, "/api/sound/info?id=a1", t), Err(()));
+        assert_eq!(
+            route(&Method::Get, "/api/clip/media?t=abc123&media=C%3A%5Cx.mp4&sound=1", t),
+            Ok(Some(Some(Request::ClipMedia("C:\\x.mp4".into(), true))))
+        );
+        assert_eq!(
+            route(&Method::Post, "/api/clip/link?t=abc123&url=https%3A%2F%2Fyoutu.be%2Fx&start=90", t),
+            Ok(Some(Some(Request::ClipLink("https://youtu.be/x".into(), Some(90.0)))))
+        );
     }
 
     #[test]
