@@ -367,6 +367,15 @@ function fakeApp() {
     }),
     test('3 quinquies. Envoyer : une capture collée ou un fichier glissé est prêt à envoyer', async ({ p, calls, toast }) => {
       const ready = () => p.waitForSelector('.send-view[data-now="adjust"]:not([hidden])');
+      // Du texte copié de Word ou d'Excel arrive avec une image : il reste du texte.
+      await p.evaluate(() => {
+        const d = new DataTransfer();
+        d.items.add('bonjour', 'text/plain');
+        d.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])], 'image.png', { type: 'image/png' }));
+        document.querySelector('#search').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+      });
+      await p.waitForTimeout(150);
+      assert.strictEqual((await calls('clip_from_paste')).length, 0, 'le texte ne part pas vers Envoyer');
       // Ctrl+V d'une capture d'écran, depuis les sons, le curseur dans la recherche.
       await p.click('#search');
       await p.evaluate(() => {

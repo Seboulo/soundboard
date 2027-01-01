@@ -4919,7 +4919,8 @@ listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload)
 // Ctrl+V d'un lien n'importe où dans la fenêtre (hors champ de texte).
 document.addEventListener("paste", (e) => {
   // Une image collée (capture d'écran) part vers « Envoyer », même depuis un champ de texte.
-  const image = [...(e.clipboardData?.files ?? [])].find((f) => PASTED_IMAGE[f.type]);
+  // Word et Excel joignent une image au texte copié : là, c'est le texte qu'on veut coller.
+  const image = !e.clipboardData?.getData("text/plain") && [...(e.clipboardData?.files ?? [])].find((f) => PASTED_IMAGE[f.type]);
   if (image && !document.querySelector("dialog[open]")) {
     e.preventDefault();
     return pasteClipImage(image);
