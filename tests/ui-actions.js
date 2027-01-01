@@ -70,6 +70,9 @@ function fakeApp() {
     measure_delay: () => ({ median_ms: 38, min_ms: 31, max_ms: 47, verdict: 'Très rapide : le son arrive dans Discord presque aussitôt.' }),
     magic_status: () => ({ state: 'off', text: '', unknown: [] }),
     setup_discord: () => { app.cableDefault = true; app.config.settings.discord_undo = { default_capture: 'micro-usb', ducking: null }; return snap(); },
+    install_vb_cable: () => { if (app.vbFails) throw 'installation annulée'; if (app.cableNow) app.noCable = false; return null; },
+    restart_windows: () => null,
+    take_setup_resume: () => !!sessionStorage.getItem('reprise'),
     set_cable_48k: () => { app.cable44 = false; return null; },
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
@@ -823,24 +826,45 @@ function fakeApp() {
       await p.waitForFunction(() => window.app.calls.filter((c) => c[0] === 'set_meter').at(-1)[1].on === false);
       assert.strictEqual(await p.evaluate(() => document.querySelector('#dlg-wizard').open), false, 'barre arrêtée en fermant');
     }),
-    test('16 bis. assistant : « Installer VB-Cable » lance l\'installeur officiel', async ({ p, calls, shot }) => {
-      await p.evaluate(() => { window.app.noCable = true; });
+    test('16 bis. assistant : « Tout préparer » installe, propose de redémarrer, puis règle Discord', async ({ p, calls, shot }) => {
+      const wiz = (sel) => '#dlg-wizard ' + sel;
+      const says = (re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector('#dlg-wizard [data-cable]').textContent), re, { timeout: 9000 });
+      await p.evaluate(() => { window.app.noCable = true; window.app.vbFails = true; });
       await p.click('#btn-settings');
       await p.click('.set-nav [data-tab=general]');
       await p.click('#dlg-settings [data-action="wizard"]');
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), true);
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="1"] ol'), false, 'marche à suivre manuelle repliée');
-      await shot('vbcable-installer');
-      await p.click('#dlg-wizard [data-action="install-vb"]');
-      await p.waitForFunction(() => /Installation terminée\. Redémarre/.test(document.querySelector('#dlg-wizard [data-cable]').textContent));
-      const inst = await calls('install_vb_cable');
-      assert.strictEqual(inst.length, 1);
-      assert.strictEqual(inst[0].silent, true, 'première fois : sans la fenêtre de l\'installeur');
-      assert.strictEqual(await p.textContent('#dlg-wizard [data-action="install-vb"]'), "Ouvrir l'installeur");
-      await shot('vbcable-installeur-lance');
+      assert.strictEqual(await p.isVisible(wiz('[data-step="1"] ol')), false, 'marche à suivre manuelle repliée');
+      await shot('tout-preparer-1');
+      // « Non » à Windows : rien n'est annoncé installé, on peut recommencer.
+      await p.click(wiz('[data-action="prepare"]'));
+      await says('pas encore détecté');
+      assert.strictEqual(await p.isVisible(wiz('[data-action="restart"]')), false);
+      await p.evaluate(() => { window.app.vbFails = false; });
+      await p.click(wiz('[data-action="prepare"]'));
+      await says('Installation terminée, il faut redémarrer');
+      assert.deepStrictEqual((await calls('install_vb_cable')).map((a) => a.silent), [true, true]);
+      assert.strictEqual(await p.isVisible(wiz('[data-action="prepare"]')), false);
+      assert.strictEqual((await calls('restart_windows')).length, 0, 'jamais sans un clic');
+      await shot('tout-preparer-2-redemarrer');
+      await p.click(wiz('[data-action="restart"]'));
+      assert.strictEqual((await calls('restart_windows')).length, 1);
+      await p.click(wiz('[data-action="vb-window"]'));
+      assert.strictEqual((await calls('install_vb_cable')).at(-1).silent, false, 'fenêtre officielle en secours');
+      // Le câble arrive sans redémarrer : la suite se fait toute seule.
       await p.evaluate(() => { window.app.noCable = false; });
-      await p.waitForFunction(() => /est installé/.test(document.querySelector('#dlg-wizard [data-cable]').textContent), null, { timeout: 6000 });
-      assert.strictEqual(await p.isVisible('#dlg-wizard [data-action="install-vb"]'), false);
+      await p.waitForSelector(wiz('[data-prepared].ok'), { timeout: 6000 });
+      assert.strictEqual((await calls('setup_discord')).length, 1);
+    }),
+    test('16 quinquies. « Tout préparer » reprend tout seul après le redémarrage', async ({ p, calls, shot }) => {
+      await p.evaluate(() => sessionStorage.setItem('reprise', '1'));
+      await p.reload();
+      await p.waitForSelector('#dlg-wizard [data-prepared].ok');
+      assert.strictEqual(await p.isVisible('#dlg-wizard [data-step="2"]'), true);
+      assert.strictEqual((await calls('setup_discord')).length, 1);
+      assert.strictEqual((await calls('install_vb_cable')).length, 0);
+      await shot('tout-preparer-3-reprise');
+      await p.click('#dlg-wizard [data-step="2"] [data-next]');
+      assert.match(await p.textContent('#dlg-wizard [data-discord]'), /^✓/);
     }),
     test('16 ter. assistant : « Régler pour moi » règle le micro de Windows pour Discord', async ({ p, calls, shot }) => {
       await p.click('#btn-settings');

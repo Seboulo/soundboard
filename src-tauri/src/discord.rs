@@ -9,7 +9,7 @@
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::config::DiscordUndo;
+use crate::config::{DiscordUndo, SetupResume};
 use crate::{AppState, LockExt, Snapshot};
 
 /// Page Voix et vidéo de Discord.
@@ -84,15 +84,15 @@ mod win {
         Ok(changed)
     }
 
-    /// Le micro `id` devient celui par défaut pour toutes les applis
-    /// (console, multimédia et communications).
-    pub fn set_default_capture(id: &str) -> Result<(), String> {
-        let policy = policy().map_err(|e| format!("impossible de changer le micro par défaut : {e}"))?;
+    /// Le périphérique `id` (micro ou casque) devient celui par défaut pour
+    /// toutes les applis (console, multimédia et communications).
+    pub fn set_default(id: &str) -> Result<(), String> {
+        let policy = policy().map_err(|e| format!("impossible de changer le périphérique par défaut : {e}"))?;
         let wide = wide(id);
         for role in 0..3 {
             unsafe { policy.set_default_endpoint(PCWSTR(wide.as_ptr()), role) }
                 .ok()
-                .map_err(|e| format!("Windows refuse de changer le micro par défaut ({e})"))?;
+                .map_err(|e| format!("Windows refuse de changer le périphérique par défaut ({e})"))?;
         }
         Ok(())
     }
@@ -105,6 +105,12 @@ mod win {
     pub fn default_capture() -> Option<Mic> {
         let _ = wasapi::initialize_mta();
         let d = wasapi::DeviceEnumerator::new().ok()?.get_default_device(&wasapi::Direction::Capture).ok()?;
+        Some(Mic { id: d.get_id().ok()?, name: d.get_friendlyname().ok()? })
+    }
+
+    pub fn default_output() -> Option<Mic> {
+        let _ = wasapi::initialize_mta();
+        let d = wasapi::DeviceEnumerator::new().ok()?.get_default_device(&wasapi::Direction::Render).ok()?;
         Some(Mic { id: d.get_id().ok()?, name: d.get_friendlyname().ok()? })
     }
 
@@ -198,29 +204,62 @@ pub fn mic_to_keep(chosen: Option<&str>, default: Option<&str>) -> Option<String
     chosen.or(default).filter(|n| !n.contains(crate::audio::VB_CABLE_CAPTURE)).map(String::from)
 }
 
+/// Casque et micro par défaut avant l'installation de VB-Cable. Le câble
+/// lui-même n'est jamais noté.
+#[cfg(windows)]
+pub fn defaults_before_cable() -> SetupResume {
+    let mic = win::default_capture().filter(|m| !m.name.contains(crate::audio::VB_CABLE_CAPTURE));
+    let output = win::default_output().filter(|m| !m.name.contains(crate::audio::VB_CABLE_OUTPUT));
+    SetupResume {
+        mic_id: mic.as_ref().map(|m| m.id.clone()),
+        mic_name: mic.map(|m| m.name),
+        output_id: output.map(|m| m.id),
+        reopen: false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn defaults_before_cable() -> SetupResume {
+    SetupResume::default()
+}
+
 #[cfg(windows)]
 fn setup_now(app: &AppHandle) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
     let cable = win::find_capture(|n| n.contains(crate::audio::VB_CABLE_CAPTURE)).ok_or("« CABLE Output » introuvable : installe d'abord VB-Cable")?;
     let before = win::default_capture();
+    // Noté par « Tout préparer » : l'installeur de VB-Cable a pu prendre la
+    // place du vrai micro et du casque.
+    let noted = state.config.lock_ok().settings.setup_resume.clone().unwrap_or_default();
     // 1. Ton vrai micro est noté dans l'app avant que le défaut change.
     let mut settings = state.config.lock_ok().settings.clone();
     if settings.mic_device.as_deref().is_none_or(|n| n.contains(crate::audio::VB_CABLE_CAPTURE)) {
-        let keep = mic_to_keep(None, before.as_ref().map(|m| m.name.as_str()));
+        let keep = mic_to_keep(None, before.as_ref().map(|m| m.name.as_str())).or_else(|| noted.mic_name.clone());
         if keep.is_none() {
             return Err("choisis d'abord ton vrai micro à l'étape 2".into());
         }
         settings.mic_device = keep;
     }
     settings.mic_enabled = true;
+    // Sans câble choisi, les sons n'iraient que dans le casque.
+    if settings.virtual_device.is_none() {
+        settings.virtual_device = crate::audio::list_devices().vb_cable;
+    }
     // Déjà réglé une fois : on garde ce qu'il y avait au tout début.
     let undo = settings.discord_undo.clone().unwrap_or_else(|| DiscordUndo {
-        default_capture: before.as_ref().filter(|m| m.id != cable.id).map(|m| m.id.clone()),
+        default_capture: before.as_ref().filter(|m| m.id != cable.id).map(|m| m.id.clone()).or_else(|| noted.mic_id.clone()),
         ducking: win::ducking(),
     });
     crate::update_settings_now(app, settings, &[])?;
     // 2. CABLE Output devient le micro par défaut, et Windows ne baisse plus le son.
-    win::set_default_capture(&cable.id)?;
+    win::set_default(&cable.id)?;
+    // Le casque revient par défaut si VB-Cable lui a pris la place (sinon
+    // plus aucun son du PC dans le casque).
+    if let Some(id) = &noted.output_id {
+        if win::default_output().is_some_and(|d| d.name.contains(crate::audio::VB_CABLE_OUTPUT)) {
+            let _ = win::set_default(id);
+        }
+    }
     let _ = win::set_ducking(Some(DUCKING_NOTHING));
     // 3. Le câble en 48000 Hz comme Discord (pas grave si Windows refuse).
     if cable_to_48k().unwrap_or(false) {
@@ -229,8 +268,10 @@ fn setup_now(app: &AppHandle) -> Result<Snapshot, String> {
     {
         let mut config = state.config.lock_ok();
         config.settings.discord_undo = Some(undo);
+        config.settings.setup_resume = None;
         state.save(&config)?;
     }
+    crate::vbcable::cancel_reopen();
     Ok(state.snapshot())
 }
 
@@ -244,7 +285,7 @@ fn undo_now(app: &AppHandle) -> Result<Snapshot, String> {
         win::find_capture(|n| n == mic).map(|m| m.id)
     });
     if let Some(id) = back {
-        win::set_default_capture(&id)?;
+        win::set_default(&id)?;
     }
     let _ = win::set_ducking(undo.ducking);
     let mut config = state.config.lock_ok();

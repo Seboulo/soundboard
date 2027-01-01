@@ -307,6 +307,21 @@ pub struct DiscordUndo {
     pub ducking: Option<u32>,
 }
 
+/// « Tout préparer » commencé : ce qu'il faut pour finir, même après un
+/// redémarrage. L'installeur de VB-Cable peut prendre la place du casque et
+/// du micro par défaut de Windows : on les note avant.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SetupResume {
+    /// Vrai micro par défaut (identifiant Windows et nom).
+    pub mic_id: Option<String>,
+    pub mic_name: Option<String>,
+    /// Identifiant Windows du casque par défaut.
+    pub output_id: Option<String>,
+    /// VB-Cable vient d'être installé : rouvrir l'assistant au prochain lancement.
+    pub reopen: bool,
+}
+
 /// Un son qui partira tout seul à une heure donnée (une seule fois).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Scheduled {
@@ -382,6 +397,8 @@ pub struct Settings {
     pub scheduled: Vec<Scheduled>,
     /// « Régler Discord pour moi » : ce qu'il y avait avant, pour tout remettre.
     pub discord_undo: Option<DiscordUndo>,
+    /// « Tout préparer » en attente du câble (souvent : d'un redémarrage).
+    pub setup_resume: Option<SetupResume>,
     /// Garder les 30 dernières secondes pour « Rejouer ».
     pub replay_enabled: bool,
     /// Raccourci qui fait un son des 30 dernières secondes.
@@ -527,6 +544,7 @@ impl Default for Settings {
             surprise_max_minutes: 60,
             scheduled: Vec::new(),
             discord_undo: None,
+            setup_resume: None,
             replay_enabled: true,
             replay_hotkey: None,
             bleep_hotkey: None,

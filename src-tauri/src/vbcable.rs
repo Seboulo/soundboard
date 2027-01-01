@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
+use crate::{AppState, LockExt};
+
 const PAGE_URL: &str = crate::VB_CABLE_URL;
 const DOWNLOAD_BASE: &str = "https://download.vb-audio.com/Download_CABLE/";
 /// Pack connu (novembre 2026) si la page ne donne pas de lien plus récent.
@@ -175,7 +177,96 @@ pub async fn install_vb_cable(app: AppHandle, silent: Option<bool>) -> Result<()
         .map_err(|e| e.to_string())??;
     }
     let setup = find_setup(&dir).ok_or("installeur introuvable dans le pack de VB-Cable")?;
-    tauri::async_runtime::spawn_blocking(move || run_as_admin(&setup, silent)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // Un deuxième essai garde ce qui a été noté avant le premier.
+        let known = state.config.lock_ok().settings.setup_resume.clone();
+        let mut resume = known.unwrap_or_else(crate::discord::defaults_before_cable);
+        run_as_admin(&setup, silent)?;
+        resume.reopen = true;
+        {
+            let mut config = state.config.lock_ok();
+            config.settings.setup_resume = Some(resume);
+            state.save(&config)?;
+        }
+        reopen_after_restart();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Argument de la soundboard rouverte par Windows après le redémarrage.
+const RESUME_ARG: &str = "--reprise";
+/// Programmes que Windows lance une seule fois, à la prochaine ouverture de
+/// session (il retire la ligne lui-même).
+#[cfg(windows)]
+const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+#[cfg(windows)]
+const RUN_ONCE_NAME: &str = "SoundboardReprise";
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn resume_command(exe: &Path) -> String {
+    format!("\"{}\" {RESUME_ARG}", exe.display())
+}
+
+/// Pas grave si Windows refuse : l'assistant reprend dès que l'app est ouverte.
+fn reopen_after_restart() {
+    #[cfg(windows)]
+    if let (Ok(exe), Ok(key)) = (std::env::current_exe(), windows_registry::CURRENT_USER.create(RUN_ONCE)) {
+        let _ = key.set_string(RUN_ONCE_NAME, resume_command(&exe));
+    }
+}
+
+/// Tout est réglé sans redémarrer : plus rien à rouvrir.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cancel_reopen() {
+    #[cfg(windows)]
+    if let Ok(key) = windows_registry::CURRENT_USER.create(RUN_ONCE) {
+        let _ = key.remove_value(RUN_ONCE_NAME);
+    }
+}
+
+/// « Tout préparer » attend la suite : la fenêtre s'ouvre même si l'app est
+/// lancée discrètement avec Windows.
+pub fn resume_pending(app: &AppHandle) -> bool {
+    app.state::<AppState>().config.lock_ok().settings.setup_resume.as_ref().is_some_and(|r| r.reopen)
+}
+
+/// Au démarrage de l'interface : faut-il reprendre « Tout préparer » ? Une
+/// seule fois, pour ne pas rouvrir l'assistant à chaque lancement.
+#[tauri::command]
+pub fn take_setup_resume(app: AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let mut config = state.config.lock_ok();
+    let Some(resume) = config.settings.setup_resume.as_mut() else { return false };
+    let reopen = std::mem::take(&mut resume.reopen);
+    if reopen {
+        let _ = state.save(&config);
+    }
+    reopen || std::env::args().any(|a| a == RESUME_ARG)
+}
+
+/// Redémarre le PC (bouton « Redémarrer maintenant »). Sans `/f` et sans
+/// délai (un délai force la fermeture) : Windows laisse donc les applis
+/// demander d'enregistrer un travail en cours.
+#[tauri::command]
+pub fn restart_windows(app: AppHandle) -> Result<(), String> {
+    app.state::<AppState>().flush_plays();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let status = std::process::Command::new(Path::new(&root).join(r"System32\shutdown.exe"))
+            .args(["/r", "/t", "0"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        if status.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    Err("Windows n'a pas voulu redémarrer : fais-le depuis le menu Démarrer, la soundboard se rouvrira toute seule".into())
 }
 
 #[cfg(test)]
@@ -189,6 +280,12 @@ mod tests {
             <a href='Download_CABLE/VBCABLE_Driver_Pack47.zip'>new</a>"#;
         assert_eq!(pack_url(page), "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack47.zip");
         assert_eq!(pack_url(""), format!("{DOWNLOAD_BASE}{FALLBACK_PACK}"));
+    }
+
+    #[test]
+    fn resume_command_quotes_the_path() {
+        let cmd = resume_command(Path::new("/Program Files/Soundboard/soundboard.exe"));
+        assert_eq!(cmd, "\"/Program Files/Soundboard/soundboard.exe\" --reprise");
     }
 
     #[test]
