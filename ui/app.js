@@ -4729,6 +4729,12 @@ listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload)
 
 // Ctrl+V d'un lien n'importe où dans la fenêtre (hors champ de texte).
 document.addEventListener("paste", (e) => {
+  // Une image collée (capture d'écran) part vers « Envoyer », même depuis un champ de texte.
+  const image = [...(e.clipboardData?.files ?? [])].find((f) => PASTED_IMAGE[f.type]);
+  if (image && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    return pasteClipImage(image);
+  }
   if (e.target.closest?.("input, textarea") || document.querySelector("dialog[open]")) return;
   const text = e.clipboardData?.getData("text")?.trim() ?? "";
   const code = invitedCode(text);
@@ -4973,7 +4979,10 @@ $('[data-action="dismiss"]', banner).addEventListener("click", () => (banner.hid
 // ---------- Fichiers glissés depuis l'Explorateur ----------
 
 const overlay = $("#drop-overlay");
-listen("tauri://drag-enter", () => (overlay.hidden = false));
+listen("tauri://drag-enter", () => {
+  $("p", overlay).textContent = sendOpen ? "Lâche l'image ou la vidéo pour l'envoyer" : "Lâche tes fichiers pour les ajouter";
+  overlay.hidden = false;
+});
 listen("tauri://drag-leave", () => (overlay.hidden = true));
 listen("tauri://drag-drop", async (event) => {
   overlay.hidden = true;
@@ -4988,6 +4997,14 @@ listen("tauri://drag-drop", async (event) => {
     else toast("Ce .zip n'est ni un pack de sons ni une sauvegarde de la soundboard", true);
   }
   if (paths.length === 0) return;
+  // Sur la page « Envoyer », le fichier glissé devient l'extrait. Ailleurs,
+  // une image seule y mène aussi : elle ne peut pas être un son.
+  if (sendOpen) {
+    const media = paths.find((p) => CLIP_FILE_RE.test(p));
+    if (!media) return toast("Ici, glisse une image, un GIF ou une vidéo (MP4, WebM)", true);
+    return dropClipFile(media);
+  }
+  if (paths.every((p) => IMAGE_FILE_RE.test(p)) && !document.querySelector("dialog[open]")) return dropClipFile(paths[0]);
   addFiles("add_sounds", { paths });
 });
 
@@ -6150,6 +6167,43 @@ $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
   }).catch((err) => toast(String(err), true));
 });
 $("#btn-clip").addEventListener("click", () => openClipDialog());
+// Image collée : rangée par l'appli, puis prête à envoyer. Une grosse capture
+// (plus de 2 Mo) est passée en JPEG pour partir vite chez les potes.
+const PASTED_IMAGE = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+async function pasteClipImage(file) {
+  openClipDialog();
+  if (!state.config.settings.room_code) return;
+  setSendStatus("Image collée : préparation…", "busy");
+  try {
+    let blob = file;
+    let ext = PASTED_IMAGE[file.type];
+    if (blob.size > 2 * 1024 * 1024 && ext !== "gif") {
+      const bitmap = await createImageBitmap(blob);
+      const canvas = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height });
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+      ext = "jpg";
+    }
+    const data = Array.from(new Uint8Array(await blob.arrayBuffer()));
+    const picked = await invoke("clip_from_paste", { data, ext });
+    formClip.title.value = "";
+    showClipMedia(picked);
+  } catch (err) {
+    setSendStatus(`✗ ${err}`, "err");
+  }
+}
+// Fichier glissé : une image, un GIF ou une vidéo devient l'extrait à envoyer.
+const CLIP_FILE_RE = /\.(png|jpe?g|gif|webp|mp4|webm)$/i;
+const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp)$/i;
+async function dropClipFile(path) {
+  openClipDialog();
+  if (!state.config.settings.room_code) return;
+  const picked = await call("clip_from_file", { path });
+  if (picked) {
+    formClip.title.value = "";
+    showClipMedia(picked);
+  }
+}
 $('[data-action="pick"]', dlgClip).addEventListener("click", async () => {
   const picked = await call("pick_clip_media");
   if (picked) {

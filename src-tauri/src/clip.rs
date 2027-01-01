@@ -592,14 +592,63 @@ pub async fn pick_clip_media(app: AppHandle) -> Result<Option<ClipPick>, String>
         .add_filter("Images, GIF et vidéos", &["png", "jpg", "jpeg", "gif", "webp", "mp4", "webm"])
         .blocking_pick_file();
     let Some(path) = file.and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    from_file(&app, &path).map(Some)
+}
+
+/// Un fichier du PC (choisi ou glissé) devient l'extrait à envoyer.
+fn from_file(app: &AppHandle, path: &Path) -> Result<ClipPick, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     kind_of(&ext).ok_or("choisis une image (PNG, JPG, GIF, WebP) ou une vidéo (MP4, WebM)")?;
-    let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_MEDIA {
-        return Err(format!("fichier trop lourd ({:.1} Mo) : 14 Mo au plus", size as f64 / 1048576.0));
+        return Err(too_heavy(size));
     }
-    let data = fs::read(&path).map_err(|e| e.to_string())?;
-    keep_for_sending(&app, &data, &ext, String::new(), None).map(Some)
+    let data = fs::read(path).map_err(|e| e.to_string())?;
+    keep_for_sending(app, &data, &ext, String::new(), None)
+}
+
+fn too_heavy(size: u64) -> String {
+    format!("fichier trop lourd ({:.1} Mo) : 14 Mo au plus", size as f64 / 1048576.0)
+}
+
+/// Un fichier glissé sur la page « Envoyer ».
+#[tauri::command]
+pub async fn clip_from_file(app: AppHandle, path: String) -> Result<ClipPick, String> {
+    from_file(&app, Path::new(&path))
+}
+
+/// Une image collée (Ctrl+V d'une capture d'écran) : l'interface donne ses
+/// octets, on la range comme un fichier choisi. Les images seulement.
+#[tauri::command]
+pub async fn clip_from_paste(app: AppHandle, data: Vec<u8>, ext: String) -> Result<ClipPick, String> {
+    let ext = pasted_ext(&ext, &data)?;
+    if data.len() as u64 > MAX_MEDIA {
+        return Err(too_heavy(data.len() as u64));
+    }
+    keep_for_sending(&app, &data, ext, String::new(), None)
+}
+
+/// Le format annoncé doit être une image, et les octets doivent commencer
+/// comme ce format : on ne range pas n'importe quoi sous un nom d'image.
+fn pasted_ext(ext: &str, data: &[u8]) -> Result<&'static str, String> {
+    let ext = match ext.to_lowercase().as_str() {
+        "png" => "png",
+        "jpg" | "jpeg" => "jpg",
+        "gif" => "gif",
+        "webp" => "webp",
+        _ => return Err("colle une image (capture d'écran, PNG, JPG, GIF ou WebP)".into()),
+    };
+    let ok = match ext {
+        "png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "jpg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+        _ => data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP",
+    };
+    if ok {
+        Ok(ext)
+    } else {
+        Err("l'image collée est illisible : refais la capture".into())
+    }
 }
 
 /// Range l'image ou la vidéo choisie dans le dossier de l'app (pour l'aperçu
@@ -2133,6 +2182,19 @@ pub fn is_clip_window(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_image_must_be_what_it_says() {
+        assert_eq!(pasted_ext("PNG", b"\x89PNG\r\n\x1a\n...."), Ok("png"));
+        assert_eq!(pasted_ext("jpeg", &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]), Ok("jpg"));
+        assert_eq!(pasted_ext("gif", b"GIF89a...."), Ok("gif"));
+        assert_eq!(pasted_ext("webp", b"RIFF\0\0\0\0WEBPVP8 "), Ok("webp"));
+        // Pas une image, ou des octets qui ne vont pas avec le format annoncé.
+        assert!(pasted_ext("exe", b"MZ").is_err());
+        assert!(pasted_ext("mp4", b"\0\0\0 ftypisom").is_err());
+        assert!(pasted_ext("png", b"MZ\x90\0 pas une image").is_err());
+        assert!(pasted_ext("webp", b"RIFF").is_err());
+    }
 
     #[test]
     fn friend_clip_comes_back_after_my_own_preview() {

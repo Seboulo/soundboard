@@ -73,7 +73,7 @@ function fakeApp() {
     set_cable_48k: () => { app.cable44 = false; return null; },
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
-    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
+    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], clip_from_paste: ({ ext, data }) => ({ path: '/e/colle.' + ext, kind: 'image', size: data.length, title: '', has_audio: false, cut: false }), clip_from_file: ({ path }) => ({ path, kind: 'image', size: 10, title: '', has_audio: false, cut: false }), check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -364,6 +364,39 @@ function fakeApp() {
       await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor === getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);
       const after = await look();
       assert.deepStrictEqual([after.tabs, after.sounds, after.clips, after.grid, after.addIsYellow], [true, true, false, true, true]);
+    }),
+    test('3 quinquies. Envoyer : une capture collée ou un fichier glissé est prêt à envoyer', async ({ p, calls, toast }) => {
+      const ready = () => p.waitForSelector('.send-view[data-now="adjust"]:not([hidden])');
+      // Ctrl+V d'une capture d'écran, depuis les sons, le curseur dans la recherche.
+      await p.click('#search');
+      await p.evaluate(() => {
+        const d = new DataTransfer();
+        d.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])], 'capture.png', { type: 'image/png' }));
+        document.querySelector('#search').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+      });
+      await ready();
+      const pasted = await calls('clip_from_paste');
+      assert.strictEqual(pasted.length, 1);
+      assert.strictEqual(pasted[0].ext, 'png');
+      assert.deepStrictEqual(pasted[0].data.slice(0, 4), [137, 80, 78, 71]);
+      assert.strictEqual(await p.textContent('#send-title'), 'Vérifie, puis envoie');
+      assert.ok(await p.isVisible('#dlg-clip [data-action="send"]'));
+      // Un fichier glissé sur la page Envoyer remplace l'extrait ; un son n'y a pas sa place.
+      await p.click('#dlg-clip [data-action="back"]');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\img\\meme.gif'] }));
+      await ready();
+      assert.deepStrictEqual(await calls('clip_from_file'), [{ path: 'C:\\img\\meme.gif' }]);
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
+      assert.match(await toast(), /glisse une image, un GIF ou une vidéo/);
+      assert.strictEqual((await calls('add_sounds')).length, 0);
+      // Depuis les sons : une image glissée mène à Envoyer, un son s'ajoute comme avant.
+      await p.click('#btn-home');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\img\\capture.png'] }));
+      await ready();
+      assert.strictEqual((await calls('clip_from_file')).length, 2);
+      await p.click('#btn-home');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
+      await p.waitForFunction(() => window.app.calls.some(([c]) => c === 'add_sounds'));
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».

@@ -2836,6 +2836,7 @@ body.send-mode #btn-add-menu:hover { background: var(--panel-2); }
 .send-empty { padding: 34px 16px; text-align: center; border: 1px dashed var(--border); border-radius: 14px; color: var(--muted); }
 .send-empty .big { margin: 0 auto 6px; font-size: 17px; font-weight: 600; color: var(--text); }
 .send-empty p { margin: 0 auto; max-width: 520px; }
+.send-empty p + p { margin-top: 6px; font-size: 13px; }
 .send-empty[hidden] { display: none; }
 .send-view [data-pane]:not([hidden]) { display: flex; flex-direction: column; gap: 18px; }
 .send-view [data-pane="history"]:not([hidden]) { gap: 0; }
