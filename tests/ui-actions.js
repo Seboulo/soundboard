@@ -77,6 +77,7 @@ function fakeApp() {
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
     pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], clip_from_paste: ({ ext, data }) => ({ path: '/e/colle.' + ext, kind: 'image', size: data.length, title: '', has_audio: false, cut: false }), clip_from_file: ({ path }) => ({ path, kind: 'image', size: 10, title: '', has_audio: false, cut: false }), check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
+    clip_waveform: () => Array.from({ length: 400 }, (_, i) => 0.25 + 0.7 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.07))),
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -143,7 +144,7 @@ function fakeApp() {
     redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
   };
   window.__TAURI__ = {
-    core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => x },
+    core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => app.media?.[x] ?? x },
     event: { listen: async (name, f) => { (app.listeners[name] ??= []).push(f); return () => {}; } },
     app: { getVersion: async () => '3.8.0' }, window: { getCurrentWindow: () => ({}) }, webviewWindow: {},
   };
@@ -462,6 +463,60 @@ function fakeApp() {
       await p.click('#btn-home');
       await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
       await p.waitForFunction(() => window.app.calls.some(([c]) => c === 'add_sounds'));
+    }),
+    test('3 sexies. Envoyer : enlever un passage au milieu d\'une vidéo', async ({ p, calls, toast, shot }) => {
+      const webm = fs.readFileSync(path.join(__dirname, 'fixtures', 'extrait.webm')).toString('base64');
+      await p.evaluate((data) => { window.app.media = { '/e/v.webm': `data:video/webm;base64,${data}` }; }, webm);
+      // Sans coupe (facultatif) : tout part comme avant.
+      const open = (cuts) => p.evaluate((c) => { openClipDialog(); showClipMedia({ path: '/e/v.webm', kind: 'video' }, 0, c); }, cuts);
+      const ready = () => p.waitForFunction(() => tl.dur > 11 && !document.querySelector('video.clip-preview').seeking);
+      const label = () => p.textContent('[data-trim-label]');
+      const chips = () => p.$$eval('.tl-cuts button', (l) => l.map((b) => b.textContent));
+      const last = async (c) => (await calls(c)).pop();
+      const send = async () => { await p.click('#dlg-clip [data-action="send"]'); await p.waitForFunction(() => !document.querySelector('#dlg-clip [data-action="send"]').disabled); return last('send_clip'); };
+      await open();
+      await ready();
+      await p.evaluate(() => { document.querySelector('#dlg-clip select[name=to]').value = '*moi'; });
+      assert.match(await label(), /\(12,0 s\)/);
+      assert.deepStrictEqual((await send()).cuts, []);
+      // Le bouton pose un passage enlevé au milieu ; ses bords se glissent.
+      await p.click('[data-action="clip-cut"]');
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,8 à 0:07,2  ✕']);
+      assert.match(await label(), /\(9,6 s gardées\)/);
+      const box = await p.$eval('.clip-range', (e) => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { left: r.left, y: r.top + 60 }; });
+      const x = async (t) => box.left + (await p.evaluate((v) => tlX(v), t));
+      const drag = async (a, b) => { await p.mouse.move(await x(a), box.y); await p.mouse.down(); await p.mouse.move(await x(b), box.y, { steps: 5 }); await p.mouse.up(); };
+      await drag(7.2, 9);
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,8 à 0:09,0  ✕']);
+      await drag(6, 5.2);
+      assert.deepStrictEqual(await chips(), ['✂ 0:04,0 à 0:08,2  ✕']);
+      await shot('video-passage-enleve');
+      const cuts = [{ from_ms: 4000, to_ms: 8200 }];
+      assert.deepStrictEqual((await send()).cuts, cuts);
+      await p.click('#dlg-clip [data-action="preview"]');
+      assert.deepStrictEqual((await last('clip_preview')).cuts, cuts);
+      // À la lecture, l'image saute le passage enlevé et le son le reçoit aussi.
+      await p.evaluate(() => { tlSeek(3.7); window.seen = []; const v = document.querySelector('video.clip-preview'); const log = () => { if (!v.seeking) window.seen.push(v.currentTime); requestAnimationFrame(log); }; log(); });
+      await p.waitForFunction(() => !document.querySelector('video.clip-preview').seeking);
+      await p.click('[data-action="tl-play"]');
+      await p.waitForFunction(() => document.querySelector('video.clip-preview').currentTime > 8.4);
+      await p.click('[data-action="tl-play"]');
+      const wrong = await p.evaluate(() => window.seen.filter((t) => t > 4.2 && t < 8.1));
+      assert.deepStrictEqual(wrong, [], 'le passage enlevé ne se voit pas');
+      assert.deepStrictEqual((await last('clip_listen')).cuts, cuts);
+      // Tout enlever : refusé. Un clic sur la pastille remet le passage.
+      await drag(4, 0);
+      await drag(8.2, 12);
+      assert.match(await toast(), /au moins une demi-seconde/);
+      assert.deepStrictEqual(await chips(), ['✂ 0:00,0 à 0:08,2  ✕']);
+      await p.click('.tl-cuts button');
+      assert.match(await label(), /\(12,0 s\)/);
+      assert.ok(!(await p.isVisible('.tl-cuts')));
+      // Repris de l'historique : les passages enlevés reviennent ; une autre vidéo repart sans.
+      await open(cuts);
+      assert.strictEqual((await chips()).length, 1);
+      await open();
+      assert.strictEqual((await chips()).length, 0);
     }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».

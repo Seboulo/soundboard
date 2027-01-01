@@ -1615,6 +1615,9 @@ body:has(.grid.list) .tabbar .size { display: none; }
 .tl-tools button { padding: 4px 10px; font-size: 13px; }
 .tl-len { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; }
 .tl-len button.active { background: var(--accent); border-color: var(--accent-ink, var(--accent)); color: var(--on-accent); }
+.tl-cuts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl-cuts[hidden] { display: none; }
+.tl-cuts button { padding: 3px 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .clip-range { position: relative; height: 104px; cursor: pointer; touch-action: none; }
 .tl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .tl-head { position: absolute; top: 18px; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; pointer-events: none; z-index: 1; }
