@@ -713,13 +713,32 @@
               <input name="room_name" maxlength="32" autocomplete="off" placeholder="Ton pseudo">
             </label>
             <label class="set-row"><span class="txt"><b>Mes potes peuvent jouer des sons chez moi</b><small>30 secondes au plus par son. « Tout arrêter » les coupe aussi.</small></span><input name="room_accept" type="checkbox" class="switch"></label>
-            <label class="set-row"><span class="txt"><b>Extraits des potes sur mon écran</b><small>Image, GIF ou vidéo dans un coin de l'écran, 30 secondes au plus, sans quitter le jeu. Ferme-le avec ✕ ou « Tout arrêter ».</small></span>
+            <label class="set-row"><span class="txt"><b>Extraits des potes sur mon écran</b><small>Image, GIF ou vidéo sur ton écran, 30 secondes au plus, sans quitter le jeu. Ferme-le avec ✕ ou « Tout arrêter ».</small></span>
               <select name="clips_mode">
                 <option value="ask">Me demander</option>
                 <option value="auto">Afficher direct</option>
                 <option value="off">Refuser</option>
               </select>
             </label>
+            <div class="set-row clips-look"><span class="txt"><b>Où et en quelle taille</b><small>Sur l'écran du jeu. « Essayer » montre une carte d'essai, sans rien envoyer.</small></span>
+              <span class="clips-look-ctrl">
+                <select name="clips_place" aria-label="Place des extraits">
+                  <option value="bas-droite">En bas à droite</option>
+                  <option value="bas-milieu">En bas au milieu</option>
+                  <option value="bas-gauche">En bas à gauche</option>
+                  <option value="haut-droite">En haut à droite</option>
+                  <option value="haut-milieu">En haut au milieu</option>
+                  <option value="haut-gauche">En haut à gauche</option>
+                </select>
+                <select name="clips_size" aria-label="Taille des extraits">
+                  <option value="petite">Petite</option>
+                  <option value="normale">Normale</option>
+                  <option value="grande">Grande</option>
+                  <option value="tres-grande">Très grande</option>
+                </select>
+                <button type="button" data-action="clips-try">Essayer</button>
+              </span>
+            </div>
             <p class="hint" id="room-state"></p>
             <div class="set-row"><span class="txt"><b>Volume de chaque pote</b><small>Baisse celui qui envoie toujours trop fort : ses sons et ses extraits chez toi. « Bloquer » : plus rien ne te parvient, sans le prévenir.</small></span><button type="button" data-action="played">Sons joués chez moi</button></div>
             <div id="block-list" class="link-list"></div>

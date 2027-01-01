@@ -838,6 +838,8 @@ dialog.settings .form { padding: 0; gap: 0; height: min(640px, 88vh); }
 .set-row .txt b { font-weight: 500; }
 .set-row .txt small { color: var(--muted); font-size: 12px; }
 .set-row select { width: auto; min-width: 150px; }
+.clips-look-ctrl { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+.clips-look-ctrl select[name="clips_size"] { min-width: 120px; }
 .set-row input.hotkey { width: 220px; flex-shrink: 0; }
 .set-row input.port { width: 100px; flex-shrink: 0; }
 .set-row button { flex-shrink: 0; }

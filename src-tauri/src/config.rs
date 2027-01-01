@@ -430,6 +430,11 @@ pub struct Settings {
     pub room_accept: bool,
     /// Extraits des potes sur mon écran : "off", "ask" (demander) ou "auto".
     pub clips_mode: String,
+    /// Où s'affichent les extraits reçus : "bas-droite" (par défaut),
+    /// "bas-milieu", "bas-gauche", "haut-droite", "haut-milieu", "haut-gauche".
+    pub clips_place: String,
+    /// Taille des extraits reçus : "petite", "normale", "grande", "tres-grande".
+    pub clips_size: String,
     /// Potes bloqués : leurs sons et extraits sont ignorés.
     pub room_blocked: Vec<BlockedFriend>,
     /// Volume choisi pour chaque pote (sons et extraits qu'il envoie chez
@@ -550,6 +555,8 @@ impl Default for Settings {
             room_id: String::new(),
             room_accept: true,
             clips_mode: "ask".into(),
+            clips_place: "bas-droite".into(),
+            clips_size: "normale".into(),
             room_blocked: Vec::new(),
             friend_volumes: Vec::new(),
             subscriptions: Vec::new(),

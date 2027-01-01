@@ -2879,6 +2879,8 @@ const SETTING_WORDS = {
   app_share_hotkey: "spotify musique partager appli couper",
   room_accept: "salon amis autoriser",
   clips_mode: "vidéo image gif meme",
+  clips_place: "extrait vidéo place coin position écran haut bas gauche droite",
+  clips_size: "extrait vidéo taille grand petit agrandir",
   phone_enabled: "télécommande android qr code wifi mobile",
   launch_at_startup: "démarrer windows ouverture",
   close_to_tray: "croix fermer quitter",
@@ -3341,6 +3343,8 @@ dlgSettings.addEventListener("close", () => {
     room_name: f.room_name.value.trim(),
     room_accept: f.room_accept.checked,
     clips_mode: f.clips_mode.value,
+    clips_place: f.clips_place.value,
+    clips_size: f.clips_size.value,
   }, takeHotkeys).then(() => {
     if (phoneJustOn && state.config.settings.phone_enabled) openSettings().then(() => showSettingsTab("remote"));
   });
@@ -7284,6 +7288,8 @@ function fillFriendsSettings(s) {
   f.room_name.value = s.room_name ?? "";
   f.room_accept.checked = s.room_accept ?? true;
   f.clips_mode.value = s.clips_mode || "ask";
+  f.clips_place.value = s.clips_place || "bas-droite";
+  f.clips_size.value = s.clips_size || "normale";
   renderRoom();
   renderLinkLists();
 }
@@ -7296,6 +7302,14 @@ function syncRoomCopy() {
   $('[data-action="room-copy"]', dlgSettings).disabled = !formSettings.room_code.value.trim();
 }
 formSettings.room_code.addEventListener("input", syncRoomCopy);
+// Carte d'essai à la place et à la taille choisies (pas encore enregistrées).
+$('[data-action="clips-try"]', dlgSettings).addEventListener("click", () => {
+  invoke("clip_try", { place: formSettings.clips_place.value, size: formSettings.clips_size.value }).catch((e) => toast(String(e), true));
+});
+// Changer la place ou la taille remontre tout de suite la carte d'essai.
+for (const k of ["clips_place", "clips_size"]) {
+  formSettings[k].addEventListener("change", () => $('[data-action="clips-try"]', dlgSettings).click());
+}
 $('[data-action="room-new"]', dlgSettings).addEventListener("click", async () => {
   const code = await call("new_room_code");
   if (code) formSettings.room_code.value = code;
