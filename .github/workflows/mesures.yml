@@ -1,0 +1,89 @@
+name: Mesures Windows (temporaire)
+
+# Mesure la vraie appli sur une machine Windows : avant et après les
+# corrections, l'une après l'autre sur la même machine. Ne publie rien.
+on:
+  push:
+    branches: ["claude/project-thread-drp4q7"]
+    paths: [".github/workflows/mesures.yml", "mesures/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - nom: avant
+            ref: 08d719bf433c4a18a5294a63c976066b9d079ecb
+          - nom: apres
+            ref: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - shell: bash
+        run: npm run build -- --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe-${{ matrix.nom }}
+          path: src-tauri/target/release/soundboard.exe
+
+  mesures:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+      - name: Outils
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress | Select-Object -Last 2
+          cd mesures
+          npm init -y | Out-Null
+          npm install --no-save playwright-core | Select-Object -Last 2
+      - name: Câbles virtuels de VB-Audio
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 8
+        run: ./mesures/cables.ps1
+      - name: Sons de test
+        shell: bash
+        run: |
+          mkdir -p mesures/sons && cd mesures/sons
+          ffmpeg -loglevel error -y -f lavfi -i "sine=440:duration=60" -ar 48000 -ac 1 sinus.wav
+          ffmpeg -loglevel error -y -f lavfi -i "sine=300:duration=4" -ac 2 court.mp3
+          ffmpeg -loglevel error -y -f lavfi -i "anoisesrc=d=25:c=pink:a=0.3" -ac 2 moyen.ogg
+          ffmpeg -loglevel error -y -f lavfi -i "sine=900:duration=6" -ac 2 aigu.wav
+          ffmpeg -loglevel error -y -f lavfi -i "anoisesrc=d=8:c=brown:a=0.3" -ac 2 voix.m4a
+          ffmpeg -loglevel error -y -f lavfi -i "anoisesrc=d=600:c=pink:a=0.3" -ar 44100 -ac 2 longue.mp3
+          ffmpeg -loglevel error -y -f lavfi -i "anoisesrc=d=180:c=pink:a=0.3" -ar 44100 -ac 2 trois.mp3
+      - name: Avant
+        shell: bash
+        continue-on-error: true
+        working-directory: mesures
+        run: node mesure.js ../exe-avant/soundboard.exe avant.json
+      - name: Après
+        shell: bash
+        continue-on-error: true
+        working-directory: mesures
+        run: node mesure.js ../exe-apres/soundboard.exe apres.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mesures
+          path: mesures/*.json
+      - if: always()
+        shell: bash
+        run: cat mesures/avant.json mesures/apres.json
