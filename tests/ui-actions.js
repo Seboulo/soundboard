@@ -349,9 +349,16 @@ function fakeApp() {
           focus: document.activeElement === document.querySelector('.send-q input'),
         };
       });
-      assert.deepStrictEqual(await look(), { tabs: false, sounds: false, clips: true, grid: false, title: 'Envoyer un extrait', home: true, back: false, addIsYellow: false, focus: true });
+      assert.deepStrictEqual(await look(), { tabs: false, sounds: false, clips: true, grid: false, title: 'Qu\'est-ce que tu envoies ?', home: true, back: false, addIsYellow: false, focus: true });
       // La barre d'envoi reste au-dessus de la barre du bas, sans la recouvrir.
       assert.ok(await p.evaluate(() => document.querySelector('.send-bar').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top + 1));
+      // « À qui ? » : un bouton par choix, et rien de grisé tant que rien n'est choisi.
+      assert.ok(!(await p.isVisible('#dlg-clip [data-action="send"]')), 'pas de bouton Envoyer grisé avant d\'avoir choisi');
+      assert.match(await p.textContent('.send-chip.on'), /^Tout le salon/);
+      await p.click('.send-chip:has-text("Le salon et moi")');
+      assert.strictEqual(await p.$eval('#dlg-clip select[name=to]', (e) => e.value), '*moi');
+      assert.strictEqual(await p.textContent('#dlg-clip [data-action="send"]'), 'Envoyer au salon et à moi');
+      assert.strictEqual(await p.$$eval('.send-chip.on', (l) => l.length), 1);
       await p.click('#dlg-clip [data-action="home"]');
       // « Ajouter » reprend son jaune (la couleur glisse).
       await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor === getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);

@@ -5845,7 +5845,13 @@ function setSendStep(step) {
   sendStep = step;
   dlgClip.querySelectorAll(".send-step").forEach((el) => (el.hidden = el.dataset.step !== step));
   dlgClip.dataset.now = step;
-  $("#send-title").textContent = step === "pick" ? "Envoyer un extrait" : "Régler et envoyer";
+  $("#send-title").textContent = step === "pick" ? "Qu'est-ce que tu envoies ?" : "Vérifie, puis envoie";
+  $("#send-lead").textContent =
+    step === "pick"
+      ? "Un GIF, une image ou une vidéo s'affiche sur l'écran de tes potes, avec le son."
+      : clipMedia?.kind === "video"
+        ? "Choisis le passage, ajoute un texte si tu veux, puis envoie."
+        : "Ajoute un texte ou un son si tu veux, puis envoie.";
   if (step === "pick") {
     stopClipListen();
     clipVideo.pause();
@@ -5896,6 +5902,33 @@ function fillSendTargets(to) {
     ...room.members.map((m) => new Option(m.name, m.id)),
   );
   formClip.to.value = [...formClip.to.options].some((o) => o.value === keep) ? keep : "";
+  renderSendChips();
+}
+// « À qui ? » : un bouton par choix, plus lisible qu'une liste déroulante.
+function sendToLabel(v = formClip.to.value) {
+  if (v === "*moi") return "au salon et à moi";
+  const name = room.members.find((m) => m.id === v)?.name;
+  return name ? `à ${name}` : "à tout le salon";
+}
+function renderSendChips() {
+  const now = formClip.to.value;
+  const chip = (value, text, title) => {
+    const b = el("button", { type: "button", className: "send-chip" + (value === now ? " on" : ""), title }, text);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(value === now));
+    b.addEventListener("click", () => {
+      formClip.to.value = value;
+      renderSendChips();
+    });
+    return b;
+  };
+  const n = room.members.length;
+  $(".send-chips", dlgClip).replaceChildren(
+    chip("", `Tout le salon${n ? ` · ${n}` : ""}`, n ? "Chacun le voit et l'entend chez soi" : "Aucun pote en ligne pour l'instant"),
+    ...room.members.map((m) => chip(m.id, m.name, `Seulement ${m.name} : le son passe aussi dans Discord par son micro`)),
+    chip("*moi", "Le salon et moi", "Tu le vois aussi chez toi : pratique pour vérifier que ça marche"),
+  );
+  if (!sendBtn.classList.contains("busy")) sendBtn.textContent = `Envoyer ${sendToLabel()}`;
 }
 function fillSendSounds() {
   const keep = formClip.sound.value;
@@ -6412,12 +6445,6 @@ try {
   console.error(err);
 }
 searchBtn.addEventListener("click", runSendSearch);
-// La recherche est dans la barre du haut, hors de la page : Entrée la lance.
-formClip.q.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter") return;
-  e.preventDefault();
-  runSendSearch();
-});
 // Entrée dans un champ : lance l'action.
 formClip.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
@@ -6614,7 +6641,7 @@ function tlDraw() {
 }
 function trimUi() {
   const a = trimA(), b = trimB();
-  $("[data-trim-label]", dlgClip).textContent = `${fmtS(a)} → ${fmtS(b)} · ${(b - a).toFixed(1).replace(".", ",")} s`;
+  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${(b - a).toFixed(1).replace(".", ",")} s)`;
   dlgClip.querySelectorAll("[data-zoom]").forEach((x) => x.classList.toggle("active", x.dataset.zoom === tl.zoom));
   dlgClip.querySelectorAll("[data-len]").forEach((x) => x.classList.toggle("active", Math.abs(b - a - Number(x.dataset.len)) < 0.05));
   tlDraw();
@@ -6962,8 +6989,8 @@ async function sendClip(clip) {
   if (sendBtn.classList.contains("busy")) return;
   if (!state.config.settings.room_code) return toast("Rejoins d'abord un salon avec tes potes : Réglages → Potes", true);
   if (!room.members.length && formClip.to.value !== "*moi") {
-    setSendStatus("Aucun pote en ligne : choisis « Tout le salon et moi » pour tester seul", "err");
-    return formClip.to.focus();
+    setSendStatus("Aucun pote en ligne : choisis « Le salon et moi » pour tester seul", "err");
+    return $(".send-chip:last-child", dlgClip)?.focus();
   }
   const to = formClip.to.value || null;
   const who = to === "*moi" ? "au salon et à toi" : (room.members.find((m) => m.id === to)?.name ? `à ${room.members.find((m) => m.id === to).name}` : "au salon");
@@ -6982,7 +7009,7 @@ async function sendClip(clip) {
     if (!sendOpen) toast(String(err), true);
   } finally {
     sendBtn.classList.remove("busy");
-    sendBtn.textContent = "Envoyer";
+    sendBtn.textContent = `Envoyer ${sendToLabel()}`;
     clipUi();
   }
 }
