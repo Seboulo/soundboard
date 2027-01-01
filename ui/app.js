@@ -4610,6 +4610,8 @@ function dockMenuItems() {
       menuItem("moon", "Ne pas déranger", dndOn ? "Activé : rien de tes potes ne passe chez toi" : "Plus aucun son ni extrait de tes potes chez toi", () => dndBtn.click()),
     );
   }
+  const dups = duplicateSounds().length;
+  if (dups) items.push(document.createElement("hr"), menuItem("trash", "Enlever les sons en double", `${plural(dups, "son")} en trop (un pack ouvert deux fois ?)`, () => removeDuplicates()));
   items.push(document.createElement("hr"), menuItem("chart", "Statistiques", "Tes sons les plus joués, et le tri de ceux jamais joués", () => openStats()));
   return items;
 }
@@ -4697,6 +4699,7 @@ const SEARCH_ACTIONS = [
   ["dice", "Mode Surprise", "surprise hasard tout seul", () => openSurprise()],
   ["clock", "Sons programmés", "programmer heure minuit plus tard", () => openSchedule()],
   ["chart", "Statistiques", "statistiques stats plus joues tri", () => openStats()],
+  ["trash", "Enlever les sons en double", "double doublon doublons deux fois pack nettoyer", () => removeDuplicates()],
   ["check", "Sélectionner plusieurs sons", "selectionner plusieurs ranger supprimer", () => $("#btn-select").click()],
   ["upload", "Exporter en pack", "exporter pack zip partager", () => $("#btn-export").click()],
   ["folder", "Nouvel onglet", "onglet nouveau creer ranger", () => openTabDialog("new")],
@@ -4728,8 +4731,48 @@ async function importPack(path) {
   const res = await call("import_pack", { path });
   if (!res) return;
   render(res.snapshot);
-  if (res.errors.length) toast(`${res.added} son(s) ajouté(s). Problèmes :\n${res.errors.join("\n")}`, true);
-  else toast(res.added > 1 ? `${res.added} sons ajoutés` : `${res.added} son ajouté`);
+  const added = res.added > 1 ? `${res.added} sons ajoutés` : `${res.added} son ajouté`;
+  // Le même pack ouvert deux fois : ses sons ne sont pas remis en double.
+  const already = res.skipped ? `${plural(res.skipped, "son")} déjà là, pas mis en double` : "";
+  if (res.errors.length) toast(`${added}${already ? ` (${already})` : ""}. Problèmes :\n${res.errors.join("\n")}`, true);
+  else if (!res.added && res.skipped) toast("Ce pack est déjà dans ta soundboard : rien n'a été mis en double");
+  else toast(already ? `${added} · ${already}` : added);
+}
+
+/** Sons en double : même fichier, même nom, même découpe (un pack ouvert deux
+ *  fois). On garde celui qui a un raccourci, sinon le plus joué, sinon le premier. */
+function duplicateSounds() {
+  const groups = new Map();
+  for (const s of state.config.sounds) {
+    if (!s.pack_key) continue;
+    const k = JSON.stringify([s.pack_key, s.name, s.start_ms, s.end_ms, s.cuts, s.fx]);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  }
+  const extra = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const score = (s) => (s.hotkey ? 1e9 : 0) + (s.plays || 0);
+    const keep = g.reduce((a, b) => (score(b) > score(a) ? b : a));
+    extra.push(...g.filter((s) => s !== keep));
+  }
+  return extra;
+}
+
+async function removeDuplicates() {
+  const extra = duplicateSounds();
+  if (!extra.length) return toast("Aucun son en double");
+  const v = await ask(
+    `Enlever ${plural(extra.length, "son")} en double ?`,
+    "Un exemplaire de chaque son reste à sa place. Tu pourras encore l'annuler juste après.",
+    [
+      { label: "Garder", value: "keep" },
+      { label: "Enlever", value: "delete", kind: "danger" },
+    ],
+  );
+  if (v !== "delete") return;
+  const res = await call("remove_sounds", { ids: extra.map((s) => s.id) });
+  if (res) toast(`${plural(extra.length, "son")} en double enlevé${extra.length > 1 ? "s" : ""}`, false, { label: "Annuler", run: () => call("restore_sound", { id: extra[0].id }) });
 }
 
 // ---------- Taille des pads ----------
