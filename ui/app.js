@@ -5556,7 +5556,7 @@ const dlgOnline = $("#dlg-online");
 const onlineForm = $("#online-form");
 const results = $("#online-results");
 const moreBtn = $("#online-more");
-const online = { query: "", page: 1, source: "myinstants", audio: new Audio(), playingBtn: null };
+const online = { query: "", page: 1, source: "myinstants", turn: 0, seen: new Set(), audio: new Audio(), playingBtn: null };
 const CREDITS = {
   myinstants: "Sons proposés par myinstants.com",
   freesound: "Sons proposés par freesound.org (vérifie la licence avant de les partager)",
@@ -5596,6 +5596,7 @@ function setSource(source) {
   stopOnlinePreview();
   results.replaceChildren();
   moreBtn.hidden = true;
+  online.turn += 1;
   if (source === "freesound" && !state.config.settings.freesound_key) {
     const msg = document.createElement("div");
     msg.className = "empty-msg";
@@ -5648,21 +5649,44 @@ moreBtn.addEventListener("click", () => {
   searchOnline();
 });
 
+/** Au-delà, on n'attend plus : mieux vaut proposer de réessayer. */
+const ONLINE_WAIT_MS = 20000;
+
 async function searchOnline() {
+  // Une nouvelle recherche remplace celle en cours, dont la réponse est ignorée.
+  const turn = (online.turn += 1);
+  $(".online-wait", results)?.remove();
   if (!online.query) return;
   moreBtn.hidden = true;
   const loading = document.createElement("div");
-  loading.className = "empty-msg";
+  loading.className = "empty-msg online-wait";
   loading.textContent = "Recherche…";
   results.append(loading);
   let items = [];
+  let timer = 0;
   try {
-    items = await invoke("search_online", { source: online.source, query: online.query, page: online.page });
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject("Le site met trop de temps à répondre."), ONLINE_WAIT_MS);
+    });
+    const search = invoke("search_online", { source: online.source, query: online.query, page: online.page });
+    items = await Promise.race([search, late]);
   } catch (e) {
-    loading.textContent = String(e);
+    if (turn !== online.turn) return;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Réessayer";
+    retry.addEventListener("click", searchOnline);
+    loading.replaceChildren(String(e) + " ", retry);
     return;
+  } finally {
+    clearTimeout(timer);
   }
+  if (turn !== online.turn) return;
   loading.remove();
+  if (online.page === 1) online.seen.clear();
+  // Un site qui redonne la même page ne doit pas faire une liste sans fin.
+  items = items.filter((i) => !online.seen.has(i.url));
+  items.forEach((i) => online.seen.add(i.url));
   if (items.length === 0 && online.page === 1) {
     const msg = document.createElement("div");
     msg.className = "empty-msg";
