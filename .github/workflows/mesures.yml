@@ -38,10 +38,16 @@ jobs:
         run: |
           $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Force $k | Out-Null
+          # Windows Server refuse le micro aux applis : autorisé, comme sur un PC.
+          foreach ($r in 'HKCU:', 'HKLM:') { foreach ($n in '', '\NonPackaged') {
+            $m = "$r\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$n"
+            New-Item -Force $m | Out-Null; Set-ItemProperty $m -Name Value -Value Allow
+          } }
           New-ItemProperty $k -Name 'soundboard.exe' -Value '--remote-debugging-port=9333' -Force | Out-Null
       - name: Outils
         shell: pwsh
         run: |
+          pip install --quiet numpy sounddevice
           choco install ffmpeg -y --no-progress | Select-Object -Last 2
           cd mesures
           npm init -y | Out-Null
@@ -66,12 +72,12 @@ jobs:
         shell: bash
         continue-on-error: true
         working-directory: mesures
-        run: node mesure.js ../exe-avant/soundboard.exe avant.json
+        run: node mesure.js ../exe-avant/soundboard.exe avant.json 1
       - name: Après
         shell: bash
         continue-on-error: true
         working-directory: mesures
-        run: node mesure.js ../exe-apres/soundboard.exe apres.json
+        run: node mesure.js ../exe-apres/soundboard.exe apres.json 4
       - uses: actions/upload-artifact@v4
         if: always()
         with:

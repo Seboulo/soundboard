@@ -9,6 +9,7 @@ const [exe, out] = process.argv.slice(2).map((p) => path.resolve(p));
 const DATA = path.join(process.env.APPDATA, 'com.sebastien.soundboard');
 const SOUNDS = path.join(DATA, 'sounds');
 const PORT = 9333;
+const TOURS = +(process.argv[4] ?? 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const result = { exe, machine: `${os.cpus()[0].model}, ${os.cpus().length} coeurs, ${Math.round(os.totalmem() / 2 ** 30)} Go`, points: {} };
@@ -155,30 +156,22 @@ async function js() {
   if (settings.virtual_device) {
     if (mic) await invoke('set_mic_muted', { muted: true });
     const rec = path.resolve(path.dirname(out), path.basename(out, '.json') + '.wav');
-    const ff = spawn('ffmpeg', ['-y', '-hide_banner', '-f', 'dshow', '-i', `audio=${has('CABLE Output (VB-Audio Virtual')}`, '-t', '30', '-ac', '1', '-c:a', 'pcm_f32le', rec], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = ''; ff.stderr.on('data', (d) => (err += d));
+    const ff = spawn('python', ['enregistre.py', rec, '24'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = ''; ff.stderr.on('data', (d) => (err += d)); ff.stdout.on('data', (d) => (err += d));
     await sleep(2000); await invoke('play_sound', { id: 'sinus' });
     for (let i = 0; i < 20; i++) { await sleep(1000); await page.evaluate((n) => { const s = document.querySelector('#search'); s.value = n % 2 ? 'son' : ''; s.dispatchEvent(new Event('input')); }, i); }
     await new Promise((r) => { ff.on('close', r); setTimeout(r, 20000); });
-    result.enregistrement = fs.existsSync(rec) ? analyse(rec) : err.slice(-400);
+    result.enregistrement = fs.existsSync(rec) ? { ...analyse(rec), ...JSON.parse(err.trim().split('\n').pop()) } : err.slice(-600);
     log('coupures', JSON.stringify(result.enregistrement));
     await invoke('stop_all');
     if (mic) await invoke('set_mic_muted', { muted: false });
   }
 
-  // Effets d'un son de 3 min : combien de temps le moteur ne répond plus.
-  const p = invoke('play_sound', { id: 'effets' }); await sleep(20);
-  result.moteur_bloque_effets_ms = await ping(); await p; await invoke('stop_all');
-  log('moteur bloqué', result.moteur_bloque_effets_ms);
-
-  await sleep(3000); await point('avant musique de fond');
-  await invoke('play_sound', { id: 'fond' }); await sleep(90000);
-  await point('musique de fond 90 s', 10); await invoke('stop_all'); await sleep(3000); await point('apres musique de fond');
-
+  for (let tour = 1; tour <= TOURS; tour++) {
   for (let i = 1; i <= 500; i++) {
     await invoke('play_sound', { id: `s${(i * 7) % 300}` }); await sleep(25);
     if (i % 10 === 0) await invoke('stop_all');
-    if (i % 100 === 0) { await invoke('stop_all'); await sleep(2000); await point(`apres ${i} lectures`); }
+    if (i === 500) { await invoke('stop_all'); await sleep(2000); await point(`tour ${tour} : 500 lectures`); }
   }
   for (let i = 1; i <= 200; i++) {
     if (i % 4 === 0) { await invoke('clip_try', { place: 'haut-droite', size: 'normale' }).catch((e) => log('clip_try', String(e))); await sleep(400); await invoke('clip_close', {}).catch(() => {}); }
@@ -188,11 +181,12 @@ async function js() {
     else await page.evaluate(() => document.querySelector('#btn-stats')?.click());
     await sleep(120);
     await page.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); document.body.click(); });
-    if (i % 50 === 0) { await sleep(2000); await point(`apres ${i} ouvertures`); }
+    if (i === 200) { await sleep(2000); await point(`tour ${tour} : 200 ouvertures`); }
   }
-  result.js_fin = await js();
-  await sleep(45000);
-  await point('repos a la fin', 20);
+  await sleep(40000);
+  result['js_tour_' + tour] = await js();
+  await point(`tour ${tour} : repos`, 10);
+  }
   result.diagnostic = await invoke('run_diagnostics').catch(String);
   result.rapport = await invoke('diagnostic_report').catch(String);
   await browser.close().catch(() => {});
