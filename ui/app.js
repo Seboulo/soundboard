@@ -4640,7 +4640,18 @@ function renderDock() {
     const label = p ? nowName(id) : "";
     // nowName commence par l'emoji : il va dans la pastille, le nom à côté.
     const cut = label.indexOf(" ");
-    dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    // Le son a une image : elle prend la pastille (animée pendant qu'il
+    // joue, fixe si les animations sont réduites), sinon son emoji.
+    const image = sound?.image && (reducedMotion() ? sound.image_still || sound.image : sound.image);
+    dockParts.badge.classList.toggle("has-image", !!image);
+    if (image && !reducedMotion()) {
+      const img = Object.assign(document.createElement("img"), { alt: "", draggable: false, src: fileSrc(image) });
+      dockParts.badge.replaceChildren(img);
+    } else if (image) {
+      dockParts.badge.replaceChildren(stillCanvas(image));
+    } else {
+      dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    }
     dockParts.name.textContent = p ? label.slice(cut + 1) : "Rien ne joue";
     dockNow.style.setProperty("--pad-color", sound?.color || "var(--muted)");
   }

@@ -3,13 +3,14 @@
 // Partagé par la fenêtre du PC (index.html) et la page du téléphone (phone.html).
 
 // Mot du nom du son → emoji, quand le son n'a ni image ni emoji choisi.
+// Du plus précis au plus général : le premier qui colle l'emporte.
 const AUTO_EMOJIS = [
   [/(chèvre|chevre|goat)/, "🐐"],
   [/(\bchat\b|\bcats?\b|miaou|meow)/, "🐱"],
   [/(chien|\bdogs?\b|wouf|woof|bark)/, "🐶"],
   [/(canard|duck|\bcoin coin)/, "🦆"],
   [/(vache|\bcow|meuh)/, "🐄"],
-  [/(rire|rigol|laugh|\blol\b|mdr|ptdr|haha|\bxd\b)/, "😂"],
+  [/(\brire|fou rire|rigol|laugh|\blol\b|mdr|ptdr|haha|\bxd\b)/, "😂"],
   [/(bruh|bro+h)/, "😐"],
   [/(explos|boom|kaboom|bomb|nuke)/, "💥"],
   [/(\bfeu\b|fire|flamme|burn)/, "🔥"],
@@ -23,6 +24,56 @@ const AUTO_EMOJIS = [
   [/(cloche|\bbell|\bding|\bdong)/, "🔔"],
   [/(tambour|drum|ba dum|rimshot|tss)/, "🥁"],
   [/(trompette|trumpet|airhorn|klaxon|\bhorn|\bmlg\b)/, "📯"],
+  [/(nouvel an|bonne annee|new year|happy new|\bminuit\b|countdown)/, "🎆"],
+  [/(anniversaire|birthday|\bbday\b)/, "🎂"],
+  [/(\bnoel\b|christmas|\bxmas|jingle|pere noel|santa)/, "🎄"],
+  [/(cochon|\bpig\b|\bgroin|oink)/, "🐷"],
+  [/(mouton|sheep|\bbe+h\b)/, "🐑"],
+  [/(\bcoq\b|cocorico|rooster)/, "🐓"],
+  [/(poule|chicken|\bcot cot)/, "🐔"],
+  [/(\bloup|\bwolf|wolves|hurlement|\bhowl)/, "🐺"],
+  [/(\blion|rugi|\broar)/, "🦁"],
+  [/(singe|monkey|\bape\b)/, "🐒"],
+  [/(cheval|\bhorse|hennis)/, "🐴"],
+  [/(grenouille|\bfrog|croa)/, "🐸"],
+  [/(serpent|snake|\bsss+\b)/, "🐍"],
+  [/(oiseau|\bbird|\bcui cui|tweet)/, "🐦"],
+  [/(abeille|\bbee\b|\bbz+\b)/, "🐝"],
+  [/(dinosaure|\bdino|t-?rex)/, "🦖"],
+  [/(tonnerre|thunder|orage|eclair)/, "⚡"],
+  [/(pluie|\brain\b|\bvent\b|\bwind\b|tempete|storm)/, "🌧️"],
+  [/(plouf|splash|\beau\b|water|\bsplosh)/, "💦"],
+  [/(\bporte\b|\bdoor|toc toc|knock)/, "🚪"],
+  [/(telephone|\bphone|sonnerie|ringtone|nokia)/, "📞"],
+  [/(horloge|\bclock|tic tac|tick tock|\bchrono)/, "⏰"],
+  [/(vomi|vomit|\bbeurk|degueu|degoute|gross|\bew+\b|\brot\b|\bburp)/, "🤮"],
+  [/(biere|\bbeer|apero|\bivre\b|drunk|\bcheers|sante !|tchin)/, "🍺"],
+  [/(\bcafe\b|coffee)/, "☕"],
+  [/(\bfoot|\bgoal|\bbut !|soccer|\barbitre|sifflet|whistle)/, "⚽"],
+  [/(game ?over|\bmario|8-?bit|retro game|pac-?man|\bjeu video|\bgaming)/, "🎮"],
+  [/(level ?up|achievement|trophee|trophy|champion|\bmedal)/, "🏆"],
+  [/(mouahaha|mwahaha|muahaha|evil laugh|diable|devil|demon)/, "😈"],
+  [/(\bange\b|angel|chorale|\bchoir|\bheaven|paradis)/, "😇"],
+  [/(magie|magic|sparkle|\bpaillette)/, "✨"],
+  [/(suspense|dun dun|\bdramatic|dramatique|\bchoc\b|\bshock)/, "😨"],
+  [/(pleur|\bcry|crying|sanglot|\bsob\b)/, "😭"],
+  [/(baille|\byawn)/, "🥱"],
+  [/(eternu|sneeze|atchoum)/, "🤧"],
+  [/(tousse|\btoux\b|cough)/, "😷"],
+  [/(robot|\bbip\b|\bbips\b|\bbeep|\bbleep)/, "🤖"],
+  [/(censur|\bcensor)/, "🤐"],
+  [/(\balien|\bovni|\bufo\b|x-?files)/, "👽"],
+  [/(zombie)/, "🧟"],
+  [/(vampire|dracula)/, "🧛"],
+  [/(sorci|\bwitch|\bwizard)/, "🧙"],
+  [/(pirate)/, "🏴‍☠️"],
+  [/(fusee|rocket|decoll|\bnasa\b|espace|\bspace\b)/, "🚀"],
+  [/(avion|\bplane\b|airplane|\bjet\b)/, "✈️"],
+  [/(\btrain|tchou|choo)/, "🚂"],
+  [/(windows|\berreur|\berror|\bbug\b|\bcrash)/, "💻"],
+  [/(\boof\b|\bae+\b|\bai+e\b|\bouch|\bouille)/, "🤕"],
+  [/(sheesh|\bfroid\b|\bcold\b|freeze|glace)/, "🥶"],
+  [/(reflechi|\bthink|\bhmm+|\bmmh+|pourquoi|\bwhy\b)/, "🤔"],
   [/(music|musique|\bsong|chanson|\bbeat|remix)/, "🎵"],
   [/(\bwow\b|\bomg\b|ohlala|oh la la|surpris)/, "😮"],
   [/(\bnon\b|\bnope\b|\bno+\b|\bstop\b)/, "🙅"],
@@ -41,12 +92,13 @@ const AUTO_EMOJIS = [
   [/(pistolet|\bgun|gunshot|\bbang\b)/, "🔫"],
   [/(épée|\bepee|sword|ninja)/, "⚔️"],
   [/(bébé|\bbebe|\bbaby)/, "👶"],
-  [/(prière|priere|\bpray|amen|hallelujah|alléluia)/, "🙏"],
+  [/(prière|priere|\bpray|amen|hallelujah|alléluia|alleluia)/, "🙏"],
   [/(question|\bhein\b|\bhuh\b|\bquoi\b|\bwhat\b)/, "❓"],
 ];
 
 function autoEmoji(name) {
-  const text = ` ${name.toLowerCase()} `;
+  // Sans accents ni majuscules : « BÉBÉ » et « bebe » donnent le même emoji.
+  const text = ` ${name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[_]+/g, " ")} `;
   for (const [re, emoji] of AUTO_EMOJIS) if (re.test(text)) return emoji;
   return null;
 }

@@ -228,6 +228,19 @@ function fakeApp() {
       await p.click('#toast button');
       await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
     }),
+    test('3 quinquies. l\'image du son dans la zone de lecture', async ({ p, shot }) => {
+      const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#ff6b6b"/><circle cx="40" cy="40" r="22" fill="#fff"/></svg>');
+      await p.evaluate((img) => { Object.assign(window.app.find('a'), { image: img, image_still: img }); window.app.emit('snapshot', window.app.snapshot()); }, svg);
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'a', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge.has-image img');
+      await shot('lecture-avec-image');
+      // Un son sans image garde son emoji.
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'c', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge:not(.has-image)');
+      assert.strictEqual(await p.textContent('#dock-now .dock-badge'), '😂');
+      await p.evaluate(() => window.app.emit('playing', []));
+      await p.waitForSelector('#dock-now.idle .dock-badge:not(.has-image)');
+    }),
     test('2 bis. tout sélectionner', async ({ p }) => {
       await p.click('#btn-more');
       await p.click('#btn-select');

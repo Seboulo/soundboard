@@ -2020,7 +2020,7 @@ fn clear_sound_image(state: State<AppState>, id: String) -> Result<Snapshot, Str
     Ok(state.snapshot())
 }
 
-/// Donne une image GIPHY (la première trouvée avec son nom) aux sons
+/// Donne une image GIPHY (celle dont le titre ressemble le plus au nom) aux sons
 /// demandés (ou à tous) qui n'en ont pas. Renvoie le nombre de sons illustrés.
 #[tauri::command]
 async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, String> {
@@ -2042,7 +2042,7 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
     for (id, name) in todo {
         // Une recherche ratée pour un son ne doit pas bloquer les autres ; seuls
         // les soucis de clé ou de quota valent la peine d'être signalés.
-        let results = match giphy::search(&name, &key, 1).await {
+        let picked = match giphy::auto_pick(&name, &key).await {
             Ok(r) => {
                 searched = true;
                 r
@@ -2053,7 +2053,7 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
                 continue;
             }
         };
-        let Some(first) = results.into_iter().next() else {
+        let Some(first) = picked else {
             continue;
         };
         let Ok(anim) = giphy::download(&first.anim).await else {
