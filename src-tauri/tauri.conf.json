@@ -46,7 +46,8 @@
           "French",
           "English"
         ],
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
       }
     },
     "publisher": "Sébastien (Seboulo)",
