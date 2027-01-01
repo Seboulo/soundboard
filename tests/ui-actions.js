@@ -336,7 +336,8 @@ function fakeApp() {
     }),
     test('3 quater. Envoyer est une page à part : une seule recherche, un seul bouton jaune, retour aux sons', async ({ p }) => {
       await p.click('#tab-send');
-      await p.waitForTimeout(300); // les couleurs des boutons glissent
+      // « Ajouter » perd son jaune (la couleur glisse).
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor !== getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);
       const look = () => p.evaluate(() => {
         const seen = (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; };
         const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
@@ -352,7 +353,8 @@ function fakeApp() {
       // La barre d'envoi reste au-dessus de la barre du bas, sans la recouvrir.
       assert.ok(await p.evaluate(() => document.querySelector('.send-bar').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top + 1));
       await p.click('#dlg-clip [data-action="home"]');
-      await p.waitForTimeout(300);
+      // « Ajouter » reprend son jaune (la couleur glisse).
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor === getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);
       const after = await look();
       assert.deepStrictEqual([after.tabs, after.sounds, after.clips, after.grid, after.addIsYellow], [true, true, false, true, true]);
     }),
