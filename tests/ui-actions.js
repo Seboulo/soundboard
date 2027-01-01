@@ -315,6 +315,8 @@ function fakeApp() {
       // des paroles cochée à l'instant compte sans passer par « Enregistrer ».
       assert.strictEqual(await p.isChecked('[name=listen_for_images]'), false);
       await p.click('label:has([name=listen_for_images])');
+      await p.$eval('[name=listen_for_images]', (e) => e.closest('.set-card').scrollIntoView({ block: 'center' }));
+      await shot('ecouter-les-paroles');
       await p.click('[data-action="redo-images"]');
       await p.click('#dlg-ask >> text=Refaire les 3');
       await eventually(async () => /2 images refaites, 1 son sans GIF ressemblant/.test(await p.textContent('#toast')), 'emoji annoncé');

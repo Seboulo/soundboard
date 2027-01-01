@@ -17,8 +17,7 @@ jobs:
           Add-Type -AssemblyName System.Speech
           $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
           $s.GetInstalledVoices() | % { $_.VoiceInfo.Name + " " + $_.VoiceInfo.Culture }
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\Sébastien" | Out-Null
-          $s.SetOutputToWaveFile("$env:RUNNER_TEMP\Sébastien\voix.wav")
+          $s.SetOutputToWaveFile("$env:RUNNER_TEMP\voix.wav")
           $s.Speak("Thank you very much my friend, the wolf is coming.")
           $s.Dispose()
       - name: Installer et écouter
@@ -26,7 +25,7 @@ jobs:
         working-directory: src-tauri
         run: |
           export SOUNDBOARD_TOOLS="$RUNNER_TEMP/Sébastien/tools"
-          export SOUNDBOARD_LISTEN="$RUNNER_TEMP/Sébastien/voix.wav;$RUNNER_TEMP/Sébastien/voix.wav"
+          export SOUNDBOARD_LISTEN="$RUNNER_TEMP/voix.wav;$RUNNER_TEMP/voix.wav"
           cargo test --lib -- --ignored --nocapture listens_for_real
       - name: Tous les tests
         working-directory: src-tauri
