@@ -131,6 +131,13 @@ function fakeApp() {
     app_share_stop: () => { app.share = null; return null; },
     app_share_tune: ({ tune }) => { for (const [k, v] of Object.entries(tune)) app.config.settings[k === 'volume' ? 'app_share_volume' : 'app_share_' + k] = v; return null; },
     app_share_meter: () => null,
+    suggest_images: ({ name }) => ['Bruh GIF', 'Bruh Reaction', 'Speaker'].map((title, i) => {
+      const src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${['#ff6b6b', '#4dabf7', '#69db7c'][i]}"/></svg>`);
+      return { title: `${title} (${name})`, still: src, anim: src, big: src };
+    }),
+    set_sound_image: ({ id, anim, still }) => { Object.assign(app.find(id), { image: anim, image_still: still, image_origin: 'chosen' }); return snap(); },
+    redo_images_count: () => ({ auto: 1, unknown: 2 }),
+    redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
   };
   window.__TAURI__ = {
     core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => x },
@@ -227,6 +234,45 @@ function fakeApp() {
       await eventually(async () => (await order()) === 'bef', 'supprimés');
       await p.click('#toast button');
       await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
+    }),
+    test('3 sexies. l\'image du son dans la zone de lecture', async ({ p, shot }) => {
+      const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#ff6b6b"/><circle cx="40" cy="40" r="22" fill="#fff"/></svg>');
+      await p.evaluate((img) => { Object.assign(window.app.find('a'), { image: img, image_still: img }); window.app.emit('snapshot', window.app.snapshot()); }, svg);
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'a', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge.has-image img');
+      await shot('lecture-avec-image');
+      // La fenêtre s'ouvre en 960 px : l'image y reste visible.
+      await p.setViewportSize({ width: 960, height: 680 });
+      assert.strictEqual(await p.isVisible('#dock-now .dock-badge img'), true, 'image visible en 960 px');
+      await p.setViewportSize({ width: 1100, height: 720 });
+      // Un son sans image garde son emoji.
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'c', elapsed_ms: 600, duration_ms: 4000, looping: false }]));
+      await p.waitForSelector('#dock-now .dock-badge:not(.has-image)');
+      assert.strictEqual(await p.textContent('#dock-now .dock-badge'), '😂');
+      await p.evaluate(() => window.app.emit('playing', []));
+      await p.waitForSelector('#dock-now.idle .dock-badge:not(.has-image)');
+    }),
+    test('3 septies. changer d\'image en un clic, refaire les images automatiques', async ({ p, sound, calls, shot }) => {
+      await p.evaluate(() => { window.app.config.settings.giphy_key = 'k'; window.app.emit('snapshot', window.app.snapshot()); });
+      await p.click(pad('a'), { button: 'right' });
+      await p.click('#ctx-menu >> text=Choisir une image…');
+      await p.waitForSelector('#ctx-menu .ctx-images button img');
+      assert.strictEqual(await p.$$eval('#ctx-menu .ctx-images button', (b) => b.length), 3);
+      assert.deepStrictEqual((await calls('suggest_images'))[0], { name: 'Bruh' });
+      await shot('changer-image');
+      await p.click('#ctx-menu .ctx-images button >> nth=1');
+      await eventually(async () => (await sound('a')).image_origin === 'chosen', 'image choisie');
+      assert.strictEqual(await p.isVisible('#ctx-menu'), false, 'le menu se referme');
+      // Réglages : les images d'avant la version demandent la permission.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.click('[data-action="redo-images"]');
+      assert.match(await p.textContent('#dlg-ask'), /2 images GIPHY datent d'avant/);
+      await shot('refaire-images');
+      await p.click('#dlg-ask >> text=Seulement l\'automatique');
+      await eventually(async () => (await calls('redo_auto_images')).length === 1, 'refaites');
+      assert.deepStrictEqual((await calls('redo_auto_images'))[0], { unknown: false });
+      await eventually(async () => /1 image refaite/.test(await p.textContent('#toast')), 'annoncé');
     }),
     test('2 bis. tout sélectionner', async ({ p }) => {
       await p.click('#btn-more');

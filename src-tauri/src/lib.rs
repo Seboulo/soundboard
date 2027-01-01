@@ -1988,6 +1988,7 @@ fn store_image(
     id: &str,
     anim: (Vec<u8>, &str),
     still: Option<(Vec<u8>, &str)>,
+    origin: &str,
 ) -> Result<(), String> {
     let dir = images_dir(state);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2012,6 +2013,7 @@ fn store_image(
     let old = sound.clone();
     sound.image = Some(anim_path);
     sound.image_still = Some(still_path);
+    sound.image_origin = Some(origin.to_string());
     state.save(&config)?;
     drop(config);
     remove_image_files(state, &old);
@@ -2030,7 +2032,7 @@ async fn set_sound_image(app: AppHandle, id: String, still: String, anim: String
     let anim_file = giphy::download(&anim).await?;
     let still_file = if still != anim { Some(giphy::download(&still).await?) } else { None };
     let state = app.state::<AppState>();
-    store_image(&state, &id, anim_file, still_file)?;
+    store_image(&state, &id, anim_file, still_file, "chosen")?;
     Ok(state.snapshot())
 }
 
@@ -2053,7 +2055,7 @@ async fn pick_sound_image(app: AppHandle, id: String) -> Result<Snapshot, String
     }
     let data = fs::read(&path).map_err(|e| e.to_string())?;
     let ext = giphy::image_ext(&data).ok_or("ce fichier n'est pas une image")?;
-    store_image(&state, &id, (data, ext), None)?;
+    store_image(&state, &id, (data, ext), None, "chosen")?;
     Ok(state.snapshot())
 }
 
@@ -2065,6 +2067,7 @@ fn clear_sound_image(state: State<AppState>, id: String) -> Result<Snapshot, Str
         let old = sound.clone();
         sound.image = None;
         sound.image_still = None;
+        sound.image_origin = None;
         state.save(&config)?;
         old
     };
@@ -2072,15 +2075,12 @@ fn clear_sound_image(state: State<AppState>, id: String) -> Result<Snapshot, Str
     Ok(state.snapshot())
 }
 
-/// Donne une image GIPHY (la première trouvée avec son nom) aux sons
+/// Donne une image GIPHY (celle dont le titre ressemble le plus au nom) aux sons
 /// demandés (ou à tous) qui n'en ont pas. Renvoie le nombre de sons illustrés.
 #[tauri::command]
 async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, String> {
-    let state = app.state::<AppState>();
-    let Some(key) = giphy_key(&state) else {
-        return Ok(0);
-    };
-    let todo: Vec<(String, String)> = state
+    let todo: Vec<(String, String)> = app
+        .state::<AppState>()
         .config
         .lock_ok()
         .sounds
@@ -2088,31 +2088,86 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
         .filter(|s| s.image.is_none() && ids.as_ref().is_none_or(|ids| ids.contains(&s.id)))
         .map(|s| (s.id.clone(), s.name.clone()))
         .collect();
+    illustrate(&app, todo).await
+}
+
+/// Image d'avant la 4.2 qui a pu être trouvée toute seule : un GIF de GIPHY
+/// (gardé en deux fichiers, animé et fixe). Une image du PC ou d'un extrait
+/// n'a qu'un fichier.
+fn maybe_auto_image(s: &Sound) -> bool {
+    s.image_origin.is_none() && s.image.is_some() && s.image != s.image_still
+}
+
+/// Sons dont l'image serait refaite : trouvée toute seule, et celles d'avant
+/// la 4.2 dont on ne sait pas d'où elles viennent.
+#[derive(Serialize)]
+struct RedoCount {
+    auto: usize,
+    unknown: usize,
+}
+
+#[tauri::command]
+fn redo_images_count(state: State<AppState>) -> RedoCount {
+    let config = state.config.lock_ok();
+    RedoCount {
+        auto: config.sounds.iter().filter(|s| s.image.is_some() && s.image_origin.as_deref() == Some("auto")).count(),
+        unknown: config.sounds.iter().filter(|s| maybe_auto_image(s)).count(),
+    }
+}
+
+/// Refait, avec la recherche améliorée, les images trouvées toutes seules
+/// (et celles d'avant la 4.2 si `unknown`). Celles choisies à la main ne
+/// bougent pas ; un son pour lequel rien n'est trouvé garde la sienne.
+#[tauri::command]
+async fn redo_auto_images(app: AppHandle, unknown: bool) -> Result<usize, String> {
+    let todo: Vec<(String, String)> = app
+        .state::<AppState>()
+        .config
+        .lock_ok()
+        .sounds
+        .iter()
+        .filter(|s| {
+            s.image.is_some() && (s.image_origin.as_deref() == Some("auto") || (unknown && maybe_auto_image(s)))
+        })
+        .map(|s| (s.id.clone(), s.name.clone()))
+        .collect();
+    illustrate(&app, todo).await
+}
+
+/// Cherche et garde une image pour chaque son (id, nom).
+async fn illustrate(app: &AppHandle, todo: Vec<(String, String)>) -> Result<usize, String> {
+    let state = app.state::<AppState>();
+    let Some(key) = giphy_key(&state) else {
+        return Ok(0);
+    };
     let mut done = 0;
     let mut searched = false;
     let mut failed = None;
     for (id, name) in todo {
         // Une recherche ratée pour un son ne doit pas bloquer les autres ; seuls
         // les soucis de clé ou de quota valent la peine d'être signalés.
-        let results = match giphy::search(&name, &key, 1).await {
+        let picked = match giphy::auto_pick(&name, &key).await {
             Ok(r) => {
                 searched = true;
                 r
             }
-            Err(e) if e.contains("clé GIPHY") || e.contains("trop de recherches") => return Err(e),
+            Err(e) if e.contains("clé GIPHY") || e.contains("trop de recherches") => {
+                // Ce qui est déjà fait reste fait : on le dit avec l'erreur.
+                return if done > 0 { Err(format!("{done} image(s) refaite(s), puis : {e}")) } else { Err(e) };
+            }
             Err(e) => {
                 failed.get_or_insert(e);
                 continue;
             }
         };
-        let Some(first) = results.into_iter().next() else {
+        let Some(first) = picked else {
             continue;
         };
         let Ok(anim) = giphy::download(&first.anim).await else {
             continue;
         };
         let still = if first.still != first.anim { giphy::download(&first.still).await.ok() } else { None };
-        if store_image(&state, &id, anim, still).is_ok() {
+        if store_image(&state, &id, anim, still, "auto").is_ok() {
             done += 1;
             let _ = app.emit("snapshot", state.snapshot());
         }
@@ -2123,6 +2178,14 @@ async fn auto_images(app: AppHandle, ids: Option<Vec<String>>) -> Result<usize, 
         Some(e) if !searched => Err(e),
         _ => Ok(done),
     }
+}
+
+/// Quelques images pour un son, les plus proches de son nom d'abord.
+#[tauri::command]
+async fn suggest_images(app: AppHandle, name: String) -> Result<Vec<giphy::GifResult>, String> {
+    let key = giphy_key(&app.state::<AppState>())
+        .ok_or("Ajoute ta clé GIPHY dans les réglages (⚙ → Général) pour chercher des images.")?;
+    giphy::suggest(&name, &key, 12).await
 }
 
 #[tauri::command]
@@ -3144,7 +3207,7 @@ async fn clip_to_sound(
         state.save(&config)?;
     }
     if let Some(jpg) = image {
-        if let Err(e) = store_image(&state, &id, (jpg, "jpg"), None) {
+        if let Err(e) = store_image(&state, &id, (jpg, "jpg"), None, "chosen") {
             journal::write(&format!("Son tiré d'un extrait : image non gardée ({e})"));
         }
     }
@@ -4152,6 +4215,9 @@ pub fn run() {
             pick_sound_image,
             clear_sound_image,
             auto_images,
+            redo_images_count,
+            redo_auto_images,
+            suggest_images,
             import_play_counts,
             reset_stats,
             listen_cable,

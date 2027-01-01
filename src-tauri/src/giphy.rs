@@ -90,6 +90,145 @@ pub fn clean_query(name: &str) -> String {
     out
 }
 
+/// Mots qui décrivent le fichier plutôt que le son (« Bruh Sound Effect HD »
+/// cherche « Bruh ») : GIPHY ne renvoie sinon que des GIF de haut-parleurs.
+const NOISE: &[&str] = &[
+    "sfx", "fx", "soundeffect", "soundeffects", "bruitage", "bruitages", "meme", "memes", "hd", "hq", "4k", "1080p",
+    "720p", "official", "officiel", "officielle", "audio", "mp3", "wav", "ogg", "lyrics", "paroles", "tiktok",
+    "youtube", "earrape", "ringtone", "sonnerie", "download", "télécharger", "telecharger", "extended", "version",
+    "loud", "boosted", "compilation",
+];
+/// Suites de mots à enlever entières (seuls, ces mots ont un sens).
+const NOISE_PAIRS: &[[&str; 2]] = &[
+    ["sound", "effect"],
+    ["sound", "effects"],
+    ["effet", "sonore"],
+    ["effets", "sonores"],
+    ["bass", "boosted"],
+    ["no", "copyright"],
+    ["sans", "copyright"],
+    ["free", "download"],
+];
+/// Petits mots qui ne disent rien de l'image cherchée.
+const STOP: &[&str] = &[
+    "de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "l", "d", "c", "j", "qu", "the", "a",
+    "an", "of", "and", "to", "in", "on", "son", "sons", "sound", "sounds", "effect", "effet", "bruit",
+];
+
+/// Minuscules sans accents, pour comparer des mots.
+fn fold(word: &str) -> String {
+    word.chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' | 'À' | 'Â' | 'Ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
+            'î' | 'ï' | 'í' | 'Î' | 'Ï' => 'i',
+            'ô' | 'ö' | 'ó' | 'Ô' | 'Ö' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' | 'Ù' | 'Û' | 'Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            c => c.to_lowercase().next().unwrap_or(c),
+        })
+        .collect()
+}
+
+/// Recherche faite pour illustrer un son tout seul : son nom sans ce qui
+/// parle du fichier, et une version plus courte (ses deux premiers mots
+/// parlants) si la première ne trouve rien qui lui ressemble.
+pub fn auto_queries(name: &str) -> (String, Option<String>) {
+    let cleaned = clean_query(name);
+    let words: Vec<&str> = cleaned.split(' ').filter(|w| !w.is_empty()).collect();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = fold(words[i]);
+        if let Some(next) = words.get(i + 1) {
+            let next = fold(next);
+            if NOISE_PAIRS.iter().any(|[a, b]| *a == w && *b == next) {
+                i += 2;
+                continue;
+            }
+        }
+        // Un numéro seul (« Bruh 2 », « #3 ») ne sert pas l'image.
+        let number = w.chars().all(|c| c.is_ascii_digit());
+        if !NOISE.contains(&w.as_str()) && !number {
+            kept.push(words[i]);
+        }
+        i += 1;
+    }
+    // Rien n'est resté (« Sound Effect ») : on garde le nom tel quel.
+    if kept.is_empty() {
+        return (cleaned, None);
+    }
+    let full = kept.join(" ");
+    let telling: Vec<&str> = kept.iter().copied().filter(|w| !STOP.contains(&fold(w).as_str())).collect();
+    let short = (telling.len() > 2).then(|| telling[..2].join(" ")).filter(|s| *s != full);
+    (full, short)
+}
+
+/// Nombre de mots parlants de la recherche qu'on retrouve dans le titre du GIF.
+fn score(query: &str, title: &str) -> usize {
+    let title: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).map(fold).filter(|w| !w.is_empty()).collect();
+    query
+        .split(' ')
+        .map(fold)
+        .filter(|w| w.chars().count() >= 2 && !STOP.contains(&w.as_str()))
+        .filter(|w| title.iter().any(|t| t == w || (w.chars().count() >= 4 && t.starts_with(w.as_str()))))
+        .count()
+}
+
+/// Le GIF dont le titre reprend le plus de mots de la recherche ; à égalité,
+/// celui que GIPHY met le plus haut.
+pub fn best(query: &str, results: Vec<GifResult>) -> Option<(usize, GifResult)> {
+    let mut best: Option<(usize, GifResult)> = None;
+    for r in results {
+        let s = score(query, &r.title);
+        if best.as_ref().is_none_or(|(b, _)| s > *b) {
+            best = Some((s, r));
+        }
+    }
+    best
+}
+
+/// Classe des GIF : ceux dont le titre reprend le plus de mots d'abord, sinon
+/// dans l'ordre de GIPHY ; un même GIF n'apparaît qu'une fois.
+pub fn rank(query: &str, results: Vec<GifResult>, limit: usize) -> Vec<GifResult> {
+    let mut seen = std::collections::HashSet::new();
+    let mut scored: Vec<(usize, GifResult)> =
+        results.into_iter().filter(|r| seen.insert(r.anim.clone())).map(|r| (score(query, &r.title), r)).collect();
+    // Tri stable : à égalité, l'ordre de GIPHY reste.
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().take(limit).map(|(_, r)| r).collect()
+}
+
+/// Quelques images pour un son, à choisir d'un clic : la recherche d'après
+/// son nom nettoyé, complétée par la version courte s'il en faut plus.
+pub async fn suggest(name: &str, key: &str, limit: usize) -> Result<Vec<GifResult>, String> {
+    let (full, short) = auto_queries(name);
+    let mut results = search(&full, key, limit as u32).await?;
+    if results.len() < limit {
+        if let Some(short) = &short {
+            results.extend(search(short, key, limit as u32).await.unwrap_or_default());
+        }
+    }
+    Ok(rank(&full, results, limit))
+}
+
+/// Choisit l'image d'un son d'après son nom (une ou deux recherches).
+pub async fn auto_pick(name: &str, key: &str) -> Result<Option<GifResult>, String> {
+    let (full, short) = auto_queries(name);
+    let first = best(&full, search(&full, key, 10).await?);
+    if matches!(first, Some((s, _)) if s > 0) {
+        return Ok(first.map(|(_, r)| r));
+    }
+    if let Some(short) = short {
+        if let Some((s, r)) = best(&short, search(&short, key, 10).await.unwrap_or_default()) {
+            if s > 0 || first.is_none() {
+                return Ok(Some(r));
+            }
+        }
+    }
+    Ok(first.map(|(_, r)| r))
+}
+
 pub async fn search(query: &str, key: &str, limit: u32) -> Result<Vec<GifResult>, String> {
     let query = clean_query(query);
     if query.is_empty() {
@@ -194,6 +333,38 @@ mod tests {
         assert_eq!(clean_query("C'est l'heure — \"bruh\" !!"), "C'est l'heure bruh");
         assert_eq!(clean_query("a".repeat(80).as_str()).len(), MAX_QUERY);
         assert_eq!(clean_query("!!!"), "");
+    }
+
+    #[test]
+    fn auto_queries_drop_file_words() {
+        assert_eq!(auto_queries("Bruh Sound Effect #2 (HD)"), ("Bruh".into(), None));
+        assert_eq!(auto_queries("Vine Boom Sound Effect").0, "Vine Boom");
+        assert_eq!(auto_queries("Effet sonore de la chèvre qui crie").0, "de la chèvre qui crie");
+        assert_eq!(auto_queries("Effet sonore de la chèvre qui crie").1.as_deref(), Some("chèvre qui"));
+        assert_eq!(auto_queries("Sound Effect"), ("Sound Effect".into(), None));
+        assert_eq!(auto_queries("Non non non"), ("Non non non".into(), Some("Non non".into())));
+        assert_eq!(auto_queries("Le Dîner de cons - Juste Leblanc").0, "Le Dîner de cons Juste Leblanc");
+    }
+
+    fn gif(title: &str) -> GifResult {
+        GifResult { title: title.into(), still: String::new(), anim: title.into(), big: String::new() }
+    }
+
+    #[test]
+    fn best_prefers_matching_titles() {
+        let pick = best("chèvre qui crie", vec![gif("Speaker GIF"), gif("Screaming Goat GIF"), gif("Chevre Crie GIF by Ferme")]);
+        assert_eq!(pick.map(|(s, r)| (s, r.title)), Some((2, "Chevre Crie GIF by Ferme".into())));
+        // Rien ne ressemble : le premier de GIPHY.
+        assert_eq!(best("bruh", vec![gif("A"), gif("B")]).map(|(s, r)| (s, r.title)), Some((0, "A".into())));
+        assert!(best("bruh", vec![]).is_none());
+    }
+
+    #[test]
+    fn rank_puts_matches_first_without_duplicates() {
+        let r = rank("chèvre crie", vec![gif("Speaker"), gif("Chevre GIF"), gif("Speaker"), gif("chèvre crie")], 10);
+        let titles: Vec<_> = r.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["chèvre crie", "Chevre GIF", "Speaker"]);
+        assert_eq!(rank("x", vec![gif("a"), gif("b"), gif("c")], 2).len(), 2);
     }
 
     #[test]

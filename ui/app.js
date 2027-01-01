@@ -1004,6 +1004,7 @@ function openPadMenu(sound, anchor, at = null) {
       else openSoundDialog(sound);
     }),
   ];
+  items.push(ctxItem("image", sound.image ? "Changer d'image…" : "Choisir une image…", () => openImageMenu(sound, anchor, at)));
   items.push(ctxItem("clock", "Programmer à une heure…", () => openSchedule(sound)));
   items.unshift(items.shift(), volumeRow([sound]));
   const isArrival = state.config.settings.arrival_sound === sound.id;
@@ -1022,6 +1023,56 @@ function openPadMenu(sound, anchor, at = null) {
   const r = anchor.getBoundingClientRect();
   if (at) showCtxMenu(items, at.x, at.y);
   else showCtxMenu(items, r.left, r.bottom + 4);
+}
+/** « Changer d'image… » : quelques GIF proches du nom, un clic pour choisir. */
+function openImageMenu(sound, anchor, at) {
+  const hasKey = !!state.config.settings.giphy_key;
+  const title = el("div", { className: "room-menu-title" }, `Images pour « ${sound.name} »`);
+  const grid = hasKey
+    ? el("div", { className: "ctx-images" }, "Recherche…")
+    : el("div", { className: "empty-note" }, "Ajoute ta clé GIPHY gratuite dans Réglages → Général pour avoir des propositions.");
+  const items = [title, grid, document.createElement("hr")];
+  items.push(
+    ctxItem("search", "Chercher avec d'autres mots…", () => {
+      openSoundDialog(sound);
+      $("#image-search").hidden = false;
+      $("#image-query").select();
+      searchImages();
+    }),
+  );
+  if (sound.image) items.push(ctxItem("trash", "Enlever l'image", () => call("clear_sound_image", { id: sound.id })));
+  const place = () => {
+    const r = anchor.getBoundingClientRect();
+    if (at) showCtxMenu(items, at.x, at.y);
+    else showCtxMenu(items, r.left, r.bottom + 4);
+  };
+  place();
+  if (!hasKey) return;
+  invoke("suggest_images", { name: sound.name }).then(
+    (found) => {
+      if (ctxMenu.hidden || !ctxMenu.contains(grid)) return;
+      grid.textContent = found.length ? "" : "Aucune image trouvée avec ce nom.";
+      for (const r of found.slice(0, 9)) {
+        const b = el("button", { type: "button", title: r.title, role: "menuitem" });
+        const img = el("img", { alt: r.title, loading: "lazy", src: r.still || r.anim });
+        // Animé au survol seulement : neuf GIF qui tournent ensemble, c'est beaucoup.
+        b.addEventListener("pointerenter", () => (img.src = r.anim));
+        b.addEventListener("pointerleave", () => (img.src = r.still || r.anim));
+        b.append(img);
+        b.addEventListener("click", async () => {
+          b.classList.add("busy");
+          const res = await call("set_sound_image", { id: sound.id, still: r.still, anim: r.anim });
+          closeCtxMenu();
+          if (res) toast(`Nouvelle image pour « ${sound.name} »`);
+        });
+        grid.append(b);
+      }
+      place();
+    },
+    (e) => {
+      if (ctxMenu.contains(grid)) grid.textContent = String(e);
+    },
+  );
 }
 /** « Partager à un pote… » : les potes du salon (en un clic), ou un fichier. */
 function openShareMenu(sound, anchor) {
@@ -1858,7 +1909,9 @@ async function searchImages() {
   results.textContent = "Recherche…";
   let found = [];
   try {
-    found = await invoke("search_images", { query });
+    // Le nom du son tel quel : la recherche des images automatiques (nom
+    // nettoyé, les plus proches d'abord) ; sinon les mots tapés.
+    found = query === editing.name ? await invoke("suggest_images", { name: query }) : await invoke("search_images", { query });
   } catch (e) {
     results.textContent = String(e);
     return;
@@ -3288,6 +3341,51 @@ $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e
   }
 });
 
+$('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  if (!state.config.settings.giphy_key) {
+    toast("Colle ta clé GIPHY puis enregistre avant de refaire les images.", true);
+    return;
+  }
+  const count = await call("redo_images_count");
+  if (!count) return;
+  const { auto, unknown } = count;
+  if (!auto && !unknown) {
+    toast("Aucune image trouvée toute seule à refaire.");
+    return;
+  }
+  const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+  let choice;
+  if (unknown) {
+    choice = await ask(
+      "Refaire les images automatiques ?",
+      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
+      [
+        { label: "Annuler", value: "no" },
+        ...(auto ? [{ label: auto > 1 ? `Seulement les ${auto} automatiques` : "Seulement l'automatique", value: "auto" }] : []),
+        { label: auto ? `Refaire les ${auto + unknown}` : `Les refaire`, value: "all" },
+      ],
+    );
+  } else {
+    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Un son pour lequel rien de mieux n'est trouvé garde la sienne.`, [
+      { label: "Annuler", value: "no" },
+      { label: "Refaire", value: "auto" },
+    ]);
+  }
+  if (choice === "no") return;
+  button.disabled = true;
+  button.textContent = "Recherche…";
+  try {
+    const n = await invoke("redo_auto_images", { unknown: choice === "all" });
+    toast(n ? `${plural(n, "image")} refaite${n > 1 ? "s" : ""}` : "Rien n'a été trouvé : les images restent comme avant.");
+  } catch (err) {
+    toast(String(err), true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Refaire";
+  }
+});
+
 $('[data-action="freesound-key"]', dlgSettings).addEventListener("click", (e) => {
   e.preventDefault();
   call("open_freesound_key_page");
@@ -4690,7 +4788,18 @@ function renderDock() {
     const label = p ? nowName(id) : "";
     // nowName commence par l'emoji : il va dans la pastille, le nom à côté.
     const cut = label.indexOf(" ");
-    dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    // Le son a une image : elle prend la pastille (animée pendant qu'il
+    // joue, fixe si les animations sont réduites), sinon son emoji.
+    const image = sound?.image && (reducedMotion() ? sound.image_still || sound.image : sound.image);
+    dockParts.badge.classList.toggle("has-image", !!image);
+    if (image && !reducedMotion()) {
+      const img = Object.assign(document.createElement("img"), { alt: "", draggable: false, src: fileSrc(image) });
+      dockParts.badge.replaceChildren(img);
+    } else if (image) {
+      dockParts.badge.replaceChildren(stillCanvas(image));
+    } else {
+      dockParts.badge.textContent = p ? label.slice(0, cut) : "";
+    }
     dockParts.name.textContent = p ? label.slice(cut + 1) : "Rien ne joue";
     dockNow.style.setProperty("--pad-color", sound?.color || "var(--muted)");
   }

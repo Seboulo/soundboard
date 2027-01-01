@@ -53,6 +53,11 @@ pub struct Sound {
     /// Version fixe de l'image, affichée quand le son ne joue pas.
     #[serde(default)]
     pub image_still: Option<PathBuf>,
+    /// D'où vient l'image : « auto » (trouvée toute seule d'après le nom),
+    /// « chosen » (choisie à la main, ou celle d'un extrait). Rien pour les
+    /// images d'avant la 4.2, dont on ne sait pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_origin: Option<String>,
     /// Statistiques : nombre de lectures, temps joué, dernière lecture
     /// (secondes depuis 1970, 0 si jamais joué).
     #[serde(default)]
@@ -111,6 +116,7 @@ impl Sound {
             added_at: 0,
             image: None,
             image_still: None,
+            image_origin: None,
             plays: 0,
             played_ms: 0,
             last_played: 0,

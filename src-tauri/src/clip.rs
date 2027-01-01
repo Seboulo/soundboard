@@ -2089,7 +2089,7 @@ pub async fn clip_keep(app: AppHandle) -> Result<String, String> {
     if c.kind == "image" {
         if let Ok(img) = fs::read(&media) {
             if let Some(ext) = giphy::image_ext(&img) {
-                let _ = store_image(&state, &id, (img, ext), None);
+                let _ = store_image(&state, &id, (img, ext), None, "chosen");
             }
         }
     }

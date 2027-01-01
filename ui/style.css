@@ -2149,6 +2149,10 @@ button.news-more { display: block; margin: -4px 0 12px 12px; }
 .ctx-volume b { margin-left: auto; font-weight: 500; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ctx-volume input { width: 100%; }
 .ctx-swatches { max-width: 176px; padding: 8px; gap: 9px; }
+.ctx-images { display: grid; grid-template-columns: repeat(3, 76px); gap: 6px; padding: 6px 8px; color: var(--muted); font-size: 13px; }
+.menu .ctx-images button { width: 76px; height: 76px; padding: 0; border-radius: 10px; overflow: hidden; background: var(--fill); }
+.menu .ctx-images button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.menu .ctx-images button.busy { opacity: .5; }
 .menu .ctx-swatches .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
 
 /* Plusieurs sons sélectionnés. */
@@ -2703,6 +2707,8 @@ main { padding: 14px 20px 20px; }
 .dock-now { flex: 1 1 250px; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .dock-badge { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; font-size: 24px; line-height: 1; background: color-mix(in srgb, var(--pad-color, var(--muted)) 34%, var(--panel)); }
 .dock-now.idle .dock-badge { background: var(--fill); }
+.dock-badge.has-image { overflow: hidden; background: var(--fill); }
+.dock-badge.has-image > img, .dock-badge.has-image > canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dock-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .dock-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2763,7 +2769,8 @@ body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
 }
 @media (max-width: 1000px) {
   .dock-now { flex-basis: 190px; }
-  .dock-badge { display: none; }
+  /* Plus petite, mais toujours là : la fenêtre s'ouvre en 960 px. */
+  .dock-badge { width: 36px; height: 36px; border-radius: 10px; font-size: 20px; }
   .dock-vol { width: 120px; }
   .dock-vol-head .long { display: none; }
   .dock-vol-head .short { display: inline; }
@@ -2786,6 +2793,7 @@ body.send-mode .now-bar { bottom: calc(var(--dock-h, 76px) + 70px); }
   .sg-tabs { flex-wrap: wrap; gap: 6px 12px; }
   .sg-tablist { flex-basis: 100%; }
   .sg-tools { margin-left: auto; }
+  .dock-badge:not(.has-image) { display: none; }
 }
 .sg-tools .view-toggle button { width: auto; height: 28px !important; padding: 0 11px; }
 
