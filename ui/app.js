@@ -2953,6 +2953,195 @@ function goToSetting({ el, control, tab }) {
   setTimeout(() => el.classList.remove("found"), 2000);
 }
 
+// ---------- Aide et liste des fonctions ----------
+// Deux rubriques des réglages : « Aide » répond aux questions courantes,
+// « Fonctions » liste tout ce que l'appli sait faire, avec un bouton qui y mène.
+
+/** Ferme les réglages (sans enregistrer, comme « Annuler ») puis ouvre l'endroit. */
+const leaveSettings = (run) => () => {
+  dlgSettings.close("go");
+  run();
+};
+/** Montre un réglage précis, ou à défaut sa rubrique. */
+const seeSetting = (tab, label) => () => {
+  const found = label && settingEntries().find((s) => s.tab === tab && s.label === label);
+  if (found) goToSetting(found);
+  else showSettingsTab(tab);
+};
+const OPEN = "Ouvrir";
+const SEE = "Voir le réglage";
+const FEATURES = [
+  ["Jouer des sons", [
+    ["Jouer un son", "Clique sa tuile, ou appuie sur son raccourci, même en plein jeu. Un deuxième clic l'arrête."],
+    ["Tout arrêter", "Le bouton « Tout arrêter » de la barre du bas, ou la touche choisie dans Raccourcis.", SEE, seeSetting("keys", "Tout arrêter")],
+    ["Écouter un son sans l'envoyer dans Discord", "Clic droit sur le son, puis « Écouter dans mon casque »."],
+    ["Volume dans Discord", "Le curseur de la barre du bas règle le volume de tous les sons chez tes potes, tout de suite."],
+    ["Volume d'un seul son", "Clic droit sur le son : le curseur change son volume, et tu l'entends en direct."],
+    ["Jouer en boucle, musique de fond", "Dans la fiche du son (clic droit, « Modifier… ») : « Jouer en boucle » et « Ne jamais être coupé par les autres sons »."],
+    ["Un son au hasard", "Bouton « ⋯ » de la barre du bas, ou un raccourci.", SEE, seeSetting("keys", "Son au hasard")],
+    ["Mode Surprise", "Des sons partent tout seuls de temps en temps, parmi ceux que tu choisis.", OPEN, leaveSettings(() => openSurprise())],
+    ["Sons programmés", "Un son part tout seul à l'heure que tu choisis.", OPEN, leaveSettings(() => openSchedule())],
+    ["Rejouer les 30 dernières secondes", "Fait un son de ce qui vient de se dire : ta voix, tes sons et tes potes. Bouton « ⋯ » du bas ou raccourci.", SEE, seeSetting("sound", "Garder les 30 dernières secondes")],
+    ["Son d'arrivée", "Un son joué quand tu arrives dans un salon Discord : clic droit sur le son, « Jouer en arrivant dans Discord ».", SEE, seeSetting("sound", "Son d'arrivée")],
+  ]],
+  ["Ajouter des sons", [
+    ["Des fichiers", "« Ajouter » en haut, ou glisse des MP3, WAV, OGG… dans la fenêtre.", OPEN, leaveSettings(() => addFiles("pick_sounds"))],
+    ["Depuis un lien", "YouTube, TikTok, Instagram, X ou Spotify : copie le lien puis Ctrl+V dans la fenêtre, ou « Ajouter », « Un lien ».", OPEN, leaveSettings(() => addMenuItems()[1].click())],
+    ["Chercher en ligne", "Des milliers de sons prêts à jouer, à écouter avant de les ajouter.", OPEN, leaveSettings(() => $("#btn-online").click())],
+    ["Enregistrer avec le micro", "Ta voix, une minute au plus, à découper ensuite.", OPEN, leaveSettings(() => $("#btn-record").click())],
+    ["Texte lu à voix haute", "Tape une phrase : une voix de Windows la lit, tout de suite ou gardée en son.", OPEN, leaveSettings(() => $("#btn-tts").click())],
+    ["Importer un pack", "Un fichier .zip de sons donné par un pote.", OPEN, leaveSettings(() => $("#btn-import").click())],
+    ["Suivre le pack d'un pote", "Colle son lien : ses nouveaux sons arrivent tout seuls dans un onglet à son nom.", OPEN, leaveSettings(() => $("#btn-follow").click())],
+    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+  ]],
+  ["Ranger et retrouver", [
+    ["Chercher", "Tape n'importe où dans la fenêtre. Entrée joue le premier son trouvé. La barre trouve aussi les actions (« lien », « micro », « stat »…)."],
+    ["Onglets", "« + Onglet » crée un onglet. Glisse un son dessus pour l'y ranger. Clic droit sur un onglet pour son nom, son emoji et sa couleur.", "Nouvel onglet", leaveSettings(() => openTabDialog("new"))],
+    ["Favoris, Récents, Les plus joués, Avec raccourci", "Les premiers onglets, toujours là. L'étoile d'un son le met dans les favoris."],
+    ["Grille ou liste, tri, taille des tuiles", "À droite des onglets. La taille des tuiles est dans le « ⋯ » juste à côté."],
+    ["Plusieurs sons d'un coup", "Ctrl + clic sur les sons, puis favori, couleur, volume, onglet, export ou suppression en une fois.", "Sélectionner", leaveSettings(() => $("#btn-select").click())],
+    ["Changer l'ordre", "Glisse une tuile sur une autre (avec le tri « Mon ordre »)."],
+    ["Statistiques et tri", "Tes sons les plus joués, et ceux jamais joués à supprimer d'un coup.", OPEN, leaveSettings(() => openStats())],
+    ["Annuler une suppression", "Juste après avoir supprimé, le message en bas propose « Annuler »."],
+  ]],
+  ["Modifier un son", [
+    ["La fiche du son", "Clic droit, « Modifier… » : nom, emoji, image, couleur, onglet, raccourci, volume et effets. « Enregistrer » garde, « Annuler » oublie."],
+    ["Découper", "Dans la fiche : glisse les deux poignées pour couper le début et la fin, ou enlève un passage au milieu."],
+    ["Donner un raccourci", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche. Le pavé numérique évite les conflits avec les jeux."],
+  ]],
+  ["Ta voix et ton micro", [
+    ["Couper mon micro", "Le bouton « Micro » de la barre du bas, ou un raccourci. Tes sons passent toujours.", SEE, seeSetting("keys", "Couper / rallumer mon micro")],
+    ["Réduction des bruits", "Enlève le clavier, la souris et le ventilateur de ta voix.", SEE, seeSetting("mic", "Réduction des bruits")],
+    ["Tester et calibrer ma voix", "L'appli écoute ta voix et règle le micro toute seule.", SEE, seeSetting("mic", "Tester et calibrer ma voix")],
+    ["Effet sur ta voix", "Robot, aiguë, grave ou écho.", SEE, seeSetting("mic", "Effet sur ta voix")],
+    ["Mot magique", "Dis un mot au micro et son son part tout seul.", SEE, seeSetting("mic", "🪄 Lancer un son en disant son mot magique")],
+    ["Bip de censure", "Tant que la touche est tenue, ta voix est remplacée par un bip.", SEE, seeSetting("keys", "Bip de censure")],
+  ]],
+  ["Discord", [
+    ["Vérifier que Discord t'entend", "En bas à droite : « Discord prêt », ou « Discord n'entend rien » avec le bouton « Réparer »."],
+    ["Diagnostic", "Vérifie VB-Cable, le micro, Discord et les raccourcis, et dit quoi régler.", "Lancer", () => openDiagnostics()],
+    ["Assistant de configuration", "Installe VB-Cable et règle Discord pas à pas.", OPEN, () => $('[data-action="wizard"]', dlgSettings).click()],
+    ["Écouter comme Discord", "Tu entends dans ton casque ce que tes potes reçoivent.", SEE, seeSetting("sound", "🎧 Écouter comme Discord")],
+    ["Partager une appli", "Le son de Spotify ou d'un jeu part dans le salon Discord, avec son volume et son niveau automatique. Bouton « ⋯ » de la barre du bas.", OPEN, leaveSettings(() => $("#share-pill").click())],
+    ["Laisser les touches au jeu", "Dans un jeu en plein écran, tes raccourcis ne lancent plus de son et la touche sert au jeu.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
+  ]],
+  ["Avec tes potes", [
+    ["Salon entre potes", "Le même code pour tout le monde. « Copier l'invitation » donne un message à coller dans Discord.", SEE, seeSetting("friends")],
+    ["Jouer un son chez un pote", "Le bouton du salon, dans la barre du bas, choisit chez qui tes sons sont joués."],
+    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier.", OPEN, leaveSettings(() => openClipDialog())],
+    ["Donner un son à un pote", "Clic droit sur le son, « Partager à un pote… » : il l'ajoute en un clic."],
+    ["Exporter un pack", "Les sons de l'onglet dans un .zip : « ⋯ » à droite des onglets, « Exporter »."],
+    ["Partager un onglet par lien", "Tes potes reçoivent tes nouveaux sons tout seuls. Ouvre l'onglet, puis « ⋯ » à droite des onglets.", SEE, seeSetting("friends", "Onglets que je partage")],
+    ["Volume de chaque pote", "Règle à quel point tu entends les sons de chacun.", SEE, seeSetting("friends", "Volume de chaque pote")],
+    ["Baisser les sons quand un pote parle", "Tes sons se font discrets le temps qu'il parle.", SEE, seeSetting("sound", "Baisser les sons quand un pote parle")],
+    ["Ne pas déranger", "Les sons et les extraits des potes attendent. Bouton « ⋯ » de la barre du bas."],
+  ]],
+  ["Téléphone", [
+    ["Jouer les sons depuis mon téléphone", "Scanne le QR code, sur le même Wi-Fi. Une appli Android garde aussi tes sons dans le téléphone.", SEE, seeSetting("remote", "Jouer les sons depuis mon téléphone")],
+  ]],
+  ["L'appli", [
+    ["Thème Nuit, Jour ou comme Windows", "Et la taille de l'interface (Ctrl + et Ctrl -).", SEE, seeSetting("general", "Thème")],
+    ["Démarrer avec Windows, rester près de l'horloge", "Les raccourcis marchent fenêtre fermée. Clic droit sur l'icône près de l'horloge pour quitter vraiment.", SEE, seeSetting("general", "Lancer au démarrage de Windows")],
+    ["Sauvegarder et restaurer", "Tous tes sons et réglages dans un seul fichier, pour changer de PC.", SEE, seeSetting("general", "Sauvegarder toute ma soundboard")],
+    ["Mises à jour", "Un bandeau apparaît quand une version sort. « Quoi de neuf » montre ce qui a changé.", "Quoi de neuf", () => showNews(state.version, false)],
+    ["Raccourcis de la fenêtre", "Ctrl+F, Ctrl+O, F2, flèches… la liste complète.", SEE, seeSetting("keys", "Chercher un son")],
+  ]],
+];
+const HELP = [
+  ["Pour commencer", [
+    ["Comment ajouter un son ?", "Clique « Ajouter » en haut et choisis des fichiers, un lien ou la recherche en ligne. Tu peux aussi glisser des fichiers dans la fenêtre, ou copier un lien YouTube et faire Ctrl+V.", "Chercher un son en ligne", leaveSettings(() => $("#btn-online").click())],
+    ["Comment lancer un son avec une touche ?", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche voulue. Elle marche même quand un jeu est devant. Le pavé numérique évite de gêner tes jeux."],
+    ["Comment ranger mes sons ?", "Crée un onglet avec « + Onglet », puis glisse tes sons dessus. Pour en ranger plusieurs, Ctrl + clic sur chacun puis « Ranger dans »."],
+    ["Comment jouer des sons avec mes potes ?", "Dans Réglages, Potes, donnez-vous le même code de salon. « Copier l'invitation » prépare un message à leur envoyer.", "Voir le salon", seeSetting("friends")],
+    ["Où sont passés les boutons de l'ancienne version ?", "Ajouter, Envoyer et Réglages sont en haut. Le micro, le volume, « Tout arrêter » et l'état de Discord sont dans la barre du bas. Le reste est dans son « ⋯ ». La liste complète est dans « Fonctions ».", "Voir les fonctions", () => showSettingsTab("features")],
+  ]],
+  ["En cas de souci", [
+    ["Mes potes n'entendent pas mes sons", "Regarde en bas à droite. Si c'est écrit « Discord n'entend rien », clique « Réparer ». Dans Discord, le micro doit être « CABLE Output ». Le diagnostic vérifie tout et dit quoi régler.", "Lancer le diagnostic", () => openDiagnostics()],
+    ["Mes potes n'entendent plus ma voix", "Vérifie que le bouton « Micro » de la barre du bas n'est pas coupé, et que « Envoyer ma voix dans Discord avec les sons » est coché.", SEE, seeSetting("mic", "Envoyer ma voix dans Discord avec les sons")],
+    ["Un raccourci ne marche pas dans un jeu", "Si le jeu tourne en administrateur, l'appli te propose de se relancer en administrateur : accepte. Regarde aussi si « Dans un jeu, laisser les touches au jeu » est coché.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
+    ["Mes sons sont trop forts ou trop faibles", "Pour tous les sons : le curseur « Volume dans Discord » en bas. Pour un seul : clic droit dessus. « Égaliser le volume des sons » met tous les sons au même niveau.", SEE, seeSetting("sound", "Égaliser le volume des sons")],
+    ["La musique que je partage est trop faible", "Pendant le partage, clique sur sa pastille en bas : « Niveau automatique » la remonte toute seule, et le curseur va jusqu'à 200 %."],
+    ["Un lien ne s'ajoute pas", "La vidéo est peut-être privée, retirée, ou dure plus de 20 minutes. Réessaie une fois : l'outil de téléchargement se met à jour tout seul."],
+    ["La mise à jour ne s'installe pas", "Quitte vraiment l'appli (clic droit sur son icône près de l'horloge, « Quitter »), puis relance-la et refais « Mettre à jour »."],
+    ["Je veux tout vérifier d'un coup", "Le diagnostic contrôle VB-Cable, le micro, Discord et les raccourcis. Son bouton « Copier le rapport » donne un texte à envoyer pour demander de l'aide.", "Lancer le diagnostic", () => openDiagnostics()],
+  ]],
+];
+function renderHelpPanes() {
+  const row = ([name, how, label, run]) => {
+    const r = el("div", { className: "set-row" }, el("span", { className: "txt" }, el("b", {}, name), el("small", {}, how)));
+    if (run) {
+      const b = el("button", { type: "button" }, label);
+      b.addEventListener("click", run);
+      r.append(b);
+    }
+    return r;
+  };
+  // Fonctions : un champ pour filtrer, puis une carte par thème.
+  const filter = el("input", { type: "search", id: "feat-filter", placeholder: "Chercher une fonction", autocomplete: "off" });
+  filter.setAttribute("aria-label", "Chercher une fonction");
+  const none = el("p", { className: "hint", hidden: true }, "Aucune fonction ne correspond. Essaie un autre mot.");
+  const groups = FEATURES.map(([title, items]) => {
+    const rows = items.map((it) => ({ node: row(it), text: fold(it[0] + " " + it[1]) }));
+    const head = el("h3", {}, title);
+    const card = el("div", { className: "set-card" }, ...rows.map((r) => r.node));
+    return { head, card, rows };
+  });
+  filter.addEventListener("input", () => {
+    const words = fold(filter.value.trim()).split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const g of groups) {
+      let any = false;
+      for (const r of g.rows) {
+        r.node.hidden = !words.every((w) => r.text.includes(w));
+        any ||= !r.node.hidden;
+      }
+      g.head.hidden = g.card.hidden = !any;
+      shown += any;
+    }
+    none.hidden = shown > 0;
+  });
+  // Entrée ne doit pas enregistrer les réglages ; Échap vide d'abord le champ.
+  filter.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && !(e.key === "Escape" && filter.value)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      filter.value = "";
+      filter.dispatchEvent(new Event("input"));
+    }
+  });
+  // Rouverts, les réglages montrent de nouveau toute la liste.
+  dlgSettings.addEventListener("close", () => {
+    if (!filter.value) return;
+    filter.value = "";
+    filter.dispatchEvent(new Event("input"));
+  });
+  const count = FEATURES.reduce((n, [, items]) => n + items.length, 0);
+  $('[data-pane="features"]', dlgSettings).replaceChildren(
+    el("p", { className: "help-lead" }, `Tout ce que la soundboard sait faire, en ${count} lignes. Un bouton t'emmène au bon endroit.`),
+    el("label", { className: "feat-filter" }, svgIcon("search"), filter),
+    none,
+    ...groups.flatMap((g) => [g.head, g.card]),
+  );
+  // Aide : des questions qui se déplient.
+  $('[data-pane="help"]', dlgSettings).replaceChildren(
+    el("p", { className: "help-lead" }, "Clique une question pour voir la réponse."),
+    ...HELP.flatMap(([title, items]) => [
+      el("h3", {}, title),
+      el("div", { className: "set-card help-card" }, ...items.map(([q, a, label, run]) => {
+        const answer = el("div", { className: "help-a" }, el("p", {}, a));
+        if (run) {
+          const b = el("button", { type: "button" }, label);
+          b.addEventListener("click", run);
+          answer.append(b);
+        }
+        return el("details", { className: "help-q" }, el("summary", {}, q), answer);
+      })),
+    ]),
+  );
+}
+renderHelpPanes();
+
 setSearch.addEventListener("input", renderSettingSearch);
 setSearch.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {

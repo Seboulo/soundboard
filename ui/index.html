@@ -21,6 +21,7 @@
       <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></symbol>
       <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
       <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.4c-.8.5-1.3 1-1.3 2"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".6" fill="currentColor"/><circle cx="4.5" cy="12" r=".6" fill="currentColor"/><circle cx="4.5" cy="18" r=".6" fill="currentColor"/></symbol>
       <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 4h4v4M4 20 20 4M20 16v4h-4M14.5 14.5 20 20M4 4l5 5"/></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></symbol>
@@ -544,6 +545,9 @@
           <button type="button" data-tab="friends"><svg class="ico"><use href="#i-people"/></svg> Potes</button>
           <button type="button" data-tab="remote"><svg class="ico"><use href="#i-phone"/></svg> Téléphone</button>
           <button type="button" data-tab="general"><svg class="ico"><use href="#i-gear"/></svg> Général</button>
+          <hr class="set-nav-sep">
+          <button type="button" data-tab="help"><svg class="ico"><use href="#i-help"/></svg> Aide</button>
+          <button type="button" data-tab="features"><svg class="ico"><use href="#i-list"/></svg> Fonctions</button>
           <label class="adv-toggle" title="Montre les réglages techniques (filtres du micro, normalisation, clés…)"><input type="checkbox" class="switch" data-action="advanced"> Réglages avancés</label>
         </nav>
         <div class="set-panes">
@@ -784,13 +788,16 @@
           <p class="hint">Gratuite : crée un compte développeur GIPHY puis <a href="#" data-action="giphy-key">crée une clé ici</a> (type « API », copie la clé). Sans clé, chaque son reçoit un emoji choisi d'après son nom.</p>
           <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
           </div>
-          <h3>Aide</h3>
+          <h3>Mises à jour et diagnostic</h3>
           <div class="set-card">
             <div class="set-row"><span class="txt"><b>Mises à jour</b><small id="update-status">Version actuelle : …</small></span><button type="button" data-action="news">Quoi de neuf</button><button type="button" data-action="check-update">Rechercher</button></div>
             <div class="set-row"><span class="txt"><b>Diagnostic</b><small>Vérifie VB-Cable, le micro, Discord et les raccourcis, et te dit quoi régler.</small></span><button type="button" data-action="diagnose-settings">Lancer</button></div>
             <div class="set-row"><span class="txt"><b>Assistant de configuration</b><small>VB-Cable, réglages de Discord, test du micro.</small></span><button type="button" data-action="wizard">Revoir l'assistant</button></div>
           </div>
         </section>
+        <!-- Aide et liste des fonctions : remplies par app.js (HELP et FEATURES). -->
+        <section data-pane="help" class="help-pane" hidden></section>
+        <section data-pane="features" class="help-pane" hidden></section>
         </div>
       </div>
       <div class="actions">

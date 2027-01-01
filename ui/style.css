@@ -2894,3 +2894,48 @@ body.send-mode #btn-add-menu:hover { background: var(--panel-2); }
   .send-or { display: none; }
   .adjust { grid-template-columns: 1fr; }
 }
+
+/* ---------- Réglages : « Aide » et « Fonctions » ---------- */
+.set-nav-sep { border: 0; border-top: 1px solid var(--border); margin: 8px 6px; }
+.help-pane [hidden] { display: none !important; }
+.help-lead { margin: 14px 0 0; color: var(--muted); }
+.help-pane .set-card { gap: 0; padding: 2px 16px; }
+.help-pane .set-row { display: flex; padding: 11px 0; }
+.help-pane .set-row + .set-row, .help-q + .help-q { border-top: 1px solid var(--border); }
+.help-pane .set-row .txt small { font-size: 13px; line-height: 1.45; max-width: 62ch; }
+.help-pane .set-row button { min-width: 124px; justify-content: center; }
+.feat-filter { position: relative; display: block; }
+.feat-filter .ico { position: absolute; left: 12px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.feat-filter input { width: 100%; height: 40px; padding-left: 36px; }
+.help-q summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 6px;
+}
+.help-q summary::-webkit-details-marker { display: none; }
+.help-q summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translate(-2px, -2px);
+  transition: transform .15s;
+}
+.help-q[open] summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+.help-q summary:hover { color: var(--accent-ink, var(--accent)); }
+.help-q summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.help-a { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 0 0 14px; }
+.help-a p { margin: 0; max-width: 64ch; line-height: 1.5; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .help-q summary::after { transition: none; } }
+@media (max-width: 720px) {
+  .set-nav-sep { border-top: 0; border-left: 1px solid var(--border); margin: 6px 4px; align-self: stretch; }
+}

@@ -455,6 +455,39 @@ function fakeApp() {
       assert.strictEqual(await p.inputValue('#set-search'), '');
       assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Échap vide d’abord la recherche');
     }),
+    test('5 bis. réglages : l’aide et la liste des fonctions', async ({ p, calls }) => {
+      await p.click('#btn-settings');
+      // Aide : une question se déplie, son bouton mène au réglage.
+      await p.click('.set-nav [data-tab=help]');
+      assert.strictEqual(await p.isVisible('[name=monitor_device]'), false);
+      const q = p.locator('.help-q', { hasText: 'n’entendent plus ma voix' }).or(p.locator('.help-q', { hasText: "n'entendent plus ma voix" }));
+      assert.strictEqual(await q.locator('.help-a').isVisible(), false);
+      await q.locator('summary').click();
+      await q.locator('button').click();
+      assert.strictEqual(await p.isVisible('[name=mic_enabled]'), true, 'le réglage du micro est montré');
+      assert.match(await p.textContent('.set-nav .on'), /Micro/);
+      // Fonctions : tout est listé, le champ filtre, un bouton ouvre le bon endroit.
+      await p.click('.set-nav [data-tab=features]');
+      const rows = p.locator('[data-pane=features] .set-row');
+      assert.ok((await rows.count()) > 40, 'la liste des fonctions est là');
+      await p.fill('#feat-filter', 'surprise');
+      assert.strictEqual(await rows.locator('visible=true').count(), 1);
+      assert.strictEqual(await p.isVisible('[data-pane=features] h3:has-text("Téléphone")'), false);
+      await p.keyboard.press('Enter');
+      assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Entrée n’enregistre pas');
+      await p.fill('#feat-filter', 'zzz');
+      assert.strictEqual(await p.isVisible('[data-pane=features] .hint'), true);
+      await p.fill('#feat-filter', 'surprise');
+      await rows.locator('visible=true').locator('button').click();
+      assert.strictEqual(await p.isVisible('#dlg-settings'), false, 'les réglages se ferment');
+      assert.strictEqual(await p.isVisible('#dlg-surprise'), true, 'le mode Surprise s’ouvre');
+      assert.strictEqual((await calls('update_settings')).length, 0, 'rien n’est enregistré');
+      await p.keyboard.press('Escape');
+      // La recherche des réglages trouve aussi les fonctions.
+      await p.click('#btn-settings');
+      await p.fill('#set-search', 'programmes');
+      assert.match(await p.textContent('#set-results'), /Sons programmés.*Fonctions/);
+    }),
     test('6. emoji et couleur d’un onglet', async ({ p, config, shot }) => {
       await shot('onglets-avant');
       await p.click('.tab:has-text("Memes")', { button: 'right' });
