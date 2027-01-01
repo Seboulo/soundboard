@@ -7729,7 +7729,7 @@ listen("app-share", ({ payload }) => {
   render(await invoke("get_state"));
   share = await invoke("app_share_status").catch(() => share);
   renderSharePill();
-  if (await invoke("take_setup_resume").catch(() => false)) resumePrepare();
+  if ((await invoke("take_setup_resume").catch(() => false)) === true) resumePrepare();
   else if (!state.config.settings.setup_done) openWizard();
   newsAfterUpdate();
   migratePlayCounts();
