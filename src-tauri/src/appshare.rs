@@ -198,11 +198,14 @@ pub struct DuckParams {
     /// La baisse tient ce temps après la dernière syllabe : sans ça, la
     /// musique remonte entre deux mots (effet de pompe).
     pub hold_s: f32,
+    /// Niveau automatique : la musique arrive au même niveau dans Discord,
+    /// que l'appli partagée soit réglée fort ou tout bas (voir `Leveler`).
+    pub auto_level: bool,
 }
 
 impl Default for DuckParams {
     fn default() -> Self {
-        Self { on_voice: true, on_sound: false, depth_db: 12.0, attack_s: 0.1, release_s: 0.6, hold_s: HOLD_S }
+        Self { on_voice: true, on_sound: false, depth_db: 12.0, attack_s: 0.1, release_s: 0.6, hold_s: HOLD_S, auto_level: true }
     }
 }
 
@@ -216,6 +219,7 @@ pub struct Tuning {
     depth_db: AtomicU32,
     attack_ms: AtomicU32,
     release_ms: AtomicU32,
+    auto_level: AtomicBool,
 }
 
 impl Default for Tuning {
@@ -232,6 +236,7 @@ impl Tuning {
             depth_db: AtomicU32::new(0),
             attack_ms: AtomicU32::new(0),
             release_ms: AtomicU32::new(0),
+            auto_level: AtomicBool::new(true),
         };
         t.set(p);
         t
@@ -243,6 +248,7 @@ impl Tuning {
         self.depth_db.store(p.depth_db.clamp(0.0, 40.0).to_bits(), Ordering::Relaxed);
         self.attack_ms.store((p.attack_s * 1000.0).round().clamp(5.0, 2000.0) as u32, Ordering::Relaxed);
         self.release_ms.store((p.release_s * 1000.0).round().clamp(20.0, 5000.0) as u32, Ordering::Relaxed);
+        self.auto_level.store(p.auto_level, Ordering::Relaxed);
     }
 
     pub fn params(&self) -> DuckParams {
@@ -253,7 +259,160 @@ impl Tuning {
             attack_s: self.attack_ms.load(Ordering::Relaxed) as f32 / 1000.0,
             release_s: self.release_ms.load(Ordering::Relaxed) as f32 / 1000.0,
             hold_s: HOLD_S,
+            auto_level: self.auto_level(),
         }
+    }
+
+    pub fn auto_level(&self) -> bool {
+        self.auto_level.load(Ordering::Relaxed)
+    }
+}
+
+/// Niveau automatique de la voie « Musique ». Windows donne le son de
+/// l'appli tel qu'elle le sort : Spotify réglé bas pour ton casque arrivait
+/// tout bas dans Discord. Ici on suit le niveau des passages forts et on
+/// ramène la musique à `LEVEL_TARGET_DB`, sans toucher à ce que tu entends.
+///
+/// - un passage plus fort est suivi tout de suite (pas de coup de volume) ;
+/// - un passage plus calme ne fait remonter le volume qu'après `LEVEL_HOLD_S`,
+///   et lentement (`LEVEL_FALL_DB_S`) : un couplet calme reste plus calme ;
+/// - un silence (pause, entre deux titres) ne change rien.
+#[derive(Debug, Clone, Default)]
+pub struct Leveler {
+    /// Niveau des passages forts (dB), inconnu tant que rien n'a joué.
+    heard_db: Option<f32>,
+    /// Puissance moyenne sur ~0,3 s.
+    short_ms: f32,
+    hold: f32,
+    /// Correction appliquée en ce moment (dB).
+    gain_db: f32,
+}
+
+/// Niveau visé pour les passages forts : celui de Spotify réglé à fond.
+pub const LEVEL_TARGET_DB: f32 = -12.0;
+/// En dessous, c'est du silence : on ne mesure pas.
+const LEVEL_GATE_DB: f32 = -50.0;
+/// La correction reste entre ces deux bornes.
+const LEVEL_MIN_DB: f32 = -12.0;
+const LEVEL_MAX_DB: f32 = 30.0;
+const LEVEL_HOLD_S: f32 = 5.0;
+const LEVEL_RISE_DB_S: f32 = 40.0;
+const LEVEL_FALL_DB_S: f32 = 1.0;
+/// Le volume monte doucement et descend vite.
+const LEVEL_UP_DB_S: f32 = 12.0;
+const LEVEL_DOWN_DB_S: f32 = 120.0;
+
+impl Leveler {
+    /// `ms` : puissance moyenne (carré des échantillons) d'un bloc de `secs`
+    /// secondes. Renvoie le volume à atteindre à la fin du bloc suivant.
+    pub fn feed(&mut self, ms: f32, secs: f32, on: bool) -> f32 {
+        let db = |ms: f32| 10.0 * ms.max(1e-12).log10();
+        let block_db = db(ms);
+        if block_db > LEVEL_GATE_DB {
+            match self.heard_db {
+                None => {
+                    self.short_ms = ms;
+                    self.heard_db = Some(block_db);
+                    self.hold = LEVEL_HOLD_S;
+                }
+                Some(heard) => {
+                    self.short_ms += (ms - self.short_ms) * (1.0 - (-secs / 0.3).exp());
+                    let short_db = db(self.short_ms);
+                    let mut heard = heard;
+                    if block_db > heard + 6.0 {
+                        // Un passage d'un coup bien plus fort : suivi dans le bloc.
+                        heard = block_db - 3.0;
+                        self.hold = LEVEL_HOLD_S;
+                    } else if short_db > heard {
+                        heard = (heard + LEVEL_RISE_DB_S * secs).min(short_db);
+                        self.hold = LEVEL_HOLD_S;
+                    } else if short_db > heard - 2.0 {
+                        self.hold = LEVEL_HOLD_S;
+                    } else if self.hold > 0.0 {
+                        self.hold -= secs;
+                    } else {
+                        heard = (heard - LEVEL_FALL_DB_S * secs).max(short_db);
+                    }
+                    self.heard_db = Some(heard);
+                }
+            }
+        }
+        let want = match self.heard_db {
+            Some(heard) if on => (LEVEL_TARGET_DB - heard).clamp(LEVEL_MIN_DB, LEVEL_MAX_DB),
+            _ => 0.0,
+        };
+        if self.gain_db < want {
+            self.gain_db = (self.gain_db + LEVEL_UP_DB_S * secs).min(want);
+        } else {
+            self.gain_db = (self.gain_db - LEVEL_DOWN_DB_S * secs).max(want);
+        }
+        10f32.powf(self.gain_db / 20.0)
+    }
+
+    #[cfg(test)]
+    pub fn gain_db(&self) -> f32 {
+        self.gain_db
+    }
+}
+
+/// La voie « Musique » avec son niveau automatique : mesure par blocs de
+/// 10 ms, volume glissé d'un bloc à l'autre (aucun clic, aucun retard).
+pub struct Leveled<S> {
+    inner: S,
+    tuning: Arc<Tuning>,
+    /// Le volume appliqué, pour que la jauge montre ce qui part vraiment.
+    shown: Arc<AtomicU32>,
+    leveler: Leveler,
+    block: usize,
+    secs: f32,
+    n: usize,
+    sum: f32,
+    gain: f32,
+    step: f32,
+}
+
+impl<S: rodio::Source<Item = f32>> Leveled<S> {
+    pub fn new(inner: S, tuning: Arc<Tuning>, shown: Arc<AtomicU32>) -> Self {
+        let frames = (inner.sample_rate() as usize / 100).max(1);
+        let block = frames * inner.channels().max(1) as usize;
+        let secs = frames as f32 / inner.sample_rate().max(1) as f32;
+        shown.store(1f32.to_bits(), Ordering::Relaxed);
+        Self { inner, tuning, shown, leveler: Leveler::default(), block, secs, n: 0, sum: 0.0, gain: 1.0, step: 0.0 }
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> Iterator for Leveled<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let x = self.inner.next()?;
+        self.sum += x * x;
+        self.n += 1;
+        self.gain += self.step;
+        let y = x * self.gain;
+        if self.n >= self.block {
+            let target = self.leveler.feed(self.sum / self.n as f32, self.secs, self.tuning.auto_level());
+            self.step = (target - self.gain) / self.block as f32;
+            self.shown.store(target.to_bits(), Ordering::Relaxed);
+            self.n = 0;
+            self.sum = 0.0;
+        }
+        Some(y)
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> rodio::Source for Leveled<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        self.inner.total_duration()
     }
 }
 
@@ -793,6 +952,92 @@ mod tests {
         let after_first_word = &g[(0.1 / 0.005) as usize..];
         let worst = after_first_word.iter().fold(-99f32, |m, v| m.max(*v));
         assert!(worst < -11.9, "la musique ne remonte pas entre deux mots : {worst}");
+    }
+
+    /// Puissance d'une sinusoïde de niveau `db` (crête), pour les essais.
+    fn tone_ms(db: f32) -> f32 {
+        let a = 10f32.powf(db / 20.0);
+        a * a / 2.0
+    }
+
+    fn level(l: &mut Leveler, ms: f32, secs: f32, on: bool) -> f32 {
+        let mut g = 1.0;
+        for _ in 0..(secs * 100.0) as usize {
+            g = l.feed(ms, 0.01, on);
+        }
+        g
+    }
+
+    #[test]
+    fn quiet_music_is_brought_up_to_the_target_and_loud_music_is_left_alone() {
+        // Spotify réglé tout bas : −40 dB. Remonté vers −12 dB en quelques secondes.
+        let mut l = Leveler::default();
+        let quiet = tone_ms(-37.0); // puissance à −40 dB
+        level(&mut l, quiet, 4.0, true);
+        assert!((l.gain_db() - 28.0).abs() < 0.5, "{}", l.gain_db());
+        // Réglé à fond (passages forts à −12 dB) : rien à corriger.
+        let mut l = Leveler::default();
+        level(&mut l, tone_ms(-9.0), 4.0, true);
+        assert!(l.gain_db().abs() < 0.5, "{}", l.gain_db());
+        // Presque inaudible : la correction s'arrête à sa borne.
+        let mut l = Leveler::default();
+        level(&mut l, tone_ms(-44.0), 10.0, true);
+        assert!((l.gain_db() - LEVEL_MAX_DB).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_silence_or_a_calm_passage_does_not_pump_and_a_loud_one_is_followed_at_once() {
+        let mut l = Leveler::default();
+        let music = tone_ms(-27.0); // −30 dB
+        level(&mut l, music, 4.0, true);
+        let settled = l.gain_db();
+        assert!((settled - 18.0).abs() < 0.5, "{settled}");
+        // Pause de 30 s : rien ne bouge.
+        level(&mut l, 0.0, 30.0, true);
+        assert_eq!(l.gain_db(), settled);
+        // Couplet 10 dB plus calme pendant 4 s : tenu, pas remonté.
+        level(&mut l, tone_ms(-37.0), 4.0, true);
+        assert!((l.gain_db() - settled).abs() < 0.01, "{}", l.gain_db());
+        // Il dure : le volume remonte, mais lentement (1 dB par seconde).
+        level(&mut l, tone_ms(-37.0), 4.0, true);
+        assert!(l.gain_db() > settled + 1.0 && l.gain_db() < settled + 4.0, "{}", l.gain_db());
+        // Le refrain revient 20 dB plus fort : suivi en moins de 100 ms.
+        level(&mut l, tone_ms(-17.0), 0.1, true);
+        assert!(l.gain_db() < 12.0, "{}", l.gain_db());
+        level(&mut l, tone_ms(-17.0), 1.0, true);
+        assert!((l.gain_db() - 8.0).abs() < 0.5, "{}", l.gain_db());
+    }
+
+    #[test]
+    fn auto_level_off_leaves_the_sound_as_it_is_and_the_source_applies_it_without_a_click() {
+        use rodio::Source;
+        let mut l = Leveler::default();
+        assert_eq!(level(&mut l, tone_ms(-40.0), 5.0, false), 1.0);
+
+        // La vraie voie : une note à −40 dB, stéréo 48 kHz, ressort vers −12 dB.
+        let rate = 48_000u32;
+        let amp = 10f32.powf(-37.0 / 20.0);
+        let frames = rate as usize * 5;
+        let samples: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let x = amp * (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin();
+                [x, x]
+            })
+            .collect();
+        let source = rodio::buffer::SamplesBuffer::new(2, rate, samples.clone());
+        let tuning = Arc::new(Tuning::default());
+        let shown = Arc::new(AtomicU32::new(0));
+        let leveled = Leveled::new(source, tuning.clone(), shown.clone());
+        assert_eq!((leveled.channels(), leveled.sample_rate()), (2, rate));
+        let out: Vec<f32> = leveled.collect();
+        assert_eq!(out.len(), samples.len());
+        let rms = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).log10();
+        let end = rms(&out[out.len() - 9600..]);
+        assert!((end - LEVEL_TARGET_DB).abs() < 0.6, "{end}");
+        assert!((f32::from_bits(shown.load(Ordering::Relaxed)) - 10f32.powf(28.0 / 20.0)).abs() < 2.0);
+        // Le volume glisse : jamais de saut d'un échantillon à l'autre.
+        let worst = out.windows(2).zip(samples.windows(2)).map(|(o, i)| (o[1] - o[0]).abs() - 40.0 * (i[1] - i[0]).abs()).fold(f32::MIN, f32::max);
+        assert!(worst < 0.01, "{worst}");
     }
 
     #[test]

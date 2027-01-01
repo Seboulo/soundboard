@@ -47,11 +47,12 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       const fail = [];
       const tryDo = async (label, f) => { try { await f(); } catch (e) { fail.push(label); } };
       await tryDo('onglet Envoyer', () => p.click('#tab-send', {timeout: 2000}));
-      await tryDo('recherche', async () => { await p.fill('#dlg-clip [name=q]','chien',{timeout:2000}); await p.click('#dlg-clip [data-action="search"]',{timeout:2000}); });
+      await tryDo('recherche', async () => { await p.fill('.send-q [name=q]','chien',{timeout:2000}); await p.click('.send-q [data-action="search"]',{timeout:2000}); });
       await tryDo('historique', () => p.click('#dlg-clip [data-source="history"]', {timeout: 2000}));
       await p.waitForTimeout(300);
       await tryDo('clic historique', () => p.click('#dlg-clip [data-list="received"] button', {timeout: 2000}));
-      await tryDo('retour aux sons', () => p.click('button.tab:not(#tab-send)', {timeout: 2000}));
+      await tryDo('choisir autre chose', () => p.click('#dlg-clip [data-action="back"]', {timeout: 2000}));
+      await tryDo('retour aux sons', () => p.click('#dlg-clip [data-action="home"]', {timeout: 2000}));
       await p.waitForTimeout(300);
       const grid = await p.isVisible('#grid');
       if (!grid || fail.length || errs.length) bad++;
