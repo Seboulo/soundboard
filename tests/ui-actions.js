@@ -149,9 +149,15 @@ function fakeApp() {
   await new Promise((r) => server.listen(0, r));
   const browser = await chromium.launch();
   let bad = 0;
+  // Six pages à la fois : toutes ensemble, une machine lente n'arrive plus à les ouvrir à temps.
+  let free = 6;
+  const waiting = [];
+  const turn = () => (free > 0 ? free-- : new Promise((go) => waiting.push(go)));
+  const next = () => (waiting.length ? waiting.shift()() : free++);
   // Chaque essai a sa page : un échec n'entraîne pas les suivants.
   const test = async (name, run) => {
     if (ONLY && !name.includes(ONLY)) return;
+    await turn();
     const p = await browser.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: SHOTS ? 2 : 1 });
     p.setDefaultTimeout(4000);
     const errs = [];
@@ -178,6 +184,7 @@ function fakeApp() {
       if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'echec.png') }).catch(() => {});
     }
     await p.close();
+    next();
   };
   const pad = (id) => `#grid .pad[data-id="${id}"]`;
   // Les actions rangées dans les menus « Ajouter » (en haut) et « Plus » (en bas).
