@@ -1,6 +1,15 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, l'assistant t'aide à installer VB-Cable et à régler Discord.
 
+Nouveautés de la 4.1.0 :
+- Partager une appli : la musique arrive enfin à un bon niveau. « Niveau automatique » la remonte toute seule, même si Spotify est bas dans ton casque, et le curseur va maintenant jusqu'à 200 %.
+- Envoyer, plus simple : une page à part, une grande recherche, « À qui ? » en un clic, et un bouton qui dit à qui ça part (« Envoyer à tout le salon »).
+- Envoyer, plus rapide : colle une capture d'écran avec Ctrl+V, ou glisse une image, un GIF ou une vidéo sur la page.
+- Réglages > Aide : les réponses aux questions courantes, et quoi faire quand quelque chose ne marche pas.
+- Réglages > Fonctions : la liste de tout ce que l'appli sait faire, avec un bouton qui t'emmène au bon endroit.
+- Un clic sur le logo, en haut à gauche, ramène à tous tes sons.
+- Corrigé : le panneau « Partager une appli » passait sous la barre du bas dans une petite fenêtre.
+
 Nouveautés de la 4.0.0 :
 - Nouvelle interface : plus de barre à gauche. En haut, une seule barre cherche tes sons et aussi les actions (tape « lien », « micro », « stat »…), à côté de Envoyer, Ajouter et Réglages. Tes onglets sont juste dessous.
 - Barre du bas toujours visible : le son en cours et son temps restant, Tout arrêter, ton micro, et l'état de Discord (« Réparer » s'il n'entend rien). Le bouton « ⋯ » regroupe partager une appli, rejouer 30 s, son au hasard, Surprise, sons programmés, salon et statistiques.

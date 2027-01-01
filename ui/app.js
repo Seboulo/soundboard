@@ -2953,6 +2953,195 @@ function goToSetting({ el, control, tab }) {
   setTimeout(() => el.classList.remove("found"), 2000);
 }
 
+// ---------- Aide et liste des fonctions ----------
+// Deux rubriques des réglages : « Aide » répond aux questions courantes,
+// « Fonctions » liste tout ce que l'appli sait faire, avec un bouton qui y mène.
+
+/** Ferme les réglages (sans enregistrer, comme « Annuler ») puis ouvre l'endroit. */
+const leaveSettings = (run) => () => {
+  dlgSettings.close("go");
+  run();
+};
+/** Montre un réglage précis, ou à défaut sa rubrique. */
+const seeSetting = (tab, label) => () => {
+  const found = label && settingEntries().find((s) => s.tab === tab && s.label === label);
+  if (found) goToSetting(found);
+  else showSettingsTab(tab);
+};
+const OPEN = "Ouvrir";
+const SEE = "Voir le réglage";
+const FEATURES = [
+  ["Jouer des sons", [
+    ["Jouer un son", "Clique sa tuile, ou appuie sur son raccourci, même en plein jeu. Un deuxième clic l'arrête."],
+    ["Tout arrêter", "Le bouton « Tout arrêter » de la barre du bas, ou la touche choisie dans Raccourcis.", SEE, seeSetting("keys", "Tout arrêter")],
+    ["Écouter un son sans l'envoyer dans Discord", "Clic droit sur le son, puis « Écouter dans mon casque »."],
+    ["Volume dans Discord", "Le curseur de la barre du bas règle le volume de tous les sons chez tes potes, tout de suite."],
+    ["Volume d'un seul son", "Clic droit sur le son : le curseur change son volume, et tu l'entends en direct."],
+    ["Jouer en boucle, musique de fond", "Dans la fiche du son (clic droit, « Modifier… ») : « Jouer en boucle » et « Ne jamais être coupé par les autres sons »."],
+    ["Un son au hasard", "Bouton « ⋯ » de la barre du bas, ou un raccourci.", SEE, seeSetting("keys", "Son au hasard")],
+    ["Mode Surprise", "Des sons partent tout seuls de temps en temps, parmi ceux que tu choisis.", OPEN, leaveSettings(() => openSurprise())],
+    ["Sons programmés", "Un son part tout seul à l'heure que tu choisis.", OPEN, leaveSettings(() => openSchedule())],
+    ["Rejouer les 30 dernières secondes", "Fait un son de ce qui vient de se dire : ta voix, tes sons et tes potes. Bouton « ⋯ » du bas ou raccourci.", SEE, seeSetting("sound", "Garder les 30 dernières secondes")],
+    ["Son d'arrivée", "Un son joué quand tu arrives dans un salon Discord : clic droit sur le son, « Jouer en arrivant dans Discord ».", SEE, seeSetting("sound", "Son d'arrivée")],
+  ]],
+  ["Ajouter des sons", [
+    ["Des fichiers", "« Ajouter » en haut, ou glisse des MP3, WAV, OGG… dans la fenêtre.", OPEN, leaveSettings(() => addFiles("pick_sounds"))],
+    ["Depuis un lien", "YouTube, TikTok, Instagram, X ou Spotify : copie le lien puis Ctrl+V dans la fenêtre, ou « Ajouter », « Un lien ».", OPEN, leaveSettings(() => addMenuItems()[1].click())],
+    ["Chercher en ligne", "Des milliers de sons prêts à jouer, à écouter avant de les ajouter.", OPEN, leaveSettings(() => $("#btn-online").click())],
+    ["Enregistrer avec le micro", "Ta voix, une minute au plus, à découper ensuite.", OPEN, leaveSettings(() => $("#btn-record").click())],
+    ["Texte lu à voix haute", "Tape une phrase : une voix de Windows la lit, tout de suite ou gardée en son.", OPEN, leaveSettings(() => $("#btn-tts").click())],
+    ["Importer un pack", "Un fichier .zip de sons donné par un pote.", OPEN, leaveSettings(() => $("#btn-import").click())],
+    ["Suivre le pack d'un pote", "Colle son lien : ses nouveaux sons arrivent tout seuls dans un onglet à son nom.", OPEN, leaveSettings(() => $("#btn-follow").click())],
+    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+  ]],
+  ["Ranger et retrouver", [
+    ["Chercher", "Tape n'importe où dans la fenêtre. Entrée joue le premier son trouvé. La barre trouve aussi les actions (« lien », « micro », « stat »…)."],
+    ["Onglets", "« + Onglet » crée un onglet. Glisse un son dessus pour l'y ranger. Clic droit sur un onglet pour son nom, son emoji et sa couleur.", "Nouvel onglet", leaveSettings(() => openTabDialog("new"))],
+    ["Favoris, Récents, Les plus joués, Avec raccourci", "Les premiers onglets, toujours là. L'étoile d'un son le met dans les favoris."],
+    ["Grille ou liste, tri, taille des tuiles", "À droite des onglets. La taille des tuiles est dans le « ⋯ » juste à côté."],
+    ["Plusieurs sons d'un coup", "Ctrl + clic sur les sons, puis favori, couleur, volume, onglet, export ou suppression en une fois.", "Sélectionner", leaveSettings(() => $("#btn-select").click())],
+    ["Changer l'ordre", "Glisse une tuile sur une autre (avec le tri « Mon ordre »)."],
+    ["Statistiques et tri", "Tes sons les plus joués, et ceux jamais joués à supprimer d'un coup.", OPEN, leaveSettings(() => openStats())],
+    ["Annuler une suppression", "Juste après avoir supprimé, le message en bas propose « Annuler »."],
+  ]],
+  ["Modifier un son", [
+    ["La fiche du son", "Clic droit, « Modifier… » : nom, emoji, image, couleur, onglet, raccourci, volume et effets. « Enregistrer » garde, « Annuler » oublie."],
+    ["Découper", "Dans la fiche : glisse les deux poignées pour couper le début et la fin, ou enlève un passage au milieu."],
+    ["Donner un raccourci", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche. Le pavé numérique évite les conflits avec les jeux."],
+  ]],
+  ["Ta voix et ton micro", [
+    ["Couper mon micro", "Le bouton « Micro » de la barre du bas, ou un raccourci. Tes sons passent toujours.", SEE, seeSetting("keys", "Couper / rallumer mon micro")],
+    ["Réduction des bruits", "Enlève le clavier, la souris et le ventilateur de ta voix.", SEE, seeSetting("mic", "Réduction des bruits")],
+    ["Tester et calibrer ma voix", "L'appli écoute ta voix et règle le micro toute seule.", SEE, seeSetting("mic", "Tester et calibrer ma voix")],
+    ["Effet sur ta voix", "Robot, aiguë, grave ou écho.", SEE, seeSetting("mic", "Effet sur ta voix")],
+    ["Mot magique", "Dis un mot au micro et son son part tout seul.", SEE, seeSetting("mic", "🪄 Lancer un son en disant son mot magique")],
+    ["Bip de censure", "Tant que la touche est tenue, ta voix est remplacée par un bip.", SEE, seeSetting("keys", "Bip de censure")],
+  ]],
+  ["Discord", [
+    ["Vérifier que Discord t'entend", "En bas à droite : « Discord prêt », ou « Discord n'entend rien » avec le bouton « Réparer »."],
+    ["Diagnostic", "Vérifie VB-Cable, le micro, Discord et les raccourcis, et dit quoi régler.", "Lancer", () => openDiagnostics()],
+    ["Assistant de configuration", "Installe VB-Cable et règle Discord pas à pas.", OPEN, () => $('[data-action="wizard"]', dlgSettings).click()],
+    ["Écouter comme Discord", "Tu entends dans ton casque ce que tes potes reçoivent.", SEE, seeSetting("sound", "🎧 Écouter comme Discord")],
+    ["Partager une appli", "Le son de Spotify ou d'un jeu part dans le salon Discord, avec son volume et son niveau automatique. Bouton « ⋯ » de la barre du bas.", OPEN, leaveSettings(() => $("#share-pill").click())],
+    ["Laisser les touches au jeu", "Dans un jeu en plein écran, tes raccourcis ne lancent plus de son et la touche sert au jeu.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
+  ]],
+  ["Avec tes potes", [
+    ["Salon entre potes", "Le même code pour tout le monde. « Copier l'invitation » donne un message à coller dans Discord.", SEE, seeSetting("friends")],
+    ["Jouer un son chez un pote", "Le bouton du salon, dans la barre du bas, choisit chez qui tes sons sont joués."],
+    ["Envoyer un extrait", "Un GIF, une image ou une vidéo sur l'écran de tes potes. Tu peux coller une capture d'écran (Ctrl+V) ou glisser un fichier.", OPEN, leaveSettings(() => openClipDialog())],
+    ["Donner un son à un pote", "Clic droit sur le son, « Partager à un pote… » : il l'ajoute en un clic."],
+    ["Exporter un pack", "Les sons de l'onglet dans un .zip : « ⋯ » à droite des onglets, « Exporter »."],
+    ["Partager un onglet par lien", "Tes potes reçoivent tes nouveaux sons tout seuls. Ouvre l'onglet, puis « ⋯ » à droite des onglets.", SEE, seeSetting("friends", "Onglets que je partage")],
+    ["Volume de chaque pote", "Règle à quel point tu entends les sons de chacun.", SEE, seeSetting("friends", "Volume de chaque pote")],
+    ["Baisser les sons quand un pote parle", "Tes sons se font discrets le temps qu'il parle.", SEE, seeSetting("sound", "Baisser les sons quand un pote parle")],
+    ["Ne pas déranger", "Les sons et les extraits des potes attendent. Bouton « ⋯ » de la barre du bas."],
+  ]],
+  ["Téléphone", [
+    ["Jouer les sons depuis mon téléphone", "Scanne le QR code, sur le même Wi-Fi. Une appli Android garde aussi tes sons dans le téléphone.", SEE, seeSetting("remote", "Jouer les sons depuis mon téléphone")],
+  ]],
+  ["L'appli", [
+    ["Thème Nuit, Jour ou comme Windows", "Et la taille de l'interface (Ctrl + et Ctrl -).", SEE, seeSetting("general", "Thème")],
+    ["Démarrer avec Windows, rester près de l'horloge", "Les raccourcis marchent fenêtre fermée. Clic droit sur l'icône près de l'horloge pour quitter vraiment.", SEE, seeSetting("general", "Lancer au démarrage de Windows")],
+    ["Sauvegarder et restaurer", "Tous tes sons et réglages dans un seul fichier, pour changer de PC.", SEE, seeSetting("general", "Sauvegarder toute ma soundboard")],
+    ["Mises à jour", "Un bandeau apparaît quand une version sort. « Quoi de neuf » montre ce qui a changé.", "Quoi de neuf", () => showNews(state.version, false)],
+    ["Raccourcis de la fenêtre", "Ctrl+F, Ctrl+O, F2, flèches… la liste complète.", SEE, seeSetting("keys", "Chercher un son")],
+  ]],
+];
+const HELP = [
+  ["Pour commencer", [
+    ["Comment ajouter un son ?", "Clique « Ajouter » en haut et choisis des fichiers, un lien ou la recherche en ligne. Tu peux aussi glisser des fichiers dans la fenêtre, ou copier un lien YouTube et faire Ctrl+V.", "Chercher un son en ligne", leaveSettings(() => $("#btn-online").click())],
+    ["Comment lancer un son avec une touche ?", "Clic droit sur le son, « Choisir un raccourci », puis appuie sur la touche voulue. Elle marche même quand un jeu est devant. Le pavé numérique évite de gêner tes jeux."],
+    ["Comment ranger mes sons ?", "Crée un onglet avec « + Onglet », puis glisse tes sons dessus. Pour en ranger plusieurs, Ctrl + clic sur chacun puis « Ranger dans »."],
+    ["Comment jouer des sons avec mes potes ?", "Dans Réglages, Potes, donnez-vous le même code de salon. « Copier l'invitation » prépare un message à leur envoyer.", "Voir le salon", seeSetting("friends")],
+    ["Où sont passés les boutons de l'ancienne version ?", "Ajouter, Envoyer et Réglages sont en haut. Le micro, le volume, « Tout arrêter » et l'état de Discord sont dans la barre du bas. Le reste est dans son « ⋯ ». La liste complète est dans « Fonctions ».", "Voir les fonctions", () => showSettingsTab("features")],
+  ]],
+  ["En cas de souci", [
+    ["Mes potes n'entendent pas mes sons", "Regarde en bas à droite. Si c'est écrit « Discord n'entend rien », clique « Réparer ». Dans Discord, le micro doit être « CABLE Output ». Le diagnostic vérifie tout et dit quoi régler.", "Lancer le diagnostic", () => openDiagnostics()],
+    ["Mes potes n'entendent plus ma voix", "Vérifie que le bouton « Micro » de la barre du bas n'est pas coupé, et que « Envoyer ma voix dans Discord avec les sons » est coché.", SEE, seeSetting("mic", "Envoyer ma voix dans Discord avec les sons")],
+    ["Un raccourci ne marche pas dans un jeu", "Si le jeu tourne en administrateur, l'appli te propose de se relancer en administrateur : accepte. Regarde aussi si « Dans un jeu, laisser les touches au jeu » est coché.", SEE, seeSetting("keys", "Dans un jeu, laisser les touches au jeu")],
+    ["Mes sons sont trop forts ou trop faibles", "Pour tous les sons : le curseur « Volume dans Discord » en bas. Pour un seul : clic droit dessus. « Égaliser le volume des sons » met tous les sons au même niveau.", SEE, seeSetting("sound", "Égaliser le volume des sons")],
+    ["La musique que je partage est trop faible", "Pendant le partage, clique sur sa pastille en bas : « Niveau automatique » la remonte toute seule, et le curseur va jusqu'à 200 %."],
+    ["Un lien ne s'ajoute pas", "La vidéo est peut-être privée, retirée, ou dure plus de 20 minutes. Réessaie une fois : l'outil de téléchargement se met à jour tout seul."],
+    ["La mise à jour ne s'installe pas", "Quitte vraiment l'appli (clic droit sur son icône près de l'horloge, « Quitter »), puis relance-la et refais « Mettre à jour »."],
+    ["Je veux tout vérifier d'un coup", "Le diagnostic contrôle VB-Cable, le micro, Discord et les raccourcis. Son bouton « Copier le rapport » donne un texte à envoyer pour demander de l'aide.", "Lancer le diagnostic", () => openDiagnostics()],
+  ]],
+];
+function renderHelpPanes() {
+  const row = ([name, how, label, run]) => {
+    const r = el("div", { className: "set-row" }, el("span", { className: "txt" }, el("b", {}, name), el("small", {}, how)));
+    if (run) {
+      const b = el("button", { type: "button" }, label);
+      b.addEventListener("click", run);
+      r.append(b);
+    }
+    return r;
+  };
+  // Fonctions : un champ pour filtrer, puis une carte par thème.
+  const filter = el("input", { type: "search", id: "feat-filter", placeholder: "Chercher une fonction", autocomplete: "off" });
+  filter.setAttribute("aria-label", "Chercher une fonction");
+  const none = el("p", { className: "hint", hidden: true }, "Aucune fonction ne correspond. Essaie un autre mot.");
+  const groups = FEATURES.map(([title, items]) => {
+    const rows = items.map((it) => ({ node: row(it), text: fold(it[0] + " " + it[1]) }));
+    const head = el("h3", {}, title);
+    const card = el("div", { className: "set-card" }, ...rows.map((r) => r.node));
+    return { head, card, rows };
+  });
+  filter.addEventListener("input", () => {
+    const words = fold(filter.value.trim()).split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const g of groups) {
+      let any = false;
+      for (const r of g.rows) {
+        r.node.hidden = !words.every((w) => r.text.includes(w));
+        any ||= !r.node.hidden;
+      }
+      g.head.hidden = g.card.hidden = !any;
+      shown += any;
+    }
+    none.hidden = shown > 0;
+  });
+  // Entrée ne doit pas enregistrer les réglages ; Échap vide d'abord le champ.
+  filter.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && !(e.key === "Escape" && filter.value)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      filter.value = "";
+      filter.dispatchEvent(new Event("input"));
+    }
+  });
+  // Rouverts, les réglages montrent de nouveau toute la liste.
+  dlgSettings.addEventListener("close", () => {
+    if (!filter.value) return;
+    filter.value = "";
+    filter.dispatchEvent(new Event("input"));
+  });
+  const count = FEATURES.reduce((n, [, items]) => n + items.length, 0);
+  $('[data-pane="features"]', dlgSettings).replaceChildren(
+    el("p", { className: "help-lead" }, `Tout ce que la soundboard sait faire, en ${count} lignes. Un bouton t'emmène au bon endroit.`),
+    el("label", { className: "feat-filter" }, svgIcon("search"), filter),
+    none,
+    ...groups.flatMap((g) => [g.head, g.card]),
+  );
+  // Aide : des questions qui se déplient.
+  $('[data-pane="help"]', dlgSettings).replaceChildren(
+    el("p", { className: "help-lead" }, "Clique une question pour voir la réponse."),
+    ...HELP.flatMap(([title, items]) => [
+      el("h3", {}, title),
+      el("div", { className: "set-card help-card" }, ...items.map(([q, a, label, run]) => {
+        const answer = el("div", { className: "help-a" }, el("p", {}, a));
+        if (run) {
+          const b = el("button", { type: "button" }, label);
+          b.addEventListener("click", run);
+          answer.append(b);
+        }
+        return el("details", { className: "help-q" }, el("summary", {}, q), answer);
+      })),
+    ]),
+  );
+}
+renderHelpPanes();
+
 setSearch.addEventListener("input", renderSettingSearch);
 setSearch.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
@@ -4268,6 +4457,13 @@ document.addEventListener("keydown", (e) => {
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     call("stop_all");
+  } else if (e.key === "Escape" && !e.ctrlKey && !e.shiftKey && sendOpen && !selecting && !selection.size) {
+    // Dans « Envoyer », Échap ramène aux sons (un premier Échap vide d'abord le champ où on tape).
+    if (e.target.closest?.("input, textarea")?.value || e.target.closest?.("select, [contenteditable]")) return;
+    e.preventDefault();
+    closeSendView();
+    renderTabs();
+    renderGrid();
   }
 });
 // Taper une lettre n'importe où lance la recherche, sans cliquer dedans.
@@ -4333,6 +4529,8 @@ $("#btn-import").addEventListener("click", () => importPack());
 const tabMoreBtn = $("#btn-more");
 const tabMoreMenu = $("#more-menu");
 function setTabMoreMenu(open) {
+  // Le partage par lien concerne un onglet à toi : pas « Tous », « Favoris », « Récents »…
+  $("#btn-publish").hidden = !tabCategory();
   tabMoreMenu.hidden = !open;
   tabMoreBtn.setAttribute("aria-expanded", String(open));
   tabMoreBtn.classList.toggle("on", open);
@@ -4720,6 +4918,13 @@ listen("youtube-status", ({ payload }) => (importJobs.size ? importShow(payload)
 
 // Ctrl+V d'un lien n'importe où dans la fenêtre (hors champ de texte).
 document.addEventListener("paste", (e) => {
+  // Une image collée (capture d'écran) part vers « Envoyer », même depuis un champ de texte.
+  // Word et Excel joignent une image au texte copié : là, c'est le texte qu'on veut coller.
+  const image = !e.clipboardData?.getData("text/plain") && [...(e.clipboardData?.files ?? [])].find((f) => PASTED_IMAGE[f.type]);
+  if (image && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    return pasteClipImage(image);
+  }
   if (e.target.closest?.("input, textarea") || document.querySelector("dialog[open]")) return;
   const text = e.clipboardData?.getData("text")?.trim() ?? "";
   const code = invitedCode(text);
@@ -4964,7 +5169,10 @@ $('[data-action="dismiss"]', banner).addEventListener("click", () => (banner.hid
 // ---------- Fichiers glissés depuis l'Explorateur ----------
 
 const overlay = $("#drop-overlay");
-listen("tauri://drag-enter", () => (overlay.hidden = false));
+listen("tauri://drag-enter", () => {
+  $("p", overlay).textContent = sendOpen ? "Lâche l'image ou la vidéo pour l'envoyer" : "Lâche tes fichiers pour les ajouter";
+  overlay.hidden = false;
+});
 listen("tauri://drag-leave", () => (overlay.hidden = true));
 listen("tauri://drag-drop", async (event) => {
   overlay.hidden = true;
@@ -4979,6 +5187,14 @@ listen("tauri://drag-drop", async (event) => {
     else toast("Ce .zip n'est ni un pack de sons ni une sauvegarde de la soundboard", true);
   }
   if (paths.length === 0) return;
+  // Sur la page « Envoyer », le fichier glissé devient l'extrait. Ailleurs,
+  // une image seule y mène aussi : elle ne peut pas être un son.
+  if (sendOpen) {
+    const media = paths.find((p) => CLIP_FILE_RE.test(p));
+    if (!media) return toast("Ici, glisse une image, un GIF ou une vidéo (MP4, WebM)", true);
+    return dropClipFile(media);
+  }
+  if (paths.every((p) => IMAGE_FILE_RE.test(p)) && !document.querySelector("dialog[open]")) return dropClipFile(paths[0]);
   addFiles("add_sounds", { paths });
 });
 
@@ -5794,7 +6010,7 @@ const clipImg = $("img.clip-preview", dlgClip);
 const clipVideo = $("video.clip-preview", dlgClip);
 const clipGifs = $(".clip-gif-strip", dlgClip);
 const clipVideos = $(".clip-videos", dlgClip);
-const searchBtn = $('[data-action="search"]', dlgClip);
+const searchBtn = $('.send-q [data-action="search"]');
 const sendBtn = $('[data-action="send"]', dlgClip);
 const sendStatus = $(".send-status", dlgClip);
 let clipMedia = null;
@@ -5829,33 +6045,31 @@ function clipUi() {
   listenBtn.hidden = clipMedia?.kind === "video";
   $("[data-listen-hint]", dlgClip).textContent =
     clipMedia?.kind === "video" ? "Volume du son chez ton pote. ▶ sous la vidéo : tu l'entends dans ton casque, comme lui." : "Tu l'entends dans ton casque, comme ton pote l'entendra.";
-  // Étapes : celle en cours, celles déjà faites.
-  const done = { pick: !!clipMedia, adjust: !!clipMedia && sendStep === "adjust", send: false };
-  dlgClip.querySelectorAll(".send-steps li").forEach((li) => {
-    const k = li.dataset.goto;
-    li.classList.toggle("on", k === sendStep || (k === "send" && !!clipMedia && sendStep === "adjust"));
-    li.classList.toggle("done", done[k] && k !== sendStep);
-    $("button", li).disabled = k === "adjust" && !clipMedia;
-  });
 }
 function setSendStep(step) {
   if (step === "send") step = clipMedia ? "adjust" : "pick";
   if (step === "adjust" && !clipMedia) step = "pick";
   sendStep = step;
   dlgClip.querySelectorAll(".send-step").forEach((el) => (el.hidden = el.dataset.step !== step));
-  $("#send-step-label").textContent = `Étape ${step === "pick" ? 1 : 2} sur 3`;
+  dlgClip.dataset.now = step;
+  $("#send-title").textContent = step === "pick" ? "Qu'est-ce que tu envoies ?" : "Vérifie, puis envoie";
+  $("#send-lead").textContent =
+    step === "pick"
+      ? "Un GIF, une image ou une vidéo s'affiche sur l'écran de tes potes, avec le son."
+      : clipMedia?.kind === "video"
+        ? "Choisis le passage, ajoute un texte si tu veux, puis envoie."
+        : "Ajoute un texte ou un son si tu veux, puis envoie.";
   if (step === "pick") {
     stopClipListen();
     clipVideo.pause();
   }
   clipUi();
 }
-dlgClip.querySelectorAll(".send-steps li").forEach((li) =>
-  $("button", li).addEventListener("click", () => {
-    setSendStep(li.dataset.goto);
-    if (li.dataset.goto === "send") formClip.to.focus();
-  }),
-);
+$('[data-action="home"]', dlgClip).addEventListener("click", () => {
+  closeSendView();
+  renderTabs();
+  renderGrid();
+});
 $('[data-action="back"]', dlgClip).addEventListener("click", () => {
   setSendStep("pick");
   formClip.q.focus();
@@ -5895,6 +6109,33 @@ function fillSendTargets(to) {
     ...room.members.map((m) => new Option(m.name, m.id)),
   );
   formClip.to.value = [...formClip.to.options].some((o) => o.value === keep) ? keep : "";
+  renderSendChips();
+}
+// « À qui ? » : un bouton par choix, plus lisible qu'une liste déroulante.
+function sendToLabel(v = formClip.to.value) {
+  if (v === "*moi") return "au salon et à moi";
+  const name = room.members.find((m) => m.id === v)?.name;
+  return name ? `à ${name}` : "à tout le salon";
+}
+function renderSendChips() {
+  const now = formClip.to.value;
+  const chip = (value, text, title) => {
+    const b = el("button", { type: "button", className: "send-chip" + (value === now ? " on" : ""), title }, text);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(value === now));
+    b.addEventListener("click", () => {
+      formClip.to.value = value;
+      renderSendChips();
+    });
+    return b;
+  };
+  const n = room.members.length;
+  $(".send-chips", dlgClip).replaceChildren(
+    chip("", `Tout le salon${n ? ` · ${n}` : ""}`, n ? "Chacun le voit et l'entend chez soi" : "Aucun pote en ligne pour l'instant"),
+    ...room.members.map((m) => chip(m.id, m.name, `Seulement ${m.name} : le son passe aussi dans Discord par son micro`)),
+    chip("*moi", "Le salon et moi", "Tu le vois aussi chez toi : pratique pour vérifier que ça marche"),
+  );
+  if (!sendBtn.classList.contains("busy")) sendBtn.textContent = `Envoyer ${sendToLabel()}`;
 }
 function fillSendSounds() {
   const keep = formClip.sound.value;
@@ -5923,6 +6164,9 @@ function openClipDialog(to) {
   window.scrollTo({ top: 0 });
   renderClipRecents();
   renderClipFavs();
+  // Les résultats gardés ont été dessinés au lancement, avant que les réglages
+  // soient là (la note « ajoute ta clé GIPHY » restait affichée à tort).
+  if (vSearch.q) { renderGifs(); renderVideos(); }
   if (sendStep === "pick" && state.config.settings.room_code) formClip.q.focus();
 }
 // Retour aux sons : on garde l'extrait en cours pour y revenir.
@@ -5935,7 +6179,21 @@ function closeSendView() {
   $("#tab-send").classList.remove("active");
   dlgClip.hidden = true;
 }
-$("#tab-send").addEventListener("click", () => openClipDialog());
+// Le bouton « Envoyer » ouvre l'écran, et le referme si on y est déjà.
+$("#tab-send").addEventListener("click", () => {
+  if (!sendOpen) return openClipDialog();
+  closeSendView();
+  renderTabs();
+  renderGrid();
+});
+// Le logo ramène à l'accueil : tous les sons, recherche vidée, en haut de la liste.
+function goHome() {
+  $("#search").value = "";
+  clearSelection();
+  openTab(null);
+  $("#btn-home").blur();
+}
+$("#btn-home").addEventListener("click", goHome);
 $("#btn-new-tab").addEventListener("click", () => openTabDialog("new"));
 $('[data-action="room-settings"]', dlgClip).addEventListener("click", () => openSettings().then(() => showSettingsTab("friends")));
 formClip.addEventListener("submit", (e) => e.preventDefault());
@@ -6035,8 +6293,8 @@ function clipCard(r, caption, quick = false) {
   if (quick) {
     const go = document.createElement("button");
     go.type = "button";
-    go.className = "clip-go primary";
-    go.textContent = "Envoyer";
+    go.className = "clip-go";
+    go.append(svgIcon("send"), "Envoyer");
     go.title = "L'envoyer tout de suite, tel quel, à la personne choisie en bas";
     go.addEventListener("click", () => {
       const video = r.kind === "video";
@@ -6099,6 +6357,43 @@ $('[data-action="preview"]', dlgClip).addEventListener("click", () => {
   }).catch((err) => toast(String(err), true));
 });
 $("#btn-clip").addEventListener("click", () => openClipDialog());
+// Image collée : rangée par l'appli, puis prête à envoyer. Une grosse capture
+// (plus de 2 Mo) est passée en JPEG pour partir vite chez les potes.
+const PASTED_IMAGE = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+async function pasteClipImage(file) {
+  openClipDialog();
+  if (!state.config.settings.room_code) return;
+  setSendStatus("Image collée : préparation…", "busy");
+  try {
+    let blob = file;
+    let ext = PASTED_IMAGE[file.type];
+    if (blob.size > 2 * 1024 * 1024 && ext !== "gif") {
+      const bitmap = await createImageBitmap(blob);
+      const canvas = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height });
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+      ext = "jpg";
+    }
+    const data = Array.from(new Uint8Array(await blob.arrayBuffer()));
+    const picked = await invoke("clip_from_paste", { data, ext });
+    formClip.title.value = "";
+    showClipMedia(picked);
+  } catch (err) {
+    setSendStatus(`✗ ${err}`, "err");
+  }
+}
+// Fichier glissé : une image, un GIF ou une vidéo devient l'extrait à envoyer.
+const CLIP_FILE_RE = /\.(png|jpe?g|gif|webp|mp4|webm)$/i;
+const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp)$/i;
+async function dropClipFile(path) {
+  openClipDialog();
+  if (!state.config.settings.room_code) return;
+  const picked = await call("clip_from_file", { path });
+  if (picked) {
+    formClip.title.value = "";
+    showClipMedia(picked);
+  }
+}
 $('[data-action="pick"]', dlgClip).addEventListener("click", async () => {
   const picked = await call("pick_clip_media");
   if (picked) {
@@ -6379,7 +6674,9 @@ async function runSendSearch() {
 try {
   const saved = JSON.parse(localStorage.getItem(VSEARCH_KEY) || "null");
   if (saved?.q && Array.isArray(saved.results)) {
-    vSearch = { q: saved.q, results: saved.results, gifs: Array.isArray(saved.gifs) ? saved.gifs : [] };
+    // Une recherche gardée abîmée ne doit rien casser : on ne reprend que ce qui ressemble à un résultat.
+    const ok = (list, key) => (Array.isArray(list) ? list.filter((r) => r && typeof r === "object" && typeof r[key] === "string") : []);
+    vSearch = { q: String(saved.q), results: ok(saved.results, "url"), gifs: ok(saved.gifs, "anim") };
     formClip.q.value = saved.q;
   }
 } catch {}
@@ -6588,7 +6885,7 @@ function tlDraw() {
 }
 function trimUi() {
   const a = trimA(), b = trimB();
-  $("[data-trim-label]", dlgClip).textContent = `${fmtS(a)} → ${fmtS(b)} · ${(b - a).toFixed(1).replace(".", ",")} s`;
+  $("[data-trim-label]", dlgClip).textContent = `de ${fmtS(a)} à ${fmtS(b)} (${(b - a).toFixed(1).replace(".", ",")} s)`;
   dlgClip.querySelectorAll("[data-zoom]").forEach((x) => x.classList.toggle("active", x.dataset.zoom === tl.zoom));
   dlgClip.querySelectorAll("[data-len]").forEach((x) => x.classList.toggle("active", Math.abs(b - a - Number(x.dataset.len)) < 0.05));
   tlDraw();
@@ -6936,8 +7233,8 @@ async function sendClip(clip) {
   if (sendBtn.classList.contains("busy")) return;
   if (!state.config.settings.room_code) return toast("Rejoins d'abord un salon avec tes potes : Réglages → Potes", true);
   if (!room.members.length && formClip.to.value !== "*moi") {
-    setSendStatus("Aucun pote en ligne : choisis « Tout le salon et moi » pour tester seul", "err");
-    return formClip.to.focus();
+    setSendStatus("Aucun pote en ligne : choisis « Le salon et moi » pour tester seul", "err");
+    return $(".send-chip:last-child", dlgClip)?.focus();
   }
   const to = formClip.to.value || null;
   const who = to === "*moi" ? "au salon et à toi" : (room.members.find((m) => m.id === to)?.name ? `à ${room.members.find((m) => m.id === to).name}` : "au salon");
@@ -6956,7 +7253,7 @@ async function sendClip(clip) {
     if (!sendOpen) toast(String(err), true);
   } finally {
     sendBtn.classList.remove("busy");
-    sendBtn.textContent = "Envoyer";
+    sendBtn.textContent = `Envoyer ${sendToLabel()}`;
     clipUi();
   }
 }
@@ -7171,7 +7468,11 @@ function placeSharePop() {
   sharePop.style.left = "auto";
   sharePop.style.right = "16px";
   sharePop.style.bottom = `${Math.max(8, Math.round(innerHeight - dock.top + 8))}px`;
+  // Petite fenêtre : la liste défile plutôt que de passer sous la barre.
+  sharePop.style.maxHeight = `${Math.max(160, Math.round(dock.top - 16))}px`;
 }
+// La barre du bas passe sur deux lignes quand le partage démarre : le panneau suit.
+new ResizeObserver(() => sharePop.hidden || placeSharePop()).observe($("#dock"));
 
 function shareDuckText() {
   const s = state.config.settings;
@@ -7192,7 +7493,7 @@ function renderSharePop() {
       el("h3", {}, live ? `En direct dans Discord : ${share.app}` : share.message || `En attente de ${share.app}`));
     const vol = Math.round((s.app_share_volume ?? 0.6) * 100);
     const out = el("span", { className: "share-val" }, `${vol} %`);
-    const range = el("input", { type: "range", id: "share-volume", min: 0, max: 100, value: vol });
+    const range = el("input", { type: "range", id: "share-volume", min: 0, max: 200, step: 5, value: vol });
     range.addEventListener("input", () => {
       out.textContent = `${range.value} %`;
       clearTimeout(shareTuneTimer);
@@ -7212,6 +7513,7 @@ function renderSharePop() {
     stop.addEventListener("click", stopShare);
     sharePop.replaceChildren(head, volRow,
       el("div", { className: "share-meter-row" }, el("span", {}, "Niveau envoyé"), meter),
+      check("share-auto-level", s.app_share_auto_level ?? true, "Niveau automatique", "La musique arrive au bon niveau, même si l'appli est réglée bas dans ton casque", "auto_level"),
       check("share-duck-voice", s.app_share_duck_voice ?? true, "Baisser quand je parle", shareDuckText(), "duck_voice"),
       check("share-duck-sound", s.app_share_duck_sound, "Baisser aussi pendant un son", "", "duck_sound"),
       hint, stop);

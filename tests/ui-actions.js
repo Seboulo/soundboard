@@ -73,7 +73,7 @@ function fakeApp() {
     set_cable_48k: () => { app.cable44 = false; return null; },
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
-    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
+    pending_gifts: () => [], clip_dnd: () => false, clip_recents: () => [], clip_from_paste: ({ ext, data }) => ({ path: '/e/colle.' + ext, kind: 'image', size: data.length, title: '', has_audio: false, cut: false }), clip_from_file: ({ path }) => ({ path, kind: 'image', size: 10, title: '', has_audio: false, cut: false }), check_update: () => (app.updateReady ? { version: '4.0.0', url: 'https://example.invalid' } : null), install_update: () => new Promise((r) => { app.finishUpdate = r; }), zip_kind: () => null,
     edit_sounds: ({ patches }) => {
       for (const { id, ...p } of patches) {
         const s = app.find(id);
@@ -149,9 +149,15 @@ function fakeApp() {
   await new Promise((r) => server.listen(0, r));
   const browser = await chromium.launch();
   let bad = 0;
+  // Six pages à la fois : toutes ensemble, une machine lente n'arrive plus à les ouvrir à temps.
+  let free = 6;
+  const waiting = [];
+  const turn = () => (free > 0 ? free-- : new Promise((go) => waiting.push(go)));
+  const next = () => (waiting.length ? waiting.shift()() : free++);
   // Chaque essai a sa page : un échec n'entraîne pas les suivants.
   const test = async (name, run) => {
     if (ONLY && !name.includes(ONLY)) return;
+    await turn();
     const p = await browser.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: SHOTS ? 2 : 1 });
     p.setDefaultTimeout(4000);
     const errs = [];
@@ -178,6 +184,7 @@ function fakeApp() {
       if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'echec.png') }).catch(() => {});
     }
     await p.close();
+    next();
   };
   const pad = (id) => `#grid .pad[data-id="${id}"]`;
   // Les actions rangées dans les menus « Ajouter » (en haut) et « Plus » (en bas).
@@ -293,6 +300,120 @@ function fakeApp() {
       assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
       assert.strictEqual(await p.evaluate(() => localStorage.getItem('soundboard.theme')), 'light');
     }),
+    test('3 ter. le logo ramène à l\'accueil ; Envoyer se referme par son bouton ou par Échap', async ({ p }) => {
+      const home = () => p.evaluate(() => ({
+        tab: document.querySelector('#tabs .tab.active')?.textContent.trim() ?? '',
+        search: document.querySelector('#search').value,
+        send: !document.querySelector('#dlg-clip').hidden,
+        grid: document.querySelectorAll('#grid .pad').length,
+      }));
+      const start = await home();
+      assert.match(start.tab, /^Tous/);
+      // Un autre onglet et une recherche : le logo remet tout à zéro.
+      await p.click('#tabs .tab:has-text("Favoris")');
+      await p.fill('#search', 'bru');
+      await p.click('#btn-home');
+      assert.deepStrictEqual(await home(), start);
+      // « Partager cet onglet par lien » n'est proposé que dans un onglet à toi.
+      await p.click('#btn-more');
+      assert.ok(!(await p.isVisible('#btn-publish')), 'pas sur « Tous »');
+      await p.keyboard.press('Escape');
+      await p.click('#tabs .tab:has-text("Memes")');
+      await p.click('#btn-more');
+      assert.ok(await p.isVisible('#btn-publish'), 'dans « Memes » oui');
+      await p.keyboard.press('Escape');
+      await p.click('#btn-home');
+      // Depuis « Envoyer » aussi.
+      await p.click('#tab-send');
+      assert.ok((await home()).send);
+      await p.click('#btn-home');
+      assert.deepStrictEqual(await home(), start);
+      // Le bouton « Envoyer » ouvre puis referme.
+      await p.click('#tab-send');
+      await p.click('#tab-send');
+      assert.deepStrictEqual(await home(), start);
+      // Échap : vide d'abord le champ où on tape, puis ramène aux sons.
+      await p.click('#tab-send');
+      await p.fill('.send-q input', 'chat');
+      await p.keyboard.press('Escape');
+      assert.ok((await home()).send, 'le premier Échap ne ferme pas');
+      await p.fill('.send-q input', '');
+      await p.keyboard.press('Escape');
+      assert.deepStrictEqual(await home(), start);
+    }),
+    test('3 quater. Envoyer est une page à part : une seule recherche, un seul bouton jaune, retour aux sons', async ({ p }) => {
+      await p.click('#tab-send');
+      // « Ajouter » perd son jaune (la couleur glisse).
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor !== getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);
+      const look = () => p.evaluate(() => {
+        const seen = (sel) => { const e = document.querySelector(sel); return !!e && e.getClientRects().length > 0; };
+        const bg = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor;
+        return {
+          tabs: seen('.sg-tabs'), sounds: seen('#search'), clips: seen('.send-q input'), grid: seen('#grid'),
+          title: document.querySelector('#send-title').textContent,
+          home: seen('#dlg-clip [data-action="home"]'), back: seen('#dlg-clip [data-action="back"]'),
+          addIsYellow: bg('#btn-add-menu') === bg('#dlg-clip [data-action="send"]'),
+          focus: document.activeElement === document.querySelector('.send-q input'),
+        };
+      });
+      assert.deepStrictEqual(await look(), { tabs: false, sounds: false, clips: true, grid: false, title: 'Qu\'est-ce que tu envoies ?', home: true, back: false, addIsYellow: false, focus: true });
+      // La barre d'envoi reste au-dessus de la barre du bas, sans la recouvrir.
+      assert.ok(await p.evaluate(() => document.querySelector('.send-bar').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top + 1));
+      // « À qui ? » : un bouton par choix, et rien de grisé tant que rien n'est choisi.
+      assert.ok(!(await p.isVisible('#dlg-clip [data-action="send"]')), 'pas de bouton Envoyer grisé avant d\'avoir choisi');
+      assert.match(await p.textContent('.send-chip.on'), /^Tout le salon/);
+      await p.click('.send-chip:has-text("Le salon et moi")');
+      assert.strictEqual(await p.$eval('#dlg-clip select[name=to]', (e) => e.value), '*moi');
+      assert.strictEqual(await p.textContent('#dlg-clip [data-action="send"]'), 'Envoyer au salon et à moi');
+      assert.strictEqual(await p.$$eval('.send-chip.on', (l) => l.length), 1);
+      await p.click('#dlg-clip [data-action="home"]');
+      // « Ajouter » reprend son jaune (la couleur glisse).
+      await p.waitForFunction(() => getComputedStyle(document.querySelector('#btn-add-menu')).backgroundColor === getComputedStyle(document.querySelector('#dlg-clip [data-action="send"]')).backgroundColor);
+      const after = await look();
+      assert.deepStrictEqual([after.tabs, after.sounds, after.clips, after.grid, after.addIsYellow], [true, true, false, true, true]);
+    }),
+    test('3 quinquies. Envoyer : une capture collée ou un fichier glissé est prêt à envoyer', async ({ p, calls, toast }) => {
+      const ready = () => p.waitForSelector('.send-view[data-now="adjust"]:not([hidden])');
+      // Du texte copié de Word ou d'Excel arrive avec une image : il reste du texte.
+      await p.evaluate(() => {
+        const d = new DataTransfer();
+        d.items.add('bonjour', 'text/plain');
+        d.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])], 'image.png', { type: 'image/png' }));
+        document.querySelector('#search').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+      });
+      await p.waitForTimeout(150);
+      assert.strictEqual((await calls('clip_from_paste')).length, 0, 'le texte ne part pas vers Envoyer');
+      // Ctrl+V d'une capture d'écran, depuis les sons, le curseur dans la recherche.
+      await p.click('#search');
+      await p.evaluate(() => {
+        const d = new DataTransfer();
+        d.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])], 'capture.png', { type: 'image/png' }));
+        document.querySelector('#search').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+      });
+      await ready();
+      const pasted = await calls('clip_from_paste');
+      assert.strictEqual(pasted.length, 1);
+      assert.strictEqual(pasted[0].ext, 'png');
+      assert.deepStrictEqual(pasted[0].data.slice(0, 4), [137, 80, 78, 71]);
+      assert.strictEqual(await p.textContent('#send-title'), 'Vérifie, puis envoie');
+      assert.ok(await p.isVisible('#dlg-clip [data-action="send"]'));
+      // Un fichier glissé sur la page Envoyer remplace l'extrait ; un son n'y a pas sa place.
+      await p.click('#dlg-clip [data-action="back"]');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\img\\meme.gif'] }));
+      await ready();
+      assert.deepStrictEqual(await calls('clip_from_file'), [{ path: 'C:\\img\\meme.gif' }]);
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
+      assert.match(await toast(), /glisse une image, un GIF ou une vidéo/);
+      assert.strictEqual((await calls('add_sounds')).length, 0);
+      // Depuis les sons : une image glissée mène à Envoyer, un son s'ajoute comme avant.
+      await p.click('#btn-home');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\img\\capture.png'] }));
+      await ready();
+      assert.strictEqual((await calls('clip_from_file')).length, 2);
+      await p.click('#btn-home');
+      await p.evaluate(() => window.app.emit('tauri://drag-drop', { paths: ['C:\\sons\\rire.mp3'] }));
+      await p.waitForFunction(() => window.app.calls.some(([c]) => c === 'add_sounds'));
+    }),
     test('4. raccourci repris depuis la tuile, la fiche et les réglages', async ({ p, sound, config, shot }) => {
       // Depuis le menu : F5 est à « Bruh ».
       await p.click(pad('b'), { button: 'right' });
@@ -349,6 +470,39 @@ function fakeApp() {
       await p.keyboard.press('Escape');
       assert.strictEqual(await p.inputValue('#set-search'), '');
       assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Échap vide d’abord la recherche');
+    }),
+    test('5 bis. réglages : l’aide et la liste des fonctions', async ({ p, calls }) => {
+      await p.click('#btn-settings');
+      // Aide : une question se déplie, son bouton mène au réglage.
+      await p.click('.set-nav [data-tab=help]');
+      assert.strictEqual(await p.isVisible('[name=monitor_device]'), false);
+      const q = p.locator('.help-q', { hasText: 'n’entendent plus ma voix' }).or(p.locator('.help-q', { hasText: "n'entendent plus ma voix" }));
+      assert.strictEqual(await q.locator('.help-a').isVisible(), false);
+      await q.locator('summary').click();
+      await q.locator('button').click();
+      assert.strictEqual(await p.isVisible('[name=mic_enabled]'), true, 'le réglage du micro est montré');
+      assert.match(await p.textContent('.set-nav .on'), /Micro/);
+      // Fonctions : tout est listé, le champ filtre, un bouton ouvre le bon endroit.
+      await p.click('.set-nav [data-tab=features]');
+      const rows = p.locator('[data-pane=features] .set-row');
+      assert.ok((await rows.count()) > 40, 'la liste des fonctions est là');
+      await p.fill('#feat-filter', 'surprise');
+      assert.strictEqual(await rows.locator('visible=true').count(), 1);
+      assert.strictEqual(await p.isVisible('[data-pane=features] h3:has-text("Téléphone")'), false);
+      await p.keyboard.press('Enter');
+      assert.strictEqual(await p.isVisible('#dlg-settings'), true, 'Entrée n’enregistre pas');
+      await p.fill('#feat-filter', 'zzz');
+      assert.strictEqual(await p.isVisible('[data-pane=features] .hint'), true);
+      await p.fill('#feat-filter', 'surprise');
+      await rows.locator('visible=true').locator('button').click();
+      assert.strictEqual(await p.isVisible('#dlg-settings'), false, 'les réglages se ferment');
+      assert.strictEqual(await p.isVisible('#dlg-surprise'), true, 'le mode Surprise s’ouvre');
+      assert.strictEqual((await calls('update_settings')).length, 0, 'rien n’est enregistré');
+      await p.keyboard.press('Escape');
+      // La recherche des réglages trouve aussi les fonctions.
+      await p.click('#btn-settings');
+      await p.fill('#set-search', 'programmes');
+      assert.match(await p.textContent('#set-results'), /Sons programmés.*Fonctions/);
     }),
     test('6. emoji et couleur d’un onglet', async ({ p, config, shot }) => {
       await shot('onglets-avant');
@@ -861,9 +1015,18 @@ function fakeApp() {
       assert.match(await p.textContent('.share-vol'), /35 %/);
       await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, level: 0.5 }));
       assert.notStrictEqual(await p.$eval('#share-level', (e) => e.style.width), '0%', 'niveau en direct');
+      // Le curseur monte jusqu'à 200 % ; le niveau automatique est coché d'office et se coupe.
+      await slide('#share-volume', 150);
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_volume === 1.5), 'volume au-dessus de 100 %');
+      assert.match(await p.textContent('.share-vol'), /150 %/);
+      assert.ok(await p.isChecked('#share-auto-level'), 'niveau automatique d\'office');
+      await p.uncheck('#share-auto-level');
+      await eventually(() => p.evaluate(() => window.app.config.settings.app_share_auto_level === false), 'niveau automatique coupé');
       await p.uncheck('#share-duck-voice');
       await eventually(() => p.evaluate(() => window.app.config.settings.app_share_duck_voice === false), 'baisse coupée');
       assert.match(await p.textContent('.share-hint kbd'), /Ctrl \+ Alt \+ M/);
+      // La barre du bas a pu passer sur deux lignes : « Arrêter le partage » reste au-dessus d'elle.
+      assert.ok(await p.evaluate(() => document.querySelector('#share-pop .share-go').getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top), 'le panneau du partage ne passe pas sous la barre du bas');
       await shot('partage-appli-direct');
       // Spotify fermé : la pastille attend, sans couper le partage.
       await p.evaluate(() => window.app.emit('app-share', { ...window.app.share, state: 'waiting', message: 'En attente de Spotify' }));

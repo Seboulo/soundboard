@@ -655,6 +655,8 @@ struct Share {
     retry_at: Instant,
     wait: Duration,
     level: f32,
+    /// Volume posé par le niveau automatique (pour la jauge).
+    auto_gain: Arc<AtomicU32>,
     /// Dernière ouverture réussie de la capture.
     opened_at: Instant,
 }
@@ -1287,7 +1289,7 @@ impl Engine {
             }
             Command::ShareStop => self.share_stop(),
             Command::ShareVolume(v) => {
-                self.settings.app_share_volume = v.clamp(0.0, 1.0);
+                self.settings.app_share_volume = v.clamp(0.0, 2.0);
                 if let Some(voice) = self.share.as_ref().and_then(|s| s.voice.as_ref()) {
                     voice.set_volume(self.share_level());
                 }
@@ -1299,9 +1301,10 @@ impl Engine {
         }
     }
 
-    /// Volume de la voie « Musique » (curseur × volume général des sons).
+    /// Volume de la voie « Musique » (curseur, jusqu'à 200 %, × volume
+    /// général des sons).
     fn share_level(&self) -> f32 {
-        self.settings.app_share_volume.clamp(0.0, 1.0) * self.settings.master_volume.max(0.0)
+        self.settings.app_share_volume.clamp(0.0, 2.0) * self.settings.master_volume.max(0.0)
     }
 
     fn share_start(&mut self, exe: String, pid: Option<u32>) -> Result<ShareStatus, String> {
@@ -1325,6 +1328,7 @@ impl Engine {
             retry_at: Instant::now(),
             wait: Duration::ZERO,
             level: 0.0,
+            auto_gain: Arc::new(AtomicU32::new(1f32.to_bits())),
             opened_at: Instant::now(),
         });
         if let Err(e) = self.share_open(true) {
@@ -1349,6 +1353,7 @@ impl Engine {
         // En stéréo jusqu'au câble ; la lecture rattrape la petite dérive
         // entre l'horloge de ton casque et celle du câble, comme le micro.
         let source = MicSource::with_counter(buffer, 2, rate, &crate::appshare::UNDERRUNS);
+        let source = crate::appshare::Leveled::new(source, tuning.clone(), share.auto_gain.clone());
         if let Some(v) = share.voice.take() {
             v.stop();
         }
@@ -1461,7 +1466,8 @@ impl Engine {
         match self.share.as_mut() {
             None => ShareStatus::off(),
             Some(s) => {
-                let level = (std::mem::take(&mut s.level) * master).min(1.0);
+                let auto = f32::from_bits(s.auto_gain.load(Ordering::Relaxed));
+                let level = (std::mem::take(&mut s.level) * auto * master).min(1.0);
                 ShareStatus {
                     active: true,
                     app: Some(s.name.clone()),
@@ -2445,6 +2451,7 @@ pub fn share_params(s: &Settings) -> crate::appshare::DuckParams {
         attack_s: s.app_share_attack_ms.clamp(20, 1000) as f32 / 1000.0,
         release_s: s.app_share_release_ms.clamp(100, 3000) as f32 / 1000.0,
         hold_s: crate::appshare::HOLD_S,
+        auto_level: s.app_share_auto_level,
     }
 }
 
