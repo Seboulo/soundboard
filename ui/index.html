@@ -1092,12 +1092,12 @@
   <dialog id="dlg-wizard">
     <div class="form wizard">
       <section data-step="1">
-        <h2>1. Installer le micro virtuel</h2>
+        <h2>1. Tout préparer</h2>
         <p>Pour que Discord entende les sons, l'app les joue dans un « micro virtuel » gratuit : <b>VB-Audio Virtual Cable</b>.</p>
         <div class="status" data-cable></div>
         <div data-install>
-          <p class="hint">Clique sur « Installer VB-Cable » : l'app télécharge le pack officiel sur le site de VB-Audio et lance son installeur. Réponds « Oui » à Windows, puis clique sur <i>Install Driver</i>. Si le câble n'apparaît pas tout de suite, redémarre ton PC.</p>
-          <p class="hint">VB-Cable est un logiciel de VB-Audio, gratuit en donationware : si tu l'aimes, tu peux les soutenir sur leur site.</p>
+          <p class="hint">« Tout préparer » télécharge et installe VB-Cable, puis met CABLE Output comme micro par défaut de Windows pour que Discord le prenne (l'app garde ton vrai micro, et ça se remet comme avant à l'étape 3). Réponds juste « Oui » quand Windows demande l'autorisation, et « Installer » s'il demande pour le pilote. S'il faut redémarrer, la soundboard se rouvre toute seule et finit.</p>
+          <p class="hint">VB-Cable est un logiciel de VB-Audio Software (Vincent Burel), distribué en donationware : si tu l'aimes, tu peux les soutenir sur leur site.</p>
           <details>
             <summary>L'installer à la main</summary>
             <ol>
@@ -1108,7 +1108,9 @@
           </details>
         </div>
         <div class="actions">
-          <button type="button" class="primary" data-action="install-vb">Installer VB-Cable</button>
+          <button type="button" class="primary" data-action="prepare">Tout préparer</button>
+          <button type="button" class="primary" data-action="restart" hidden>Redémarrer maintenant</button>
+          <button type="button" data-action="vb-window" hidden>Ouvrir l'installeur</button>
           <button type="button" data-action="open-vb">Site officiel</button>
           <div class="spacer"></div>
           <button type="button" class="primary" data-next>Suivant</button>
@@ -1116,6 +1118,7 @@
       </section>
       <section data-step="2" hidden>
         <h2>2. Choisir ton casque et ton micro</h2>
+        <div class="status" data-prepared hidden></div>
         <label>Ton casque
           <select name="monitor_device"></select>
         </label>

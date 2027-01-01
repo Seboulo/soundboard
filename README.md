@@ -11,7 +11,7 @@ L'app joue chaque son à deux endroits en même temps : dans ton casque, pour qu
 1. Télécharge `Soundboard_x.y.z_x64-setup.exe` depuis la [page Releases](https://github.com/Seboulo/soundboard/releases/latest) et lance-le. Sur Android, la même page propose `Soundboard.apk` (voir « Téléphone » plus bas).
    Windows peut afficher « Windows a protégé votre ordinateur » (l'app n'est pas signée) : clique sur **Informations complémentaires** puis **Exécuter quand même**.
 2. Au premier lancement, l'assistant te guide :
-   - installation de VB-Cable (clic droit sur `VBCABLE_Setup_x64.exe` → *Exécuter en tant qu'administrateur*, puis redémarrage si demandé) ;
+   - « Tout préparer » installe VB-Cable (de VB-Audio Software, donationware) et règle ton micro pour Discord ; s'il faut redémarrer, l'app se rouvre toute seule et finit ;
    - choix de ton casque et de ton micro ;
    - réglage de Discord ;
    - une vérification à la fin, qui dit ce qui reste à régler.

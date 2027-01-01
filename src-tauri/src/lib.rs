@@ -2645,6 +2645,7 @@ fn update_settings_now(app: &AppHandle, mut settings: Settings, take_hotkeys: &[
         // les ferait revenir.
         settings.scheduled = config.settings.scheduled.clone();
         settings.discord_undo = config.settings.discord_undo.clone();
+        settings.setup_resume = config.settings.setup_resume.clone();
         // Volume et baisse du partage d'une appli : changés à chaud par
         // `app_share_tune` (la copie de l'interface peut être en retard).
         settings.app_share_volume = config.settings.app_share_volume;
@@ -4150,7 +4151,8 @@ pub fn run() {
 
             // Lancé avec Windows : on reste discret près de l'horloge, sans
             // même charger la fenêtre (voir `create_main_window`).
-            if !std::env::args().any(|a| a == MINIMIZED_ARG) {
+            // Sauf pour finir « Tout préparer » après le redémarrage.
+            if !std::env::args().any(|a| a == MINIMIZED_ARG) || vbcable::resume_pending(app.handle()) {
                 reveal(&create_main_window(app.handle())?);
             }
             Ok(())
@@ -4224,6 +4226,8 @@ pub fn run() {
             relaunch_as_admin,
             measure_delay,
             vbcable::install_vb_cable,
+            vbcable::restart_windows,
+            vbcable::take_setup_resume,
             discord::setup_discord,
             discord::undo_discord,
             discord::open_discord_voice,

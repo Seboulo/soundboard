@@ -3492,44 +3492,115 @@ function fillWizardDevices() {
 function renderWizardCable() {
   const el = $("[data-cable]", dlgWizard);
   const found = state.devices.vb_cable;
+  // Câble là et déjà micro par défaut de Windows : plus rien à préparer.
+  const ready = !!found && cableIsDefault();
+  const busy = prepare === "install" || prepare === "search" || prepare === "discord";
   el.className = "status " + (found ? "ok" : "ko");
-  el.textContent = found
-    ? `✓ VB-Cable est installé (${found}). Tu peux passer à la suite.`
-    : "VB-Cable n'est pas encore détecté sur ce PC.";
+  el.textContent =
+    prepare === "install"
+      ? "Installation de VB-Cable… réponds « Oui » quand Windows demande l'autorisation."
+      : prepare === "search"
+        ? "Je cherche VB-Cable…"
+        : prepare === "discord"
+          ? "Réglage du micro pour Discord…"
+          : found
+            ? `✓ VB-Cable est installé (${found}).${ready ? " Tu peux passer à la suite." : " Il reste à régler ton micro pour Discord."}`
+            : prepare === "restart"
+              ? "Installation terminée, il faut redémarrer ton PC. La soundboard se rouvrira toute seule et finira les réglages. Enregistre d'abord ce que tu as en cours."
+              : prepare === "missing"
+                ? "VB-Cable n'apparaît pas encore. Si tu n'as pas redémarré depuis l'installation, redémarre ton PC. Sinon, clique sur « Ouvrir l'installeur », puis sur Install Driver."
+                : "VB-Cable n'est pas encore détecté sur ce PC.";
+  const installed = prepare === "restart" || prepare === "missing";
   // Déjà installé : on cache la marche à suivre pour l'installer.
-  $("[data-install]", dlgWizard).hidden = !!found;
-  $('[data-action="open-vb"]', dlgWizard).hidden = !!found;
-  $('[data-action="install-vb"]', dlgWizard).hidden = !!found;
-  // Un seul bouton bleu : « Installer » tant que le câble manque.
-  $("[data-next]", steps[0]).classList.toggle("primary", !!found);
-  if (!found && vbInstalling) el.textContent = vbInstalling;
+  $("[data-install]", dlgWizard).hidden = !!found || installed;
+  $('[data-action="open-vb"]', dlgWizard).hidden = !!found || installed;
+  const go = $('[data-action="prepare"]', dlgWizard);
+  go.hidden = ready || (installed && !found);
+  go.disabled = busy;
+  $('[data-action="restart"]', dlgWizard).hidden = !!found || !installed;
+  $('[data-action="vb-window"]', dlgWizard).hidden = !!found || !installed;
+  // Un seul bouton bleu : la suite logique.
+  $("[data-next]", steps[0]).classList.toggle("primary", ready);
 }
 
-// Installer VB-Cable sans zip : l'app télécharge le pack officiel et lance
-// son installeur ; le câble est repéré tout seul une fois installé.
-let vbInstalling = "";
-async function installVbCable() {
-  const btn = $('[data-action="install-vb"]', dlgWizard);
-  btn.disabled = true;
-  vbInstalling = "Téléchargement de VB-Cable…";
+const cableIsDefault = () => /CABLE Output/.test(state.devices.default_input ?? "");
+
+// « Tout préparer » : télécharge et installe VB-Cable sans sa fenêtre, puis
+// règle le micro pour Discord. S'il faut redémarrer, l'app se rouvre toute
+// seule (voir `vbcable.rs`) et reprend ici.
+// null, "install", "search", "restart", "missing" ou "discord".
+let prepare = null;
+function setPrepare(v) {
+  prepare = v;
   renderWizardCable();
+}
+
+async function prepareAll() {
+  if (!state.devices.vb_cable) {
+    setPrepare("install");
+    if (!(await installVbCable(true))) return setPrepare(null);
+    if (!(await findCable(4))) return waitForCable("restart");
+  }
+  await finishPrepare();
+}
+
+async function installVbCable(silent) {
   let ok = true;
-  await call("install_vb_cable", undefined, {
+  await call("install_vb_cable", { silent }, {
     onError: (e) => {
       ok = false;
       toast(e, true);
     },
   });
-  vbInstalling = ok ? "Installeur lancé : réponds « Oui » à Windows, puis clique sur Install Driver. Si le câble n'apparaît pas ici, redémarre ton PC et rouvre l'assistant." : "";
-  btn.disabled = false;
-  btn.textContent = ok ? "Relancer l'installeur" : "Réessayer";
-  renderWizardCable();
+  return ok;
+}
+
+// Windows met un instant à montrer le câble (plus long juste après l'allumage).
+async function findCable(tries) {
+  setPrepare("search");
+  for (let i = 0; i < tries && dlgWizard.open; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1500));
+    await refreshDevices();
+    if (state.devices.vb_cable) return true;
+  }
+  return false;
+}
+
+// Le câble peut encore arriver sans redémarrer : `watchCable` continue alors.
+function waitForCable(why) {
+  setPrepare(why);
   watchCable(step === 0);
+}
+
+async function finishPrepare() {
+  watchCable(false);
+  setPrepare("discord");
+  let error = null;
+  await call("setup_discord", undefined, { onError: (e) => (error = e) });
+  await refreshDevices();
+  setPrepare(null);
+  if (!dlgWizard.open) return;
+  showStep(1);
+  const el = $("[data-prepared]", dlgWizard);
+  el.hidden = false;
+  el.className = "status " + (error ? "ko" : "ok");
+  el.textContent = error
+    ? `VB-Cable est installé, mais le micro n'a pas pu être réglé pour Discord : ${error}. Choisis ton micro ici, puis « Régler pour moi » à l'étape suivante.`
+    : "✓ VB-Cable est installé et ton micro est réglé pour Discord. Vérifie ton casque et ton micro, puis continue.";
+}
+
+// Après le redémarrage (ou à la réouverture) : on reprend où on en était.
+async function resumePrepare() {
+  await openWizard();
+  if (await findCable(12)) return finishPrepare();
+  if (dlgWizard.open) waitForCable("missing");
+  else prepare = null;
 }
 
 async function openWizard() {
   await refreshDevices();
-  dlgWizard.showModal();
+  $("[data-prepared]", dlgWizard).hidden = true;
+  if (!dlgWizard.open) dlgWizard.showModal();
   showStep(0);
 }
 
@@ -3538,7 +3609,7 @@ async function openWizard() {
 // baisse du son de Windows. Le reste se règle dans Discord.
 function renderDiscordAuto() {
   // D'après Windows (le micro par défaut a pu être changé à la main depuis).
-  const done = /CABLE Output/.test(state.devices.default_input ?? "");
+  const done = cableIsDefault();
   const el = $("[data-discord]", dlgWizard);
   el.className = done ? "status ok" : "hint";
   el.textContent = done
@@ -3565,7 +3636,9 @@ function watchCable(on) {
     await refreshDevices();
     if (state.devices.vb_cable) {
       watchCable(false);
-      renderWizardCable();
+      // Attendu par « Tout préparer » : on finit les réglages.
+      if (prepare === "restart" || prepare === "missing") finishPrepare();
+      else renderWizardCable();
     }
   }, 3000);
 }
@@ -3616,7 +3689,15 @@ dlgWizard.addEventListener("cancel", (e) => {
 dlgWizard.querySelectorAll("[data-next]").forEach((b) => b.addEventListener("click", () => showStep(step + 1)));
 dlgWizard.querySelectorAll("[data-prev]").forEach((b) => b.addEventListener("click", () => showStep(step - 1)));
 $('[data-action="open-vb"]', dlgWizard).addEventListener("click", () => call("open_vb_cable_page"));
-$('[data-action="install-vb"]', dlgWizard).addEventListener("click", installVbCable);
+$('[data-action="prepare"]', dlgWizard).addEventListener("click", prepareAll);
+$('[data-action="restart"]', dlgWizard).addEventListener("click", () => call("restart_windows"));
+// En secours : la fenêtre officielle de l'installeur.
+$('[data-action="vb-window"]', dlgWizard).addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  if (await installVbCable(false)) toast("Installeur ouvert : clique sur Install Driver, puis redémarre ton PC.");
+  btn.disabled = false;
+});
 $('[data-action="discord-setup"]', dlgWizard).addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -7851,7 +7932,8 @@ listen("app-share", ({ payload }) => {
   render(await invoke("get_state"));
   share = await invoke("app_share_status").catch(() => share);
   renderSharePill();
-  if (!state.config.settings.setup_done) openWizard();
+  if ((await invoke("take_setup_resume").catch(() => false)) === true) resumePrepare();
+  else if (!state.config.settings.setup_done) openWizard();
   newsAfterUpdate();
   migratePlayCounts();
   checkUpdate();
