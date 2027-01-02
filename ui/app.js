@@ -3078,7 +3078,8 @@ const FEATURES = [
     ["Texte lu à voix haute", "Tape une phrase : une voix de Windows la lit, tout de suite ou gardée en son.", OPEN, leaveSettings(() => $("#btn-tts").click())],
     ["Importer un pack", "Un fichier .zip de sons donné par un pote.", OPEN, leaveSettings(() => $("#btn-import").click())],
     ["Suivre le pack d'un pote", "Colle son lien : ses nouveaux sons arrivent tout seuls dans un onglet à son nom.", OPEN, leaveSettings(() => $("#btn-follow").click())],
-    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite. « Refaire » relance la recherche pour celles trouvées toutes seules.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF qui lui ressemble si tu as mis ta clé GIPHY gratuite. Un son ajouté par lien prend l'image de la vidéo. « Refaire » relance la recherche pour celles trouvées toutes seules.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+    ["Écouter les paroles des sons", "Quand le nom ne suffit pas, l'appli écoute ce qui est dit dans le son pour lui trouver un GIF. Éteint au départ.", SEE, seeSetting("general", "Écouter les paroles des sons")],
   ]],
   ["Ranger et retrouver", [
     ["Chercher", "Tape n'importe où dans la fenêtre. Entrée joue le premier son trouvé. La barre trouve aussi les actions (« lien », « micro », « stat »…)."],

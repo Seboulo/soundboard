@@ -1,6 +1,17 @@
 Télécharge `Soundboard_..._x64-setup.exe` ci-dessous et lance-le (déjà installée : bouton « Mettre à jour » dans l'app).
 Au premier lancement, « Tout préparer » installe VB-Cable et règle ton micro pour Discord.
 
+Nouveautés de la 4.3.0 :
+- Affichage : une nouvelle page pour changer le look de l'appli (Réglages > Affichage). Six thèmes, ta couleur, une image de fond, la taille du texte, la forme des cartes et ce qui reste visible. Chaque changement se voit tout de suite et s'annule.
+- Plusieurs affichages : « Normal », « Jeu », « Rangement » ou les tiens. Tu passes de l'un à l'autre en un clic en haut de la fenêtre, et tu peux les donner à un pote.
+- Images des sons : un son ajouté par lien YouTube, Instagram, TikTok ou X prend l'image de la vidéo. Pour les autres, un GIF n'est gardé que s'il ressemble au nom du son, sinon l'emoji revient.
+- Écouter les paroles des sons : quand le nom ne suffit pas, l'appli écoute ce qui est dit dans le son pour trouver un GIF. Éteint au départ : Réglages > Général (190 Mo à télécharger la première fois).
+- Le son revient tout seul, même si Windows refuse d'abord de rouvrir ton casque ou le câble après une veille.
+- Plus léger et plus réactif : une musique de fond ne remplit plus la mémoire, et un long son avec effets ne bloque plus « Tout arrêter » ni les autres sons.
+- Réglages et sauvegardes mieux protégés si le PC s'éteint ou si le disque est plein.
+- Corrigé : « Essayer » (place des extraits reçus) affiche bien la carte, et la recherche de sons en ligne ne tourne plus sans fin (« Réessayer » si le site ne répond pas).
+- Corrigé : un son en cours redevient audible quand tu remontes le volume Discord depuis zéro. L'icône de l'appli se met à jour après une installation.
+
 Nouveautés de la 4.2.0 :
 - Appli Android, nouveau design : les mêmes couleurs que sur le PC, en Nuit ou en Jour, avec le temps qui reste sur chaque son. Installe la nouvelle version depuis l'appli (« Mettre à jour »).
 - Appli Android, éditeur : appui long sur un son pour le couper au doigt, régler son volume et ses effets, et l'écouter avant d'enregistrer. Pour une vidéo à envoyer, choisis le passage au doigt.
