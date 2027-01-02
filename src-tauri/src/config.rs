@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,10 +55,14 @@ pub struct Sound {
     #[serde(default)]
     pub image_still: Option<PathBuf>,
     /// D'où vient l'image : « auto » (trouvée toute seule d'après le nom),
-    /// « chosen » (choisie à la main, ou celle d'un extrait). Rien pour les
+    /// « chosen » (choisie à la main, ou celle d'un extrait), « video »
+    /// (miniature de la vidéo d'où vient le son). Rien pour les
     /// images d'avant la 4.2, dont on ne sait pas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_origin: Option<String>,
+    /// Paroles entendues dans le son, pour lui chercher une image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
     /// Statistiques : nombre de lectures, temps joué, dernière lecture
     /// (secondes depuis 1970, 0 si jamais joué).
     #[serde(default)]
@@ -92,6 +97,15 @@ pub struct Sound {
     pub phone_uid: Option<String>,
 }
 
+/// Ce que l'appli a entendu dans un son (`listen`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Heard {
+    /// Début du passage écouté : s'il a changé, il faut réécouter.
+    pub start_ms: u64,
+    /// Vide : rien de compréhensible (musique, bruit).
+    pub text: String,
+}
+
 impl Sound {
     /// Un son tout juste rangé, avec les réglages de départ (volume normal,
     /// joué en entier, sans raccourci ni image).
@@ -117,6 +131,7 @@ impl Sound {
             image: None,
             image_still: None,
             image_origin: None,
+            heard: None,
             plays: 0,
             played_ms: 0,
             last_played: 0,
@@ -439,6 +454,9 @@ pub struct Settings {
     /// Mot magique : écouter le micro pour lancer les sons qui ont un mot
     /// magique. Éteint par défaut.
     pub magic_words: bool,
+    /// Écouter les paroles des sons (sur le PC) pour leur trouver une image
+    /// quand leur nom ne suffit pas. Éteint par défaut : 190 Mo à télécharger.
+    pub listen_for_images: bool,
     /// Baisser les sons quand un pote parle dans Discord.
     pub duck_enabled: bool,
     /// Volume des sons pendant qu'un pote parle (0,1–0,8).
@@ -572,6 +590,7 @@ impl Default for Settings {
             keys_free_in_games: false,
             arrival_sound: None,
             magic_words: false,
+            listen_for_images: false,
             duck_enabled: false,
             duck_level: 0.35,
             room_code: String::new(),
@@ -690,26 +709,67 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        // Écriture atomique pour ne pas corrompre la config en cas de crash.
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        // Sous Windows, un antivirus ou l'indexation peut tenir le fichier
-        // ouvert un court instant : le remplacement échoue alors (« accès
-        // refusé »). Sans nouvel essai, le son ajouté n'était pas enregistré
-        // et disparaissait au lancement suivant.
-        let Err(err) = patiently(&[20, 50, 100, 200, 400], || fs::rename(&tmp, path)) else {
+        write_atomic(path, &serde_json::to_string_pretty(self).map_err(|e| e.to_string())?)
+    }
+}
+
+/// Écriture atomique d'un .json : un crash en plein milieu n'abîme rien.
+pub fn write_atomic(path: &Path, json: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    // Sur le disque pour de bon avant de remplacer l'ancien : après une
+    // coupure de courant, le fichier pouvait se retrouver rempli de vide.
+    fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(json.as_bytes()).and_then(|()| f.sync_all()))
+        .map_err(|e| e.to_string())?;
+    // Sous Windows, un antivirus ou l'indexation peut tenir le fichier
+    // ouvert un court instant : le remplacement échoue alors (« accès
+    // refusé »). Sans nouvel essai, le son ajouté n'était pas enregistré
+    // et disparaissait au lancement suivant.
+    let Err(err) = patiently(&[20, 50, 100, 200, 400], || fs::rename(&tmp, path)) else {
+        return Ok(());
+    };
+    // Dernier recours : écrire par-dessus (moins sûr, mais rien n'est perdu).
+    if fs::copy(&tmp, path).is_ok() {
+        let _ = fs::remove_file(&tmp);
+        return Ok(());
+    }
+    Err(err.to_string())
+}
+
+/// Écrit un fichier choisi par la personne (sauvegarde, pack) à côté, puis le
+/// met à sa place une fois complet : un disque plein ou un son illisible en
+/// cours de route ne détruit plus le fichier d'avant.
+pub fn write_whole<T>(dest: &Path, fill: impl FnOnce(fs::File) -> Result<T, String>) -> Result<T, String> {
+    let mut name = dest.file_name().ok_or("nom de fichier manquant")?.to_os_string();
+    name.push(".part");
+    let tmp = dest.with_file_name(name);
+    let done = fs::File::create(&tmp)
+        .map_err(|e| e.to_string())
+        .and_then(fill)
+        .and_then(|v| patiently(&[50, 100, 200, 400], || fs::rename(&tmp, dest)).map(|()| v).map_err(|e| e.to_string()));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Le fichier des réglages. Une photo prise avant une autre ne la remplace
+/// jamais, même si elle arrive au disque après.
+#[derive(Default)]
+pub struct ConfigFile(std::sync::Mutex<u64>);
+
+impl ConfigFile {
+    pub fn write(&self, path: &Path, rev: u64, config: &Config) -> Result<(), String> {
+        let mut written = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if rev <= *written {
             return Ok(());
-        };
-        // Dernier recours : écrire par-dessus (moins sûr, mais rien n'est perdu).
-        if fs::copy(&tmp, path).is_ok() {
-            let _ = fs::remove_file(&tmp);
-            return Ok(());
         }
-        Err(err.to_string())
+        config.save(path)?;
+        *written = rev;
+        Ok(())
     }
 }
 
@@ -717,7 +777,7 @@ impl Config {
 /// Windows) en réessayant : sinon il passait pour disparu, la sauvegarde de
 /// secours (plus ancienne) le remplaçait et les derniers sons ajoutés étaient
 /// perdus.
-fn read_patiently(p: &Path) -> Option<String> {
+pub fn read_patiently(p: &Path) -> Option<String> {
     let read = || match fs::read_to_string(p) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -771,6 +831,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_older_copy_of_the_settings_never_replaces_a_newer_one() {
+        let path = temp_dir("ordre").join("config.json");
+        let (file, old) = (ConfigFile::default(), one_sound());
+        let mut new = old.clone();
+        new.sounds[0].plays = 7;
+        file.write(&path, 2, &new).unwrap();
+        // Les compteurs notés avant, écrits plus tard.
+        file.write(&path, 1, &old).unwrap();
+        assert_eq!(Config::load(&path).0.sounds[0].plays, 7);
+    }
+
+    #[test]
+    fn a_failed_export_keeps_the_previous_file() {
+        let dir = temp_dir("export");
+        let dest = dir.join("sauvegarde.zip");
+        fs::write(&dest, b"la bonne").unwrap();
+        let res: Result<(), String> = write_whole(&dest, |mut f| {
+            f.write_all(b"debut").unwrap();
+            Err("disque plein".into())
+        });
+        assert_eq!(res, Err("disque plein".into()));
+        assert_eq!(fs::read(&dest).unwrap(), b"la bonne");
+        write_whole(&dest, |mut f| f.write_all(b"neuve").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"neuve");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "rien ne traîne");
     }
 
     fn one_sound() -> Config {

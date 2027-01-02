@@ -137,6 +137,17 @@ fn load_some(file: &Path, max: usize) -> Vec<Recent> {
     list.into_iter().filter(|r| Path::new(&r.path).exists()).take(max).collect()
 }
 
+/// Absent, ou lisible et en bon état ? Un fichier abîmé est mis de côté.
+fn readable_list(file: &Path) -> bool {
+    match crate::config::read_patiently(file) {
+        Some(text) if serde_json::from_str::<Vec<Recent>>(&text).is_err() => {
+            fs::rename(file, file.with_extension("corrupt.json")).is_ok()
+        }
+        Some(_) => true,
+        None => !file.exists(),
+    }
+}
+
 /// « Mes extraits » : les préférés, gardés à part (l'historique, lui, ne
 /// garde que les derniers) pour les renvoyer en un clic.
 const FAVORITES: usize = 30;
@@ -160,6 +171,10 @@ pub fn clip_favorites(state: State<AppState>) -> Vec<Recent> {
 pub fn clip_favorite(state: State<AppState>, path: String, on: bool) -> Result<Vec<Recent>, String> {
     let dir = favorites_dir(&state);
     let index = dir.join("index.json");
+    // Illisible : ne pas écraser la liste par une liste vide.
+    if !readable_list(&index) {
+        return Err("la liste de « Mes extraits » est illisible pour le moment, réessaie".into());
+    }
     let mut list = load_favorites(&state);
     let is_it = |r: &Recent| r.path == path || r.origin.as_deref() == Some(path.as_str());
     if !on {
@@ -217,9 +232,8 @@ pub fn clip_favorite(state: State<AppState>, path: String, on: bool) -> Result<V
         r.at = now_secs();
         list.insert(0, r);
     }
-    let data = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(index, data).map_err(|e| e.to_string())?;
+    let data = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    crate::config::write_atomic(&index, &data)?;
     Ok(list)
 }
 
@@ -353,8 +367,8 @@ fn add_to_list(file: &Path, recent: Recent) {
     list.retain(|r| r.path != recent.path);
     list.insert(0, recent);
     list.truncate(RECENTS);
-    if let Ok(data) = serde_json::to_vec(&list) {
-        let _ = fs::write(file, data);
+    if let Ok(data) = serde_json::to_string(&list) {
+        let _ = crate::config::write_atomic(file, &data);
     }
 }
 
@@ -791,9 +805,7 @@ pub async fn clip_from_link(app: AppHandle, url: String, start_s: Option<f64>, c
     if !youtube::is_web_link(&url) {
         return Err("colle un lien qui commence par https://".into());
     }
-    if state.youtube_busy.swap(true, Ordering::SeqCst) {
-        return Err("un téléchargement de vidéo est déjà en cours".into());
-    }
+    let _busy = crate::Busy::take(&state.youtube_busy).ok_or("un téléchargement de vidéo est déjà en cours")?;
     let res = async {
         let data_dir = state.data_dir();
         let status = |msg: &str| {
@@ -862,7 +874,6 @@ pub async fn clip_from_link(app: AppHandle, url: String, start_s: Option<f64>, c
         Ok(pick)
     }
     .await;
-    state.youtube_busy.store(false, Ordering::SeqCst);
     res
 }
 
@@ -2176,8 +2187,10 @@ const TRY_IMAGE: &[u8] = include_bytes!("../assets/essai-extrait.png");
 /// « Essayer » : une carte d'essai s'affiche à la place et à la taille
 /// choisies (pas encore enregistrées), comme un extrait de pote.
 /// (Le nom « Essai » avec `preview` dit à la fenêtre que c'est l'essai.)
+/// `async` obligatoire : sous Windows, créer une fenêtre depuis une commande
+/// ordinaire bloque toute l'appli (la carte ne s'affichait jamais).
 #[tauri::command]
-pub fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
+pub async fn clip_try(app: AppHandle, place: String, size: String) -> Result<(), String> {
     let state = app.state::<AppState>();
     let dir = clips_dir(&state).join("envoi");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2356,6 +2369,23 @@ mod tests {
         assert!(pasted_ext("mp4", b"\0\0\0 ftypisom").is_err());
         assert!(pasted_ext("png", b"MZ\x90\0 pas une image").is_err());
         assert!(pasted_ext("webp", b"RIFF").is_err());
+    }
+
+    /// Sous Windows, une fenêtre créée depuis une commande qui n'est pas
+    /// `async` bloque l'appli : ça ne se voit pas dans les essais sous Linux.
+    #[test]
+    fn commands_that_open_the_clip_window_are_async() {
+        let code = include_str!("clip.rs").replace("\r\n", "\n");
+        let code = code.split("\nmod tests {").next().unwrap();
+        let mut seen = 0;
+        for part in code.split("#[tauri::command]\n").skip(1) {
+            let body = part.split("\n}\n").next().unwrap();
+            if ["show_window(", "show_now(", "advance("].iter().any(|f| body.contains(f)) {
+                seen += 1;
+                assert!(body.starts_with("pub async fn"), "{}", body.lines().next().unwrap());
+            }
+        }
+        assert!(seen >= 3, "{seen}");
     }
 
     #[test]

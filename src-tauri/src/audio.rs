@@ -129,6 +129,9 @@ impl ShareStatus {
 pub const PREVIEW_ID: &str = "__preview";
 
 enum Command {
+    /// Erreur inattendue pendant une commande (tests).
+    #[cfg(test)]
+    Crash,
     Configure(Box<Settings>, Reply),
     /// Joue le son, ou l'arrête s'il est déjà en cours.
     Toggle(PlayRequest, Option<PlayReply>),
@@ -543,7 +546,8 @@ fn find_input_where(wanted: impl Fn(&str) -> bool) -> Option<cpal::Device> {
 }
 
 struct Output {
-    _stream: OutputStream,
+    /// Gardé ouvert tant que la sortie sert (`None` : bus seul, pour les tests).
+    _stream: Option<OutputStream>,
     /// Tous les sons de la sortie passent par ce bus (mélange + limiteur).
     bus: Bus,
 }
@@ -557,7 +561,7 @@ impl Output {
         let (stream, handle) =
             OutputStream::try_from_device_config(device, config).map_err(|e| e.to_string())?;
         handle.play_raw(source).map_err(|e| e.to_string())?;
-        Ok(Self { _stream: stream, bus })
+        Ok(Self { _stream: Some(stream), bus })
     }
 
     /// Les sons sont convertis à la fréquence de la sortie avant le bus.
@@ -574,12 +578,16 @@ struct Playing {
     /// Curseur du son au départ : le changer en cours de route joue sur le
     /// rapport entre les deux.
     volume: f32,
-    /// Volume de chaque voix au départ.
-    levels: Vec<f32>,
+    /// Niveau du son par rapport au volume de sa sortie (musique de fond
+    /// plus basse, curseur changé en cours de route).
+    level: f32,
+    /// Coupé dans le casque seulement.
+    monitor_muted: bool,
     started: Instant,
     duration_ms: Option<u64>,
     looping: bool,
     keep_playing: bool,
+    background: bool,
     /// Volume visé par les fondus (bits d'un f32), partagé avec les sources.
     fade_target: Option<Arc<AtomicU32>>,
     /// Durée du fondu d'arrêt.
@@ -591,6 +599,18 @@ struct Playing {
 }
 
 impl Playing {
+    /// Remet chaque voix au volume voulu : celui de sa sortie × celui du son.
+    fn apply_volumes(&self, settings: &Settings) {
+        for (i, voice) in self.voices.iter().enumerate() {
+            let out = match Some(i) == self.monitor_voice {
+                true if self.monitor_muted => 0.0,
+                true => settings.monitor_volume,
+                false => settings.master_volume,
+            };
+            voice.set_volume(out * self.level);
+        }
+    }
+
     fn is_finished(&self) -> bool {
         self.voices.iter().all(Voice::is_done) || self.stopping.is_some_and(|t| t.elapsed() > self.fade + Duration::from_millis(50))
     }
@@ -635,11 +655,35 @@ struct Engine {
     /// Trames captées par le micro : s'il n'avance plus, Windows l'a coupé.
     mic_ticks: Option<Arc<AtomicU64>>,
     health: Health,
+    /// Les réglages sont arrivés : l'audio doit être ouvert.
+    configured: bool,
+    /// Casque, câble ou micro qui n'a pas voulu s'ouvrir.
+    retry: Retry,
+    /// Musiques de fond en attente d'une sortie qui s'ouvre.
+    lost_loops: Vec<PlayRequest>,
+    /// Sons dont les effets se calculent encore.
+    rendering: Vec<Pending>,
+    /// Effets tout juste calculés, pour le son qui part (trop longs pour le cache).
+    just_rendered: Option<(ready::Key, Rendered)>,
     /// « Partager une appli » en cours (jamais au démarrage).
     share: Option<Share>,
     /// Réglages de sa baisse automatique, lus à chaud par le bus du câble.
     share_tuning: Arc<crate::appshare::Tuning>,
 }
+
+/// Réponse à donner une fois le son parti (ou abandonné).
+type StartReply = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+/// Un son dont les effets se calculent encore.
+struct Pending {
+    req: PlayRequest,
+    monitor_only: bool,
+    reply: StartReply,
+    rx: Receiver<Result<(ready::Key, Rendered), String>>,
+}
+
+/// On attend au plus ce temps les effets d'un son court.
+const RENDER_WAIT: Duration = Duration::from_millis(40);
 
 /// Le partage du son d'une appli : sa voie « Musique » sur le bus du câble
 /// et la capture qui la remplit.
@@ -739,6 +783,36 @@ impl Health {
     }
 }
 
+/// Nouveaux essais pour un flux qui n'a pas voulu s'ouvrir.
+///
+/// Juste après une veille, le pilote n'est pas toujours prêt : le casque ou
+/// le câble est là mais refuse de s'ouvrir. Sans nouvel essai, le son ne
+/// revenait qu'en redémarrant l'appli (ou en rebranchant le casque).
+#[derive(Default)]
+struct Retry {
+    at: Option<Instant>,
+    wait: Duration,
+}
+
+impl Retry {
+    /// Vrai quand il faut réessayer : au bout de 5 s, puis de moins en moins
+    /// souvent (au plus toutes les minutes) tant qu'il manque un flux.
+    fn due(&mut self, missing: bool, now: Instant) -> bool {
+        if !missing {
+            *self = Self::default();
+            return false;
+        }
+        match self.at {
+            Some(t) if now < t => return false,
+            Some(_) => self.wait = (self.wait * 2).min(REOPEN_MAX_WAIT),
+            None => self.wait = REOPEN_FIRST_WAIT,
+        }
+        let due = self.at.is_some();
+        self.at = Some(now + self.wait);
+        due
+    }
+}
+
 /// Voix enregistrée pour en faire un son, partagée avec le fil du micro.
 type MicTake = Arc<Mutex<Option<Vec<f32>>>>;
 /// Une minute au plus.
@@ -756,10 +830,20 @@ fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, share_meter_on: Arc<Ato
     let mut last_learned: Option<f32> = None;
     let mut ticks = 0u32;
     loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(cmd) => engine.handle(cmd),
+        let pause = if engine.rendering.is_empty() { 100 } else { 10 };
+        match rx.recv_timeout(Duration::from_millis(pause)) {
+            // Une erreur inattendue (fichier abîmé, pilote capricieux) ne doit
+            // pas couper tout le son jusqu'au redémarrage de l'appli.
+            Ok(cmd) => {
+                if crate::survive(|| engine.handle(cmd)).is_none() {
+                    crate::journal::write("Audio : erreur inattendue pendant une commande, le moteur continue");
+                }
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if !engine.rendering.is_empty() {
+            let _ = crate::survive(|| engine.start_ready());
         }
         engine.playing.retain(|p| {
             let done = p.is_finished();
@@ -808,6 +892,10 @@ fn run(rx: Receiver<Command>, meter_on: Arc<AtomicBool>, share_meter_on: Arc<Ato
                 let result = engine.reopen();
                 on_event(AudioEvent::Reopened(STREAMS[which], result));
             }
+        } else if engine.retry.due(engine.missing().iter().any(|m| *m), now) {
+            if let Some((which, result)) = engine.reopen_missing() {
+                on_event(AudioEvent::Reopened(STREAMS[which], result));
+            }
         }
     }
 }
@@ -825,14 +913,99 @@ impl Engine {
     /// Rouvre tout l'audio avec les mêmes réglages, comme quand on rebranche
     /// un casque ; les sons en boucle (musique de fond…) repartent.
     fn reopen(&mut self) -> Result<(), String> {
-        let loops: Vec<PlayRequest> =
-            self.playing.iter().filter(|p| p.stopping.is_none()).filter_map(|p| p.request.clone()).collect();
+        let loops = self.take_loops();
         let settings = self.settings.clone();
         let result = self.configure(settings);
-        for req in loops {
-            let _ = self.start(req, false);
-        }
+        self.restart(loops);
         result
+    }
+
+    /// Les sons en boucle en cours, et ceux qui attendent une sortie.
+    fn take_loops(&mut self) -> Vec<PlayRequest> {
+        let mut loops = std::mem::take(&mut self.lost_loops);
+        loops.extend(self.playing.iter().filter(|p| p.stopping.is_none()).filter_map(|p| p.request.clone()));
+        loops
+    }
+
+    /// Relance ces sons ; ceux qui n'ont aucune sortie attendent la prochaine.
+    fn restart(&mut self, loops: Vec<PlayRequest>) {
+        for req in loops {
+            if self.monitor.is_none() && self.virt.is_none() {
+                self.lost_loops.push(req);
+            } else {
+                let _ = self.start(req, false);
+            }
+        }
+    }
+
+    /// Ce qui devrait être ouvert et ne l'est pas (voir `STREAMS`).
+    fn missing(&self) -> [bool; 3] {
+        let cable = self.settings.virtual_device.is_some();
+        [
+            self.configured && self.monitor.is_none(),
+            self.configured && cable && self.virt.is_none(),
+            self.configured && self.settings.mic_enabled && self.virt.is_some() && self.mic_stream.is_none(),
+        ]
+    }
+
+    /// Essaie d'ouvrir seulement ce qui manque, sans couper ce qui marche.
+    /// `None` : rien de neuf. Sinon, ce qui est revenu et ce qui manque encore.
+    fn reopen_missing(&mut self) -> Option<(usize, Result<(), String>)> {
+        let before = self.missing();
+        let mut errors = Vec::new();
+        if before[0] {
+            self.open_monitor(&mut errors);
+        }
+        if before[1] {
+            self.open_cable(&mut errors);
+        }
+        if self.missing()[2] {
+            self.open_mic(&mut errors);
+        }
+        let after = self.missing();
+        let which = (0..3).find(|&i| before[i] && !after[i])?;
+        self.health.reset_streams();
+        if which < 2 {
+            // Une musique de fond repart sur toutes les sorties.
+            let loops = self.take_loops();
+            for p in self.playing.iter().filter(|p| p.request.is_some()) {
+                p.voices.iter().for_each(Voice::stop);
+            }
+            self.playing.retain(|p| p.request.is_none());
+            self.restart(loops);
+        }
+        Some((which, if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }))
+    }
+
+    fn open_monitor(&mut self, errors: &mut Vec<String>) {
+        match find_output(self.settings.monitor_device.as_deref()) {
+            Some(dev) => match Output::open(&dev, false) {
+                Ok(o) => self.monitor = Some(o),
+                Err(e) => errors.push(format!("le casque ne s'ouvre pas ({e}).")),
+            },
+            None => errors.push("casque introuvable : il est peut-être débranché. Rebranche-le, le son reprendra tout seul.".into()),
+        }
+    }
+
+    fn open_cable(&mut self, errors: &mut Vec<String>) {
+        // Sans câble virtuel choisi, on ne joue que dans le casque : jouer deux
+        // fois sur la sortie par défaut doublerait le son.
+        let Some(name) = self.settings.virtual_device.clone() else { return };
+        match find_output(Some(&name)) {
+            Some(dev) => match Output::open(&dev, true) {
+                Ok(o) => self.virt = Some(o),
+                Err(e) => errors.push(format!("le câble virtuel ne s'ouvre pas ({e}).")),
+            },
+            None => errors.push(format!("câble virtuel « {name} » introuvable : Discord n'entend plus les sons. Réinstalle VB-Cable ou choisis un autre câble.")),
+        }
+    }
+
+    fn open_mic(&mut self, errors: &mut Vec<String>) {
+        if self.settings.mic_enabled && self.virt.is_some() {
+            if let Err(e) = self.start_mic() {
+                errors.push(format!("micro : {e}. Rebranche-le ou choisis-en un autre, ta voix reprendra toute seule."));
+            }
+        }
     }
 
     fn configure(&mut self, settings: Settings) -> Result<(), String> {
@@ -863,31 +1036,11 @@ impl Engine {
 
         let mut errors = Vec::new();
 
-        match find_output(self.settings.monitor_device.as_deref()) {
-            Some(dev) => match Output::open(&dev, false) {
-                Ok(o) => self.monitor = Some(o),
-                Err(e) => errors.push(format!("le casque ne s'ouvre pas ({e}).")),
-            },
-            None => errors.push("casque introuvable : il est peut-être débranché. Rebranche-le, le son reprendra tout seul.".into()),
-        }
-
-        // Sans câble virtuel choisi, on ne joue que dans le casque : jouer deux
-        // fois sur la sortie par défaut doublerait le son.
-        if let Some(name) = self.settings.virtual_device.clone() {
-            match find_output(Some(&name)) {
-                Some(dev) => match Output::open(&dev, true) {
-                    Ok(o) => self.virt = Some(o),
-                    Err(e) => errors.push(format!("le câble virtuel ne s'ouvre pas ({e}).")),
-                },
-                None => errors.push(format!("câble virtuel « {name} » introuvable : Discord n'entend plus les sons. Réinstalle VB-Cable ou choisis un autre câble.")),
-            }
-        }
-
-        if self.settings.mic_enabled && self.virt.is_some() {
-            if let Err(e) = self.start_mic() {
-                errors.push(format!("micro : {e}. Rebranche-le ou choisis-en un autre, ta voix reprendra toute seule."));
-            }
-        }
+        self.open_monitor(&mut errors);
+        self.open_cable(&mut errors);
+        self.open_mic(&mut errors);
+        self.configured = true;
+        self.retry = Retry::default();
 
         self.share_tuning.set(share_params(&self.settings));
         if let Some(mut s) = share {
@@ -1085,6 +1238,8 @@ impl Engine {
         let tap_on = Arc::new(AtomicBool::new(false));
         let tap = Arc::new(Mutex::new(VecDeque::<f32>::with_capacity(max_len * 2)));
         let (tap_on2, tap2) = (tap_on.clone(), tap.clone());
+        let ticks = Arc::new(AtomicU64::new(0));
+        let ticks2 = ticks.clone();
         let record = Arc::new(Mutex::new(RecordSlot::Idle));
         let record2 = record.clone();
         let take: MicTake = Arc::new(Mutex::new(None));
@@ -1099,6 +1254,8 @@ impl Engine {
                 let mut silence = Vec::new();
                 // S'arrête tout seul quand le micro est fermé (raw_tx lâché).
                 while let Ok(chunk) = raw_rx.recv() {
+                    // Compté ici : si ce fil s'arrête, le micro est rouvert.
+                    ticks2.fetch_add(1, Ordering::Relaxed);
                     let mut cleaned = Vec::with_capacity(chunk.len());
                     processor.process(chunk.into_iter(), &mut cleaned);
                     let heard = if MIC_SILENT.load(Ordering::Relaxed) {
@@ -1144,10 +1301,7 @@ impl Engine {
                 crate::mixer::VOICE_ACTIVE.store(false, Ordering::Relaxed);
             })
             .map_err(|e| e.to_string())?;
-        let ticks = Arc::new(AtomicU64::new(0));
-        let ticks2 = ticks.clone();
         let filter: CaptureFilter = Box::new(move |samples| {
-            ticks2.fetch_add(1, Ordering::Relaxed);
             if raw_tx.try_send(samples.collect()).is_err() {
                 CAPTURE_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
             }
@@ -1175,29 +1329,33 @@ impl Engine {
 
     fn handle(&mut self, cmd: Command) {
         match cmd {
+            #[cfg(test)]
+            Command::Crash => panic!("erreur inattendue (test)"),
             Command::Configure(settings, reply) => {
                 let _ = reply.send(self.configure(*settings));
             }
             Command::Toggle(req, reply) => {
-                let res = self.toggle(req);
-                match reply {
+                self.toggle(req, move |res| match reply {
                     Some(reply) => {
                         let _ = reply.send(res);
                     }
                     None => {
                         if let Err(e) = res {
-                            eprintln!("lecture impossible : {e}");
+                            crate::journal::write(&format!("Lecture impossible : {e}"));
                         }
                     }
-                }
+                });
             }
             Command::Preview(req, reply) => {
                 self.stop(PREVIEW_ID);
-                let res = self.start(req, true);
-                let _ = reply.send(res);
+                self.play(req, true, Box::new(move |res| {
+                    let _ = reply.send(res);
+                }));
             }
             Command::StopAll => self.stop_all(),
             Command::Stop(id) => {
+                self.forget_pending(Some(&id));
+                self.lost_loops.retain(|r| r.id != id);
                 self.playing.retain(|p| {
                     if p.id == id {
                         p.voices.iter().for_each(Voice::stop);
@@ -1206,36 +1364,27 @@ impl Engine {
                 });
             }
             Command::MuteMonitor(id, muted) => {
-                let volume = if muted { 0.0 } else { self.settings.monitor_volume };
-                for p in self.playing.iter().filter(|p| p.id == id) {
-                    if let Some(v) = p.monitor_voice.and_then(|i| p.voices.get(i)) {
-                        v.set_volume(volume);
-                    }
+                for p in self.playing.iter_mut().filter(|p| p.id == id) {
+                    p.monitor_muted = muted;
+                    p.apply_volumes(&self.settings);
                 }
             }
             Command::FadeStop(id) => {
                 self.stop(&id);
             }
             Command::SoundVolume(id, volume) => {
-                for p in self.playing.iter().filter(|p| p.id == id && p.volume > 0.0) {
-                    for (voice, level) in p.voices.iter().zip(&p.levels) {
-                        voice.set_volume(level * volume / p.volume);
-                    }
+                for p in self.playing.iter_mut().filter(|p| p.id == id && p.volume > 0.0) {
+                    let background = if p.background { crate::mixer::BACKGROUND_LEVEL } else { 1.0 };
+                    p.level = background * volume / p.volume;
+                    p.apply_volumes(&self.settings);
                 }
             }
             Command::DiscordVolume(volume) => {
-                let old = self.settings.master_volume;
                 self.settings.master_volume = volume;
-                if old > 0.0 {
-                    for p in self.playing.iter_mut() {
-                        let monitor = p.monitor_voice;
-                        for (i, (voice, level)) in p.voices.iter().zip(p.levels.iter_mut()).enumerate() {
-                            if Some(i) != monitor {
-                                *level *= volume / old;
-                                voice.set_volume(*level);
-                            }
-                        }
-                    }
+                self.playing.iter().for_each(|p| p.apply_volumes(&self.settings));
+                // L'appli partagée suit aussi ce curseur.
+                if let Some(voice) = self.share.as_ref().and_then(|s| s.voice.as_ref()) {
+                    voice.set_volume(self.share_level());
                 }
             }
             Command::ListenCable(on, reply) => {
@@ -1493,9 +1642,9 @@ impl Engine {
             .collect()
     }
 
-    fn toggle(&mut self, req: PlayRequest) -> Result<PlayOutcome, String> {
+    fn toggle(&mut self, req: PlayRequest, reply: impl FnOnce(Result<PlayOutcome, String>) + Send + 'static) {
         if self.stop(&req.id) {
-            return Ok(PlayOutcome::Stopped);
+            return reply(Ok(PlayOutcome::Stopped));
         }
         if self.settings.stop_previous {
             let others: Vec<String> = self
@@ -1503,13 +1652,13 @@ impl Engine {
                 .iter()
                 .filter(|p| !p.keep_playing && p.stopping.is_none())
                 .map(|p| p.id.clone())
+                .chain(self.rendering.iter().filter(|p| !p.req.keep_playing).map(|p| p.req.id.clone()))
                 .collect();
             for id in others {
                 self.stop(&id);
             }
         }
-        self.start(req, false)?;
-        Ok(PlayOutcome::Started)
+        self.play(req, false, Box::new(move |res| reply(res.map(|()| PlayOutcome::Started))));
     }
 
     fn start(&mut self, req: PlayRequest, monitor_only: bool) -> Result<(), String> {
@@ -1517,17 +1666,28 @@ impl Engine {
         if std::mem::take(&mut self.prepare_again) {
             self.start_preparing();
         }
-        // Effets : calculés une fois, partagés par le casque et le câble.
+        // Effets : calculés une fois (voir `play`), partagés par le casque et le câble.
         let rendered = if req.fx.is_neutral() { None } else { Some(self.rendered(&req)?) };
         // Son court : lu en mémoire, décodé une seule fois hors du fil audio.
         let mut in_memory = None;
         let mut progressive = None;
-        if ready::fits(&req) {
+        let mut streamed = None;
+        if !req.fx.is_neutral() {
+            // Déjà calculé ci-dessus.
+        } else if ready::fits(&req) {
             let key = ready::Key::of(&req);
             match self.cache.get(&key) {
                 Some(r) => in_memory = Some(r),
                 None => progressive = Some(ready::Progressive::start(passage(&req)?, key, self.cache.clone())),
             }
+        } else {
+            // Long : décodé une fois, hors du fil audio, quelques secondes
+            // d'avance seulement en mémoire.
+            let again = req.looping.then(|| {
+                let req = req.clone();
+                move || passage(&req).ok()
+            });
+            streamed = Some(ready::Streamed::start(passage(&req)?, again));
         }
         let mut targets = Vec::new();
         // Pendant l'écoute du câble, le son arrive déjà au casque par là.
@@ -1543,26 +1703,17 @@ impl Engine {
         let fade_target = Some(Arc::new(AtomicU32::new(1.0f32.to_bits())));
         let level = if req.background { crate::mixer::BACKGROUND_LEVEL } else { 1.0 };
         let mut voices = Vec::new();
-        let mut levels = Vec::new();
         let mut monitor_voice = None;
         for (output, out_volume, to_discord) in targets {
             let Some(output) = output else { continue };
-            let source: Box<dyn Source<Item = f32> + Send> = match (&rendered, &in_memory, &progressive) {
-                (Some(r), _, _) | (None, Some(r), _) => Box::new(Resample::new(
-                    Leveler::new(RenderedSource::new(r.clone(), req.looping), Levels::of(&req)),
-                    output.rate(),
-                )),
-                (None, None, Some(p)) => Box::new(Resample::new(Leveler::new(p.reader(), Levels::of(&req)), output.rate())),
-                (None, None, None) => match open_source(&req, output.rate()) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        // Le casque joue peut-être déjà : sans ça, il
-                        // continuait sans pouvoir être arrêté.
-                        voices.iter().for_each(Voice::stop);
-                        return Err(e);
-                    }
-                },
+            let raw: Box<dyn Source<Item = f32> + Send> = match (&rendered, &in_memory, &progressive, &streamed) {
+                (Some(r), ..) | (None, Some(r), ..) => Box::new(RenderedSource::new(r.clone(), req.looping)),
+                (_, _, Some(p), _) => Box::new(p.reader(req.looping)),
+                (_, _, _, Some(s)) => Box::new(s.reader()),
+                _ => continue,
             };
+            let source: Box<dyn Source<Item = f32> + Send> =
+                Box::new(Resample::new(Leveler::new(raw, Levels::of(&req)), output.rate()));
             let source: Box<dyn Source<Item = f32> + Send> = match &fade_target {
                 Some(target) => Box::new(Fader::new(source, target.clone(), fade)),
                 None => source,
@@ -1574,7 +1725,6 @@ impl Engine {
             if !to_discord {
                 monitor_voice = Some(voices.len());
             }
-            levels.push(out_volume * level);
             voices.push(if req.background {
                 output.bus.add_music(source, out_volume * level)
             } else {
@@ -1589,7 +1739,9 @@ impl Engine {
             voices,
             monitor_voice,
             volume: req.volume,
-            levels,
+            level,
+            monitor_muted: false,
+            background: req.background,
             started: Instant::now(),
             duration_ms: req.duration_ms,
             looping: req.looping,
@@ -1604,6 +1756,11 @@ impl Engine {
 
     /// Le son découpé avec ses effets, calculé une fois puis gardé en cache.
     fn rendered(&mut self, req: &PlayRequest) -> Result<Rendered, String> {
+        if let Some((key, r)) = self.just_rendered.take() {
+            if key == ready::Key::of(req) {
+                return Ok(r);
+            }
+        }
         let key = ready::Key::of(req);
         if let Some(r) = self.cache.get(&key) {
             return Ok(r);
@@ -1611,6 +1768,65 @@ impl Engine {
         let r = render_fx(req)?;
         self.cache.put(key, r.clone());
         Ok(r)
+    }
+
+    /// Joue `req`. Ses effets pas encore prêts sont calculés dans un fil à
+    /// part : un long son avec effets bloquait tout le moteur pendant le
+    /// calcul (« Tout arrêter » compris).
+    fn play(&mut self, req: PlayRequest, monitor_only: bool, reply: StartReply) {
+        if req.fx.is_neutral() || self.cache.contains(&ready::Key::of(&req)) {
+            return reply(self.start(req, monitor_only));
+        }
+        let (tx, rx) = mpsc::channel();
+        let (job, cache) = (req.clone(), self.cache.clone());
+        let spawned = thread::Builder::new().name("effets".into()).spawn(move || {
+            let key = ready::Key::of(&job);
+            let sound = crate::survive(|| render_fx(&job)).unwrap_or_else(|| Err("fichier abîmé".into()));
+            if let Ok(r) = &sound {
+                cache.put(key.clone(), r.clone());
+            }
+            let _ = tx.send(sound.map(|r| (key, r)));
+        });
+        if let Err(e) = spawned {
+            return reply(Err(e.to_string()));
+        }
+        // Son court : prêt en quelques millisecondes, il part comme avant.
+        let done = rx.recv_timeout(RENDER_WAIT).ok();
+        let pending = Pending { req, monitor_only, reply, rx };
+        match done {
+            Some(sound) => self.start_rendered(pending, sound),
+            None => self.rendering.push(pending),
+        }
+    }
+
+    fn start_rendered(&mut self, p: Pending, sound: Result<(ready::Key, Rendered), String>) {
+        let res = sound.and_then(|r| {
+            self.just_rendered = Some(r);
+            self.start(p.req, p.monitor_only)
+        });
+        self.just_rendered = None;
+        (p.reply)(res);
+    }
+
+    /// Lance les sons dont les effets viennent d'être calculés.
+    fn start_ready(&mut self) {
+        for p in std::mem::take(&mut self.rendering) {
+            match p.rx.try_recv() {
+                Ok(sound) => self.start_rendered(p, sound),
+                Err(mpsc::TryRecvError::Empty) => self.rendering.push(p),
+                Err(mpsc::TryRecvError::Disconnected) => (p.reply)(Err("effets non calculés".into())),
+            }
+        }
+    }
+
+    /// Oublie les sons pas encore partis (`None` : tous) ; vrai s'il y en avait.
+    fn forget_pending(&mut self, id: Option<&str>) -> bool {
+        let before = self.rendering.len();
+        let (dropped, kept) = std::mem::take(&mut self.rendering).into_iter().partition(|p| id.is_none_or(|id| p.req.id == id));
+        self.rendering = kept;
+        let dropped: Vec<Pending> = dropped;
+        dropped.into_iter().for_each(|p| (p.reply)(Ok(())));
+        before != self.rendering.len()
     }
 
     /// Envoie un petit bip dans le câble et chronomètre son retour par
@@ -1698,7 +1914,15 @@ impl Engine {
                     return;
                 }
                 let key = ready::Key::of(&req);
-                if cache.contains(&key) {
+                // Déjà prêt : il occupe sa part, sinon la préparation suivante
+                // en ajoutait d'autres qui le chassaient, et ainsi de suite.
+                if let Some(len) = cache.len_of(&key) {
+                    budget = budget.saturating_sub(len);
+                    continue;
+                }
+                // Trop gros pour ce qui reste : inutile de le décoder pour le
+                // jeter (refait à chaque réglage changé).
+                if samples_of(&req).is_none_or(|n| n > budget) {
                     continue;
                 }
                 let sound = if !req.fx.is_neutral() {
@@ -1720,7 +1944,10 @@ impl Engine {
 
     /// Arrête un son ; renvoie vrai s'il était en cours.
     fn stop(&mut self, id: &str) -> bool {
-        let mut found = false;
+        let mut found = self.forget_pending(Some(id));
+        let waiting = self.lost_loops.len();
+        self.lost_loops.retain(|r| r.id != id);
+        found |= waiting != self.lost_loops.len();
         self.playing.retain_mut(|p| {
             if p.id != id || p.stopping.is_some() {
                 return true;
@@ -1743,6 +1970,8 @@ impl Engine {
     }
 
     fn stop_all(&mut self) {
+        self.forget_pending(None);
+        self.lost_loops.clear();
         for p in self.playing.drain(..) {
             p.voices.iter().for_each(Voice::stop);
         }
@@ -1766,14 +1995,13 @@ fn passage(req: &PlayRequest) -> Result<impl Source<Item = f32> + Send + 'static
     Ok(EndFade::new(decoder.take_duration(length), frames, req.end_fade_ms))
 }
 
-fn open_source(req: &PlayRequest, rate: u32) -> Result<Box<dyn Source<Item = f32> + Send>, String> {
-    let source = Leveler::new(passage(req)?, Levels::of(req));
-    if req.looping {
-        // Gardé en mémoire pour pouvoir le rejouer sans relire le fichier.
-        Ok(Box::new(Resample::new(source.buffered().repeat_infinite(), rate)))
-    } else {
-        Ok(Box::new(Resample::new(source, rate)))
-    }
+/// Taille approchée d'un son préparé, sans le décoder (`None` : illisible
+/// ou durée inconnue).
+fn samples_of(req: &PlayRequest) -> Option<usize> {
+    let file = AudioFile::open(&req.path).ok()?;
+    let speed = req.fx.speed as f64 * 2f64.powf(req.fx.pitch as f64 / 12.0);
+    let per_second = file.sample_rate() as f64 * file.channels() as f64 * speed;
+    Some((req.duration_ms? as f64 / 1000.0 * per_second) as usize)
 }
 
 /// Le son découpé avec ses effets, calculé en entier.
@@ -2732,6 +2960,180 @@ mod tests {
         }
     }
 
+    /// Un moteur avec un casque et un câble sans carte son : on lit les bus
+    /// à la main.
+    fn engine() -> (Engine, crate::mixer::BusSource, crate::mixer::BusSource) {
+        let (monitor, heard) = Bus::new(2, 48_000);
+        let (virt, sent) = Bus::new(2, 48_000);
+        let engine = Engine {
+            monitor: Some(Output { _stream: None, bus: monitor }),
+            virt: Some(Output { _stream: None, bus: virt }),
+            settings: Settings { master_volume: 0.8, monitor_volume: 0.5, ..Settings::default() },
+            ..Engine::default()
+        };
+        (engine, heard, sent)
+    }
+
+    fn tone_file(name: &str, seconds: usize) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("sb-{name}-{}.wav", std::process::id()));
+        let tone: Vec<f32> = (0..44_100 * seconds).flat_map(|i| [(i as f32 * 0.03).sin() * 0.3; 2]).collect();
+        std::fs::write(&path, crate::calibration::wav_bytes_of(&tone, 2, 44_100)).unwrap();
+        path
+    }
+
+    fn whole(path: &std::path::Path, seconds: u64) -> PlayRequest {
+        PlayRequest { start_ms: 0, end_ms: None, cuts: vec![], duration_ms: Some(seconds * 1000), volume: 1.0, ..test_request(path) }
+    }
+
+    /// Volume du casque et de Discord du son en cours.
+    fn volumes(e: &Engine) -> (f32, f32) {
+        let p = &e.playing[0];
+        (p.voices[0].volume(), p.voices[1].volume())
+    }
+
+    #[test]
+    fn a_sound_is_heard_again_when_discord_volume_leaves_zero() {
+        let path = tone_file("zero", 2);
+        let (mut e, _h, _s) = engine();
+        e.start(whole(&path, 2), false).unwrap();
+        e.handle(Command::DiscordVolume(0.0));
+        assert_eq!(volumes(&e), (0.5, 0.0));
+        e.handle(Command::DiscordVolume(0.6));
+        assert_eq!(volumes(&e), (0.5, 0.6));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn volume_changes_do_not_undo_each_other() {
+        let path = tone_file("volumes", 2);
+        let (mut e, _h, _s) = engine();
+        e.start(PlayRequest { looping: true, background: true, ..whole(&path, 2) }, false).unwrap();
+        let level = crate::mixer::BACKGROUND_LEVEL;
+        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
+        // Volume du son réglé en direct, puis volume dans Discord : les deux comptent.
+        e.handle(Command::SoundVolume("son".into(), 0.5));
+        e.handle(Command::DiscordVolume(0.4));
+        assert!(close(volumes(&e), (0.25 * level, 0.2 * level)), "{:?}", volumes(&e));
+        // Casque coupé puis remis : toujours au niveau d'une musique de fond.
+        e.handle(Command::MuteMonitor("son".into(), true));
+        assert!(close(volumes(&e), (0.0, 0.2 * level)), "{:?}", volumes(&e));
+        e.handle(Command::DiscordVolume(0.8));
+        e.handle(Command::MuteMonitor("son".into(), false));
+        assert!(close(volumes(&e), (0.25 * level, 0.4 * level)), "{:?}", volumes(&e));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_unexpected_error_does_not_kill_the_sound() {
+        let (tx, rx) = mpsc::channel();
+        let off = || Arc::new(AtomicBool::new(false));
+        let (meter, share) = (off(), off());
+        let engine = thread::spawn(move || run(rx, meter, share, |_| {}));
+        tx.send(Command::Crash).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let (reply, answer) = mpsc::channel();
+        assert!(tx.send(Command::ShareStatus(reply)).is_ok() && answer.recv_timeout(Duration::from_secs(2)).is_ok(), "le moteur s'est arrêté");
+        drop(tx);
+        engine.join().unwrap();
+    }
+
+    #[test]
+    fn a_long_sound_with_effects_does_not_block_the_engine() {
+        let path = tone_file("effets", 60);
+        let (mut e, _h, _s) = engine();
+        let fx = SoundFx { pitch: 3.0, echo: 0.5, ..SoundFx::default() };
+        let t = Instant::now();
+        e.handle(Command::Toggle(PlayRequest { fx, ..whole(&path, 60) }, None));
+        let blocked = t.elapsed();
+        eprintln!("moteur bloqué {blocked:?}");
+        e.handle(Command::StopAll);
+        assert!(blocked < Duration::from_millis(250), "moteur bloqué {blocked:?}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_sound_waiting_for_its_effects_starts_or_is_forgotten() {
+        let path = tone_file("attente", 5);
+        let (mut e, _h, _s) = engine();
+        let fx = SoundFx { pitch: 3.0, ..SoundFx::default() };
+        let req = PlayRequest { fx, ..whole(&path, 5) };
+        let (tx, rx) = mpsc::channel();
+        e.handle(Command::Toggle(req.clone(), Some(tx.clone())));
+        for _ in 0..3000 {
+            e.start_ready();
+            if !e.playing.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(e.playing.len(), 1);
+        assert_eq!(rx.recv().unwrap(), Ok(PlayOutcome::Started));
+        // « Tout arrêter » pendant le calcul : le son ne part pas après coup.
+        e.stop_all();
+        e.cache.clear();
+        e.handle(Command::Toggle(req, Some(tx)));
+        e.handle(Command::StopAll);
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok());
+        assert!(e.rendering.is_empty() && e.playing.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_stream_that_would_not_open_is_tried_again() {
+        let (mut r, t0) = (Retry::default(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!r.due(true, at(0)));
+        assert!(!r.due(true, at(4)));
+        assert!(r.due(true, at(5)));
+        assert!(!r.due(true, at(14)));
+        assert!(r.due(true, at(15)));
+        // Revenu : la prochaine fois, on repart de 5 s.
+        assert!(!r.due(false, at(16)));
+        assert!(!r.due(true, at(17)));
+        assert!(r.due(true, at(22)));
+
+        // Le câble et le micro manquent, le casque marche : on ne touche pas au casque.
+        let (mut e, _h, _s) = engine();
+        e.virt = None;
+        e.configured = true;
+        e.settings.virtual_device = Some("un câble qui n'existe pas".into());
+        e.settings.mic_enabled = true;
+        assert_eq!(e.missing(), [false, true, false]);
+        assert!(e.reopen_missing().is_none());
+        assert!(e.monitor.is_some());
+        let (virt, _source) = Bus::new(2, 48_000);
+        e.virt = Some(Output { _stream: None, bus: virt });
+        assert_eq!(e.missing(), [false, false, true]);
+    }
+
+    /// Mémoire privée du test, en Mo.
+    #[cfg(target_os = "linux")]
+    fn memory_mb() -> usize {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("RssAnon")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse::<usize>().unwrap() / 1024
+    }
+
+    /// Une musique de fond de 2 min ne reste pas décodée en mémoire (deux
+    /// fois : casque et câble). Seul : `cargo test background_music -- --ignored`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn background_music_does_not_fill_the_memory() {
+        let path = tone_file("fond", 120);
+        let (mut e, mut h, mut s) = engine();
+        let before = memory_mb();
+        e.start(PlayRequest { looping: true, background: true, ..whole(&path, 120) }, false).unwrap();
+        for _ in 0..125 * 48_000 * 2 {
+            h.next();
+            s.next();
+        }
+        let after = memory_mb();
+        eprintln!("mémoire : {before} Mo avant, {after} Mo après 2 min de musique");
+        assert!(after < before + 30, "{before} Mo puis {after} Mo");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn a_sound_read_from_memory_is_exactly_the_one_read_from_disk() {
         let dir = std::env::temp_dir().join(format!("sb-memoire-{}", std::process::id()));
@@ -2747,7 +3149,7 @@ mod tests {
         assert!(ready::fits(&req));
 
         // Avant : lu au fil de l'eau ; après : en mémoire, ou en cours de décodage.
-        let disk: Vec<f32> = open_source(&req, 48_000).unwrap().collect();
+        let disk: Vec<f32> = Resample::new(Leveler::new(passage(&req).unwrap(), Levels::of(&req)), 48_000).collect();
         let memory = ready::decode_all(passage(&req).unwrap());
         let from_memory: Vec<f32> =
             Resample::new(Leveler::new(RenderedSource::new(memory, false), Levels::of(&req)), 48_000).collect();
@@ -2759,7 +3161,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let progressive: Vec<f32> = Resample::new(Leveler::new(p.reader(), Levels::of(&req)), 48_000).collect();
+        let progressive: Vec<f32> = Resample::new(Leveler::new(p.reader(false), Levels::of(&req)), 48_000).collect();
         assert!(disk.len() > 48_000);
         assert!(disk == from_memory, "mémoire : {} contre {} échantillons", from_memory.len(), disk.len());
         assert!(disk == progressive, "décodage en cours : {} contre {}", progressive.len(), disk.len());
@@ -2767,9 +3169,9 @@ mod tests {
     }
 
     #[test]
-    fn loops_long_sounds_and_effects_keep_their_own_path() {
+    fn long_sounds_and_effects_keep_their_own_path() {
         let req = test_request(std::path::Path::new("x.wav"));
-        assert!(!ready::fits(&PlayRequest { looping: true, ..req.clone() }));
+        assert!(ready::fits(&PlayRequest { looping: true, ..req.clone() }));
         assert!(!ready::fits(&PlayRequest { duration_ms: Some(ready::SHORT_MS + 1), ..req.clone() }));
         assert!(!ready::fits(&PlayRequest { duration_ms: None, ..req.clone() }));
         assert!(!ready::fits(&PlayRequest { fx: SoundFx { echo: 0.5, ..SoundFx::default() }, ..req }));

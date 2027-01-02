@@ -73,6 +73,12 @@ function fakeApp() {
     install_vb_cable: () => { if (app.vbFails) throw 'installation annulée'; if (app.cableNow) app.noCable = false; return null; },
     restart_windows: () => null,
     take_setup_resume: () => !!sessionStorage.getItem('reprise'),
+    load_display: () => ({ text: sessionStorage.getItem('fichier'), broken: !!sessionStorage.getItem('fichierAbime') }),
+    save_display: ({ text }) => { sessionStorage.setItem('fichier', text); return null; },
+    save_background: ({ id, data }) => { (app.backgrounds ??= {})[id] = data; return null; },
+    load_background: ({ id }) => { if (!app.backgrounds?.[id]) throw 'introuvable'; return app.backgrounds[id]; },
+    export_display: (a) => { app.exported = a; return true; },
+    import_display: () => app.toImport ?? null,
     set_cable_48k: () => { app.cable44 = false; return null; },
     test_chime: () => null,
     undo_discord: () => { app.cableDefault = false; app.config.settings.discord_undo = null; return snap(); },
@@ -141,8 +147,9 @@ function fakeApp() {
     }),
     set_sound_image: ({ id, anim, still }) => { Object.assign(app.find(id), { image: anim, image_still: still, image_origin: 'chosen' }); return snap(); },
     redo_images_count: () => ({ auto: 1, unknown: 2 }),
-    redo_auto_images: ({ unknown }) => (unknown ? 3 : 1),
+    redo_auto_images: ({ unknown }) => (unknown ? { done: 2, cleared: 1 } : { done: 1, cleared: 0 }),
   };
+  app.cmds = cmds;
   window.__TAURI__ = {
     core: { invoke: async (c, args) => { app.calls.push([c, args]); return cmds[c] ? cmds[c](args ?? {}) : snap(); }, convertFileSrc: (x) => app.media?.[x] ?? x },
     event: { listen: async (name, f) => { (app.listeners[name] ??= []).push(f); return () => {}; } },
@@ -239,6 +246,32 @@ function fakeApp() {
       await p.click('#toast button');
       await eventually(async () => (await order()) === 'abcdef', 'revenus à leur place');
     }),
+    test('3 octies. un glisser interrompu remet le pad normal et ne range rien', async ({ p }) => {
+      const op = await p.evaluate(() => {
+        const pad = document.querySelector('#grid .pad');
+        const ev = (t, x, y, on) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, clientX: x, clientY: y }));
+        const r = pad.getBoundingClientRect();
+        ev('pointerdown', r.x + 20, r.y + 20, pad);
+        ev('pointermove', r.x + 120, r.y + 20, window);
+        const during = pad.style.opacity;
+        ev('pointercancel', r.x + 120, r.y + 20, window);
+        ev('pointermove', r.x + 160, r.y + 20, window);
+        return [during, pad.style.opacity];
+      });
+      assert.deepStrictEqual(op, ['0.5', '']);
+    }),
+    test('3 septies. fenêtre cachée : rien n\'est redessiné, tout est à jour au retour', async ({ p }) => {
+      const play = (ms) => p.evaluate((n) => window.app.emit('playing', [{ id: 'a', elapsed_ms: n, duration_ms: 4000, looping: false }]), ms);
+      const hide = (on) => p.evaluate((h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+      const progress = () => p.$eval('#grid .pad[data-id="a"]', (el) => el.style.getPropertyValue('--progress'));
+      await play(1000);
+      assert.strictEqual(await progress(), '0.25');
+      await hide(true);
+      await play(2000);
+      assert.strictEqual(await progress(), '0.25', 'rien ne bouge fenêtre cachée');
+      await hide(false);
+      assert.strictEqual(await progress(), '0.5', 'à jour dès le retour');
+    }),
     test('3 sexies. l\'image du son dans la zone de lecture', async ({ p, shot }) => {
       const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#ff6b6b"/><circle cx="40" cy="40" r="22" fill="#fff"/></svg>');
       await p.evaluate((img) => { Object.assign(window.app.find('a'), { image: img, image_still: img }); window.app.emit('snapshot', window.app.snapshot()); }, svg);
@@ -262,7 +295,7 @@ function fakeApp() {
       await p.click('#ctx-menu >> text=Choisir une image…');
       await p.waitForSelector('#ctx-menu .ctx-images button img');
       assert.strictEqual(await p.$$eval('#ctx-menu .ctx-images button', (b) => b.length), 3);
-      assert.deepStrictEqual((await calls('suggest_images'))[0], { name: 'Bruh' });
+      assert.deepStrictEqual((await calls('suggest_images'))[0], { id: 'a', name: 'Bruh' });
       await shot('changer-image');
       await p.click('#ctx-menu .ctx-images button >> nth=1');
       await eventually(async () => (await sound('a')).image_origin === 'chosen', 'image choisie');
@@ -277,6 +310,17 @@ function fakeApp() {
       await eventually(async () => (await calls('redo_auto_images')).length === 1, 'refaites');
       assert.deepStrictEqual((await calls('redo_auto_images'))[0], { unknown: false });
       await eventually(async () => /1 image refaite/.test(await p.textContent('#toast')), 'annoncé');
+      assert.strictEqual((await calls('update_settings')).length, 0, 'écoute éteinte : rien à garder');
+      // Un son sans GIF ressemblant reprend son emoji : c'est dit. L'écoute
+      // des paroles cochée à l'instant compte sans passer par « Enregistrer ».
+      assert.strictEqual(await p.isChecked('[name=listen_for_images]'), false);
+      await p.click('label:has([name=listen_for_images])');
+      await p.$eval('[name=listen_for_images]', (e) => e.closest('.set-card').scrollIntoView({ block: 'center' }));
+      await shot('ecouter-les-paroles');
+      await p.click('[data-action="redo-images"]');
+      await p.click('#dlg-ask >> text=Refaire les 3');
+      await eventually(async () => /2 images refaites, 1 son sans GIF ressemblant/.test(await p.textContent('#toast')), 'emoji annoncé');
+      assert.strictEqual((await calls('update_settings'))[0].settings.listen_for_images, true);
     }),
     test('2 bis. tout sélectionner', async ({ p }) => {
       await p.click('#btn-more');
@@ -342,13 +386,13 @@ function fakeApp() {
       assert.deepStrictEqual(await calls('set_discord_volume'), [{ volume: 0.5 }]);
       assert.strictEqual(await p.textContent('#dock-volume-value'), '50 %');
       assert.strictEqual((await calls('update_settings')).length, 0);
-      // Thème : Nuit par défaut, changé tout de suite dans Réglages > Général.
+      // Thème : Nuit par défaut, changé tout de suite dans Réglages > Affichage.
       assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'dark');
       await p.click('#btn-settings');
-      await p.click('.set-nav [data-tab=general]');
-      await p.selectOption('#theme-select', 'light');
+      await p.click('.set-nav [data-action=display-page]');
+      await p.click('[data-theme-is=jour]');
       assert.strictEqual(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
-      assert.strictEqual(await p.evaluate(() => localStorage.getItem('soundboard.theme')), 'light');
+      assert.strictEqual(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.affichage')).views[0].d.theme), 'jour');
     }),
     test('3 ter. le logo ramène à l\'accueil ; Envoyer se referme par son bouton ou par Échap', async ({ p }) => {
       const home = () => p.evaluate(() => ({
@@ -1181,7 +1225,7 @@ function fakeApp() {
       await drag(900);
       assert.ok((await listW()) <= 385, 'pas plus large que 380 px');
       await drag(260);
-      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.display')).sideTabsW), 260, 'largeur gardée');
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('soundboard.affichage')).views[0].d.side), 260, 'largeur gardée');
       await p.focus('#side-resize'); await p.keyboard.press('ArrowRight');
       assert.ok(Math.abs((await listW()) - 280) <= 2, 'flèche droite : +20 px');
       await p.dblclick('#side-resize');
@@ -1196,13 +1240,183 @@ function fakeApp() {
       assert.match(await p.textContent('#view-title'), /Jeux/);
       // Le réglage reflète le choix ; décoché, les onglets reviennent en haut.
       await p.click('#btn-settings');
-      await p.click('.set-nav [data-tab=general]');
-      assert.ok(await p.isChecked('[data-pref=sideTabs]'));
-      await p.uncheck('[data-pref=sideTabs]');
+      await p.click('.set-nav [data-action=display-page]');
+      assert.ok(await p.isChecked('#display-panel [data-k=pos][value=gauche]'));
+      await p.check('#display-panel [data-k=pos][value=haut]');
       await p.keyboard.press('Escape');
+      assert.ok(!(await p.isVisible('#display-panel')), 'Échap ferme la page');
       l = await layout();
       assert.ok(l.tabs[1].top === l.tabs[0].top, 'remis en haut');
       assert.match(await p.textContent('#side-tabs-lbl'), /Onglets à gauche/);
+    }),
+    test('26. page Affichage : voir, annuler, enregistrer, exporter, retrouver', async ({ p, calls, config, toast, shot }) => {
+      const css = (q, k) => p.$eval(q, (e, key) => getComputedStyle(e).getPropertyValue(key), k);
+      const D = (k) => p.evaluate((key) => Display.d[key], k);
+      const panel = (q) => `#display-panel ${q}`;
+      const open = async () => { await p.click('#btn-settings'); await p.click('.set-nav [data-action=display-page]'); };
+      // Une liste changée puis « Affichage » : le réglage n'est pas perdu.
+      await p.click('#btn-settings');
+      await p.click('.set-nav [data-tab=general]');
+      await p.setChecked('[name=close_to_tray]', true);
+      await p.click('.set-nav [data-action=display-page]');
+      await eventually(async () => (await config()).settings.close_to_tray === true, 'le réglage changé juste avant est gardé');
+      // Chaque thème change vraiment le fond, tout de suite.
+      const seen = new Set();
+      for (const t of ['nuit', 'noir', 'abysse', 'moka', 'jour', 'contraste']) { await p.click(panel(`[data-theme-is=${t}]`)); seen.add(await css('body', 'background-color')); }
+      assert.ok(seen.size >= 5, 'des fonds vraiment différents');
+      await p.check(panel('[data-k=clair][value=true]'), { force: true });
+      assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
+      // Une couleur illisible sur ce fond est corrigée pour les textes.
+      await p.click(panel('[data-theme-is=jour]'));
+      await p.click(panel('[data-accent="#e9e9e6"]'));
+      assert.match(await p.textContent(panel('[data-note]')), /Corrigée/);
+      assert.ok(await p.evaluate(() => Display.contrast(Display.accentColors().ink, '#ffffff') >= 4.5));
+      // Annuler, Rétablir, au clavier aussi.
+      await p.click(panel('[data-act=undo]'));
+      assert.equal(await D('accent'), '');
+      await p.keyboard.press('Control+y');
+      assert.equal(await D('accent'), '#e9e9e6');
+      await p.click(panel('[data-act=reset]'));
+      assert.equal(await D('theme'), 'nuit');
+      assert.match(await toast(), /affichage d'origine/);
+      await p.click('#toast button');
+      assert.equal(await D('theme'), 'jour', 'le retour à l\'origine s\'annule');
+      await p.click(panel('[data-act=reset]'));
+      // Tout arrêter, Micro et Réglages restent cliquables pendant les réglages.
+      for (const q of ['#btn-stop', '#mic-toggle', '#btn-settings']) assert.ok(await p.$eval(q, (e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), q);
+      await p.evaluate(() => window.app.emit('playing', [{ id: 'a', elapsed_ms: 100, duration_ms: 4000, looping: false }]));
+      await p.focus(panel('[data-k=dens][value=normal]'));
+      await p.keyboard.press('Escape');
+      assert.equal((await calls('stop_all')).length, 1, 'Échap arrête les sons, même dans la page');
+      assert.ok(await p.isVisible('#display-panel'));
+      await p.evaluate(() => window.app.emit('playing', []));
+      // Ce qu'on cache disparaît, les fonctions restent trouvables.
+      await p.click(panel('[data-act=more]'));
+      await p.click(panel('summary:has-text("Disposition")'));
+      for (const k of ['b_envoyer', 'b_ajouter', 't_top', 'vol', 'salon', 'count']) await p.click(panel(`[data-k=${k}]`));
+      for (const q of ['#tab-send', '#btn-add-menu', '.dock-vol']) assert.ok(!(await p.isVisible(q)), q);
+      assert.ok(!(await p.$$eval('#tabs .tab', (l) => l.map((t) => t.getAttribute('aria-label')))).includes('Les plus joués'));
+      await p.click(panel('[data-k=b_ligne]'));
+      assert.ok(await p.isVisible('#top-online'));
+      await p.fill('#search', 'envoyer');
+      assert.match(await p.textContent('#search-actions'), /Envoyer un extrait/);
+      await p.fill('#search', '');
+      // Cartes : emoji au lieu de l'image, onglet affiché.
+      await p.click(panel('summary:has-text("Forme et infos")'));
+      await p.click(panel('[data-k=tab]'));
+      assert.equal(await p.textContent(`${pad('a')} .meta`), 'Memes');
+      assert.ok(await p.isVisible(`${pad('a')} .meta`));
+      // Un onglet a sa vue et son tri à lui ; les autres gardent ceux de l'affichage.
+      await p.click(panel('summary:has-text("Mes onglets")'));
+      await p.click(panel('.dp-pick[data-name=Jeux]'));
+      await p.selectOption(panel('select[data-own=view]'), 'list');
+      assert.ok(await p.$eval('#grid', (g) => g.classList.contains('list')));
+      await p.click('.sg-tabs .tab[data-cat=Memes]');
+      assert.ok(!(await p.$eval('#grid', (g) => g.classList.contains('list'))));
+      // Ordre et couleur des onglets : changés et annulés comme le reste.
+      await p.click(panel('[data-tab-act=down][data-name=Memes]'));
+      await eventually(async () => (await config()).categories[0] === 'Jeux', 'Memes descend');
+      await p.click(panel('.dp-pick[data-name=Memes]'));
+      await p.click(panel('[data-tab-act=color][data-name="#4dabf7"]'));
+      await eventually(async () => (await config()).tab_styles.Memes?.color === '#4dabf7', 'couleur');
+      await p.click(panel('[data-act=undo]'));
+      await p.click(panel('[data-act=undo]'));
+      await eventually(async () => { const c = await config(); return c.categories[0] === 'Memes' && !c.tab_styles.Memes?.color; }, 'annulés');
+      await shot('affichage-page');
+      // Onglet renommé : sa vue le suit.
+      await p.evaluate(() => openTabDialog('rename', 'Jeux'));
+      await p.fill('#dlg-tab [name=tab_name]', 'Parties');
+      await p.click('#dlg-tab button[value=save]');
+      await eventually(() => p.evaluate(() => Display.tabOwn('Parties', 'view') === 'list' && !Display.tabOwn('Jeux', 'view')), 'vue gardée');
+      // Nouvel affichage, puis un clic en haut pour revenir ; aussi par la recherche.
+      await p.click(panel('[data-act=new]'));
+      await p.fill(panel('.dp-ask input'), 'Soirée');
+      await p.keyboard.press('Enter');
+      await p.click(panel('[data-theme-is=moka]'));
+      assert.equal(await p.evaluate(() => Display.views.map((v) => v.n + ':' + v.d.theme).join()), 'Normal:nuit,Jeu:noir,Rangement:nuit,Soirée:moka');
+      assert.ok(await p.isVisible('#views-select'), 'plus de trois affichages : une liste');
+      await p.click(panel('[data-act=close]'));
+      await p.fill('#search', 'affichage jeu');
+      await p.click('#search-actions button');
+      assert.equal(await D('theme'), 'noir');
+      // Exporter puis importer : pareil. Un fichier abîmé ne change rien.
+      await p.selectOption('#views-select', { label: 'Soirée' });
+      await open();
+      await p.click(panel('[data-act=export]'));
+      await eventually(() => p.evaluate(() => !!window.app.exported), 'exporté');
+      for (const bad of ['{oups', '{"version":1}', 'null']) {
+        await p.evaluate((t) => { window.app.toImport = t; }, bad);
+        await p.click(panel('[data-act=import]'));
+        await eventually(async () => /abîmé/.test(await toast()), 'refusé');
+        assert.equal(await p.evaluate(() => Display.views.length), 4);
+      }
+      await p.evaluate(() => { const o = JSON.parse(window.app.exported.text); o.reglages.size = 9999; o.reglages.pirate = '<img>'; window.app.toImport = JSON.stringify(o); });
+      await p.click(panel('[data-act=import]'));
+      await eventually(() => p.evaluate(() => Display.views.length === 5), 'importé');
+      assert.deepStrictEqual(await p.evaluate(() => [Display.d.theme, Display.d.size, 'pirate' in Display.d]), ['moka', 140, false]);
+      // Un réglage se retrouve depuis « Chercher un réglage ».
+      await p.click('#btn-settings');
+      await p.fill('#set-search', 'arrondi');
+      await p.click('#set-results button');
+      assert.ok(await p.isVisible(panel('[data-k=rad]')));
+      // Au redémarrage, tout est là, même si seul le fichier reste.
+      await eventually(() => p.evaluate(() => JSON.parse(sessionStorage.getItem('fichier')).views.length === 5), 'écrit dans le fichier');
+      await p.evaluate(() => localStorage.removeItem('soundboard.affichage'));
+      await p.reload();
+      await p.waitForSelector('#grid .pad');
+      await eventually(async () => (await D('theme')) === 'moka', 'relu du fichier');
+    }),
+    test('27. image de fond réduite ; préférences abîmées ou anciennes', async ({ p, toast, shot }) => {
+      const boot = async (ls, file, broken) => {
+        // L'écriture du fichier attend un peu : elle ne doit pas tomber après le ménage.
+        await p.waitForTimeout(400);
+        await p.evaluate(([l, f, b]) => {
+          for (const k of Object.keys(localStorage)) if (!k.includes('seenVersion')) localStorage.removeItem(k);
+          sessionStorage.clear();
+          for (const k in l) localStorage.setItem(k, l[k]);
+          if (f != null) sessionStorage.setItem('fichier', f);
+          if (b) sessionStorage.setItem('fichierAbime', '1');
+        }, [ls, file, broken]);
+        await p.reload();
+        await p.waitForSelector('#grid .pad');
+        await p.waitForTimeout(100);
+        return p.evaluate(() => Display.d);
+      };
+      // Une grande photo : réduite à 1920 px, floutée et assombrie une fois pour toutes.
+      await p.evaluate(() => openDisplay('back'));
+      await p.check('#display-panel [data-k=back][value=image]', { force: true });
+      const big = await p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 5000; c.height = 3000; const g = c.getContext('2d'); g.fillStyle = '#3a7'; g.fillRect(0, 0, 5000, 3000); const b = await new Promise((r) => c.toBlob(r, 'image/png')); return [...new Uint8Array(await b.arrayBuffer())]; });
+      await p.setInputFiles('#display-panel input[type=file]', { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(big) });
+      await eventually(async () => /1920 × 1152/.test(await p.textContent('#display-panel [data-info]')), 'réduite');
+      await eventually(() => p.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage.startsWith('url("data:image/jpeg')), 'affichée');
+      // Et vraiment visible : un coin vide de la page n'est plus de la couleur du thème.
+      const corner = async () => (await p.screenshot({ clip: { x: 4, y: 560, width: 8, height: 8 } })).toString('base64');
+      const withImage = await corner();
+      await p.evaluate(() => Display.set('back', 'degrade'));
+      const withGradient = await corner();
+      await p.evaluate(() => Display.set('back', 'uni'));
+      const plain = await corner();
+      assert.ok(withImage !== plain && withGradient !== plain && withImage !== withGradient, 'image et dégradé visibles');
+      await p.evaluate(() => Display.set('back', 'image'));
+      await shot('affichage-image');
+      await p.setInputFiles('#display-panel input[type=file]', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('pas une image') });
+      await eventually(async () => /illisible/.test(await toast()), 'fichier qui n\'est pas une image');
+      // Anciens réglages repris au premier lancement.
+      let d = await boot({ 'soundboard.theme': 'light', 'soundboard.view': 'list', 'soundboard.sort': 'name', 'soundboard.padSize': '180', 'soundboard.display': '{"zoom":"1.25","reduceMotion":true,"sideTabs":true,"sideTabsW":260}' });
+      assert.deepStrictEqual([d.theme, d.view, d.sort, d.size, d.zoom, d.motion, d.pos, d.side], ['jour', 'list', 'name', 180, '1.25', 'reduced', 'gauche', 260]);
+      d = await boot({ 'soundboard.theme': 'auto', 'soundboard.display': '{"contrast":true}' });
+      assert.deepStrictEqual([d.theme, d.follow], ['contraste', true]);
+      // Abîmé : l'affichage d'origine, sans plantage, et on le dit.
+      for (const bad of ['{oups', 'null', '[]', '{"views":[]}', '{"views":"x"}']) {
+        d = await boot({ 'soundboard.affichage': bad });
+        assert.equal(JSON.stringify(d), await p.evaluate(() => JSON.stringify(Display.BASE)), bad);
+        assert.match(await toast(), /abîmé/);
+      }
+      d = await boot({}, null, true);
+      assert.match(await toast(), /abîmé/);
+      // Une seule valeur folle : elle seule revient à l'origine.
+      d = await boot({}, JSON.stringify({ at: 5, cur: 9, views: [{ n: 7, d: { theme: 'moka', size: -4, accent: 'url(x)', dur: 'oui' } }, null], tabs: { Memes: { view: 'zzz', sort: 'name' } } }));
+      assert.deepStrictEqual([d.theme, d.size, d.accent, d.dur], ['moka', 140, '', true]);
     }),
     test('22. partager une appli : liste, rappel, en direct, volume, ✕, Windows ancien', async ({ p, calls, slide, toast, shot }) => {
       // Au repos, « Partager une appli » est dans le menu « Plus » ; en direct, la pastille rouge est en bas.
@@ -1266,6 +1480,34 @@ function fakeApp() {
       await p.click('#btn-settings');
       await p.click('.set-nav [data-tab=keys]');
       assert.strictEqual(await p.$eval('#dlg-settings [name=app_share_hotkey]', (i) => i.dataset.hotkey), 'Ctrl+Alt+KeyM');
+    }),
+    test('Recherche en ligne : site muet, réessai, page répétée', async ({ p }) => {
+      await p.evaluate(() => {
+        window.mode = 'mute';
+        window.app.cmds.search_online = () => {
+          if (window.mode === 'mute') return new Promise((ok) => { window.lateAnswer = ok; });
+          if (window.mode === 'down') return Promise.reject('MyInstants met trop de temps à répondre.');
+          return [{ name: 'Vine boom', url: 'u1' }];
+        };
+      });
+      await viaAdd(p, 'Chercher en ligne');
+      await p.fill('#online-form [name=q]', 'boom');
+      await p.click('#online-form button');
+      await p.waitForSelector('.online-wait');
+      // Une deuxième recherche remplace la première, dont la réponse tardive est ignorée.
+      await p.evaluate(() => { window.mode = 'down'; });
+      await p.click('#online-form button');
+      await p.waitForSelector('.online-wait button');
+      await p.evaluate(() => window.lateAnswer([{ name: 'Trop tard', url: 'u9' }]));
+      assert.match(await p.textContent('#online-results'), /^MyInstants met trop de temps à répondre\. Réessayer$/);
+      await p.evaluate(() => { window.mode = 'ok'; });
+      await p.click('.online-wait button');
+      await p.waitForSelector('#online-results .row');
+      // Le site redonne la même page : pas de doublon, et la liste s'arrête.
+      await p.click('#online-more');
+      await p.waitForSelector('#online-more', { state: 'hidden' });
+      await p.waitForSelector('.online-wait', { state: 'detached' });
+      assert.strictEqual(await p.locator('#online-results .row').count(), 1);
     }),
     test('Mot magique : réglage, mot du son, mot inconnu, son lancé', async ({ p, sound, config, toast, shot }) => {
       await p.click('#btn-settings');

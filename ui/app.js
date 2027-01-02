@@ -397,8 +397,13 @@ function openTab(value) {
   window.scrollTo({ top: 0 });
 }
 
+/** Onglets tout prêts que l'affichage actuel cache. */
+const tabHidden = (tab) => !Display.d[{ [FAV_TAB]: "t_fav", [RECENT_TAB]: "t_rec", [TOP_TAB]: "t_top", [KEY_TAB]: "t_key" }[tab]];
+
 function renderTabs() {
+  syncDisplayTabs();
   const cats = categories();
+  if (isSpecialTab(currentTab) && tabHidden(currentTab)) currentTab = null;
   if (currentTab && !isSpecialTab(currentTab) && !cats.includes(currentTab)) currentTab = null;
   const tab = (label, value, iconName, count) => {
     const b = document.createElement("button");
@@ -457,15 +462,19 @@ function renderTabs() {
     ? []
     : [
         tab("Tous", null, null, state.config.sounds.length),
-        tab("Favoris", FAV_TAB, null, state.config.sounds.filter((s) => s.favorite).length),
-        tab("Récents", RECENT_TAB, null),
-        tab("Les plus joués", TOP_TAB, null),
-        tab("Avec raccourci", KEY_TAB, null, state.config.sounds.filter((s) => s.hotkey).length),
+        ...[
+          ["Favoris", FAV_TAB, state.config.sounds.filter((s) => s.favorite).length],
+          ["Récents", RECENT_TAB],
+          ["Les plus joués", TOP_TAB, null, "Tes 20 sons les plus joués"],
+          ["Avec raccourci", KEY_TAB, state.config.sounds.filter((s) => s.hotkey).length, "Les sons que tu lances avec une touche du clavier"],
+        ]
+          .filter(([, value]) => !tabHidden(value))
+          .map(([label, value, count, title]) => {
+            const b = tab(label, value, null, count);
+            if (title) b.title = title;
+            return b;
+          }),
       ];
-  if (special.length) {
-    special[3].title = "Tes 20 sons les plus joués";
-    special[4].title = "Les sons que tu lances avec une touche du clavier";
-  }
   // La bibliothèque d'abord, puis tes onglets, à la suite sur une ligne.
   const count = (c) => state.config.sounds.filter((s) => s.category === c).length;
   // Titre « Mes onglets » : visible seulement quand les onglets sont à gauche.
@@ -610,6 +619,7 @@ function setChildren(parent, nodes) {
 }
 
 function renderGrid() {
+  applyView();
   const grid = $("#grid");
   const q = fold($("#search").value.trim()).replace(/\s+/g, " ");
   // Sans accents ni majuscules, dans le nom ou l'onglet ; chaque mot tapé
@@ -644,10 +654,10 @@ function renderGrid() {
   }
   const pads = [];
   // En liste, une ligne d'en-tête comme une playlist.
-  if (viewMode === "list" && sounds.length) pads.push(listHeader());
+  if (viewMode() === "list" && sounds.length) pads.push(listHeader());
   // Calculé une fois ici, pas pour chaque tuile (600 sons : 600 × 600 passages).
   const tabCount = categories().length;
-  padTabShown = !!((currentTab && !isSpecialTab(currentTab)) || (!currentTab && tabCount));
+  padTabShown = !Display.d.tab && !!((currentTab && !isSpecialTab(currentTab)) || (!currentTab && tabCount));
   // Une recherche montre une seule liste, classée (pas par onglet).
   const groups = !currentTab && tabCount && !q ? soundGroups(sounds, true) : null;
   if (groups) {
@@ -915,6 +925,7 @@ dlgTab.addEventListener("close", async () => {
         localStorage.setItem(TAB_KEY, value);
       } catch {}
     }
+    Display.moveTab(name, value);
     // Un groupe replié le reste sous son nouveau nom.
     if (closedGroups.delete(name)) {
       closedGroups.add(value);
@@ -927,6 +938,7 @@ dlgTab.addEventListener("close", async () => {
       toast(merged ? `« ${name} » regroupé avec « ${value} »` : `Onglet renommé en « ${value} »`);
     }
   } else if (await call("rename_tab", { old: name, new: null })) {
+    Display.moveTab(name, null);
     toast(`Onglet « ${name} » supprimé`);
   }
 });
@@ -1048,7 +1060,7 @@ function openImageMenu(sound, anchor, at) {
   };
   place();
   if (!hasKey) return;
-  invoke("suggest_images", { name: sound.name }).then(
+  invoke("suggest_images", { id: sound.id, name: sound.name }).then(
     (found) => {
       if (ctxMenu.hidden || !ctxMenu.contains(grid)) return;
       grid.textContent = found.length ? "" : "Aucune image trouvée avec ce nom.";
@@ -1442,12 +1454,15 @@ async function fetchMissingImages() {
 
 // ---------- Tri et affichage ----------
 
-let sortMode = "favorites";
-let viewMode = "grid";
-try {
-  sortMode = localStorage.getItem("soundboard.sort") || sortMode;
-  viewMode = localStorage.getItem("soundboard.view") || viewMode;
-} catch {}
+// Choisis dans Réglages › Affichage, ou ici avec « Grille / Liste » et le tri.
+// Un onglet peut avoir les siens : ils passent alors avant ceux de l'affichage.
+const ownTab = () => (currentTab && !isSpecialTab(currentTab) ? currentTab : null);
+const sortMode = () => Display.own(ownTab(), "sort");
+const viewMode = () => Display.own(ownTab(), "view");
+function setViewOrSort(key, value) {
+  if (Display.tabOwn(ownTab(), key)) Display.setTab(ownTab(), key, value);
+  else Display.set(key, value);
+}
 
 /** Durée jouée (découpe comprise) en millisecondes, ou null si inconnue. */
 function playDuration(sound) {
@@ -1488,39 +1503,30 @@ function sortSounds(list) {
     added: (a, b) => (b.added_at || 0) - (a.added_at || 0) || mine(b, a),
     duration: (a, b) => (playDuration(a) ?? Infinity) - (playDuration(b) ?? Infinity) || mine(a, b),
     color: (a, b) => hue(a.color) - hue(b.color) || mine(a, b),
-  }[sortMode] || mine;
+  }[sortMode()] || mine;
   return [...list].sort(by);
 }
 
 /** Le glisser-déposer ne sert qu'aux ordres choisis à la main. */
 function canReorder() {
-  return !isSpecialTab(currentTab) && (sortMode === "manual" || sortMode === "favorites");
+  return !isSpecialTab(currentTab) && ["manual", "favorites"].includes(sortMode());
 }
 
 function applyView() {
-  $("#grid").classList.toggle("list", viewMode === "list");
-  $(".sg-tabs .size").hidden = viewMode === "list";
-  document.querySelectorAll(".view-toggle button").forEach((b) => b.classList.toggle("on", b.dataset.view === viewMode));
+  const list = viewMode() === "list";
+  const grid = $("#grid");
+  grid.classList.toggle("list", list);
+  // Petites tuiles : pas la place pour trois boutons au survol, l'étoile
+  // passe dans le menu « ⋯ ».
+  grid.classList.toggle("compact", Display.d.size < 130);
+  $(".sg-tabs .size").hidden = list;
+  $("#pad-size").value = Display.d.size;
+  $("#sort").value = sortMode();
+  for (const b of $$(".sg-tools .view-toggle button")) b.classList.toggle("on", (b.dataset.view === "list") === list);
 }
 
-$("#sort").value = sortMode;
-$("#sort").addEventListener("change", (e) => {
-  sortMode = e.target.value;
-  try {
-    localStorage.setItem("soundboard.sort", sortMode);
-  } catch {}
-  renderGrid();
-});
-document.querySelectorAll(".view-toggle button").forEach((b) =>
-  b.addEventListener("click", () => {
-    viewMode = b.dataset.view;
-    try {
-      localStorage.setItem("soundboard.view", viewMode);
-    } catch {}
-    applyView();
-    renderGrid();
-  }),
-);
+$("#sort").addEventListener("change", (e) => setViewOrSort("sort", e.target.value));
+for (const b of $$(".sg-tools .view-toggle button")) b.addEventListener("click", () => setViewOrSort("view", b.dataset.view));
 applyView();
 
 function listHeader() {
@@ -1538,7 +1544,7 @@ function listHeader() {
 // Tuiles déjà construites, reprises telles quelles tant que le son n'a pas
 // changé : chaque lettre tapée dans la recherche refaisait toutes les tuiles
 // (plus d'un dixième de seconde par lettre avec 600 sons).
-const padCache = new WeakMap();
+let padCache = new WeakMap();
 // Une nouvelle photo de l'état apporte de nouveaux objets pour les mêmes
 // sons : la tuile d'un son resté identique est reprise elle aussi. Sinon un
 // favori coché ou un volume changé refaisait toute la grille.
@@ -1577,16 +1583,24 @@ function padFor(sound, index) {
   return pad;
 }
 
+/** Noir ou blanc : ce qui se lit le mieux sur la couleur d'un son. */
+const inks = new Map();
+function inkOn(color) {
+  if (!inks.has(color)) inks.set(color, /^#[0-9a-f]{6}$/i.test(color) && Display.contrast(color, "#ffffff") > Display.contrast(color, "#15171a") ? "#ffffff" : "#15171a");
+  return inks.get(color);
+}
+
 function padElement(sound, index) {
   const pad = document.createElement("button");
   pad.type = "button";
   pad.className = "pad" + (selection.has(sound.id) ? " selected" : "");
   pad.dataset.id = sound.id;
   pad.style.setProperty("--pad-color", sound.color);
+  pad.style.setProperty("--pad-ink", inkOn(sound.color));
 
   const icon = document.createElement("span");
   const emoji = sound.emoji || autoEmoji(sound.name);
-  if (sound.image_still) {
+  if (sound.image_still && Display.d.pic === "image") {
     // Image fixe au repos, animée pendant que le son joue (voir renderPlaying).
     icon.className = "icon image";
     icon.append(stillCanvas(sound.image_still));
@@ -1785,12 +1799,14 @@ function startReorder(e, pad, sound) {
     target = over;
     target?.classList.add("drag-over");
   };
-  const up = () => {
+  const up = (ev) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
     pad.style.opacity = "";
     target?.classList.remove("drag-over");
-    if (!dragging) return;
+    // Geste interrompu par Windows (tactile, autre fenêtre) : rien n'est rangé.
+    if (!dragging || ev.type === "pointercancel") return;
     // Le clic qui suit le relâchement ne doit pas jouer le son.
     reorder.justDropped = true;
     setTimeout(() => (reorder.justDropped = false), 0);
@@ -1812,6 +1828,7 @@ function startReorder(e, pad, sound) {
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 function flash(id) {
@@ -1911,7 +1928,7 @@ async function searchImages() {
   try {
     // Le nom du son tel quel : la recherche des images automatiques (nom
     // nettoyé, les plus proches d'abord) ; sinon les mots tapés.
-    found = query === editing.name ? await invoke("suggest_images", { name: query }) : await invoke("search_images", { query });
+    found = query === editing.name ? await invoke("suggest_images", { id: editing.id, name: query }) : await invoke("search_images", { query });
   } catch (e) {
     results.textContent = String(e);
     return;
@@ -2839,6 +2856,7 @@ function fillDeviceSelects(chosen) {
 // connue (tenue à jour toutes les 3 s) ; la liste fraîche, lente à obtenir
 // de Windows, arrive juste après sans perdre ce qui a été choisi.
 async function openSettings() {
+  settingsTouched = false;
   const s = state.config.settings;
   fillDeviceSelects(s);
   formSettings.mic_enabled.checked = s.mic_enabled;
@@ -2860,6 +2878,7 @@ async function openSettings() {
   for (const k of SETTINGS_HOTKEYS) setHotkeyInput(formSettings[k], s[k]);
   fillArrivalSelect(s.arrival_sound);
   formSettings.magic_words.checked = !!s.magic_words;
+  formSettings.listen_for_images.checked = !!s.listen_for_images;
   formSettings.keys_free_in_games.checked = !!s.keys_free_in_games;
   invoke("magic_status").then(renderMagicStatus).catch(() => {});
   formSettings.phone_enabled.checked = s.phone_enabled;
@@ -2919,6 +2938,14 @@ for (const b of $$(".set-nav [data-tab]", dlgSettings)) {
     showSettingsTab(b.dataset.tab);
   });
 }
+// « Affichage » s'ouvre à côté des sons : la fenêtre des réglages se ferme, en
+// gardant ce qui vient d'y être changé.
+let settingsTouched = false;
+for (const type of ["input", "change"]) dlgSettings.addEventListener(type, (e) => (settingsTouched ||= !!e.target.name));
+$('[data-action="display-page"]', dlgSettings).addEventListener("click", () => {
+  dlgSettings.close(settingsTouched ? "save" : "go");
+  openDisplay();
+});
 try { showSettingsTab(localStorage.getItem("soundboard.settingsTab") || "sound"); } catch {}
 
 // ---------- Chercher un réglage ----------
@@ -2945,10 +2972,6 @@ const SETTING_WORDS = {
   phone_enabled: "télécommande android qr code wifi mobile",
   launch_at_startup: "démarrer windows ouverture",
   close_to_tray: "croix fermer quitter",
-  zoom: "agrandir texte gros",
-  theme: "couleur look apparence sombre clair nuit jour windows",
-  contrast: "lisible",
-  reduceMotion: "gif animation",
 };
 
 /** Tous les réglages : leur nom, leur rubrique et le texte où chercher. */
@@ -2965,7 +2988,7 @@ function settingEntries() {
     while (head && head.tagName !== "H3") head = head.previousElementSibling;
     const tab = $(`.set-nav [data-tab="${pane.dataset.pane}"]`, dlgSettings).textContent.trim();
     const section = head?.textContent.trim() ?? "";
-    const words = SETTING_WORDS[control?.name || control?.dataset.pref || (control?.id === "theme-select" ? "theme" : "")] ?? "";
+    const words = SETTING_WORDS[control?.name || ""] ?? "";
     const options = $$("option", el).length < 12 ? $$("option", el).map((o) => o.textContent).join(" ") : "";
     return [{ el, control, label, tab: pane.dataset.pane, where: section && section !== tab ? `${tab} › ${section}` : tab, name: fold(label), text: fold([label, $("small", el)?.textContent, section, tab, words, options].join(" ")) }];
   });
@@ -2977,7 +3000,7 @@ function renderSettingSearch() {
   setResults.hidden = !q;
   if (!q) return setResults.replaceChildren();
   const words = q.split(/\s+/);
-  const hits = settingEntries()
+  const hits = [...settingEntries(), ...displayEntries()]
     .filter((s) => words.every((w) => s.text.includes(w)))
     // D'abord ceux dont le nom contient ce qu'on tape.
     .sort((a, b) => words.every((w) => b.name.includes(w)) - words.every((w) => a.name.includes(w)));
@@ -2989,7 +3012,7 @@ function renderSettingSearch() {
     const where = document.createElement("small");
     where.textContent = s.where;
     b.append(name, where);
-    b.addEventListener("click", () => goToSetting(s));
+    b.addEventListener("click", () => (s.run ?? goToSetting)(s));
     return b;
   });
   if (!rows.length) {
@@ -3055,12 +3078,13 @@ const FEATURES = [
     ["Texte lu à voix haute", "Tape une phrase : une voix de Windows la lit, tout de suite ou gardée en son.", OPEN, leaveSettings(() => $("#btn-tts").click())],
     ["Importer un pack", "Un fichier .zip de sons donné par un pote.", OPEN, leaveSettings(() => $("#btn-import").click())],
     ["Suivre le pack d'un pote", "Colle son lien : ses nouveaux sons arrivent tout seuls dans un onglet à son nom.", OPEN, leaveSettings(() => $("#btn-follow").click())],
-    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF si tu as mis ta clé GIPHY gratuite. « Refaire » relance la recherche pour celles trouvées toutes seules.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+    ["Images automatiques", "Chaque son reçoit un emoji d'après son nom, et un GIF qui lui ressemble si tu as mis ta clé GIPHY gratuite. Un son ajouté par lien prend l'image de la vidéo. « Refaire » relance la recherche pour celles trouvées toutes seules.", SEE, seeSetting("general", "Illustrer les sons sans image")],
+    ["Écouter les paroles des sons", "Quand le nom ne suffit pas, l'appli écoute ce qui est dit dans le son pour lui trouver un GIF. Éteint au départ.", SEE, seeSetting("general", "Écouter les paroles des sons")],
   ]],
   ["Ranger et retrouver", [
     ["Chercher", "Tape n'importe où dans la fenêtre. Entrée joue le premier son trouvé. La barre trouve aussi les actions (« lien », « micro », « stat »…)."],
     ["Onglets", "« + Onglet » crée un onglet. Glisse un son dessus pour l'y ranger. Clic droit sur un onglet pour son nom, son emoji et sa couleur.", "Nouvel onglet", leaveSettings(() => openTabDialog("new"))],
-    ["Onglets dans une barre à gauche", "En colonne sur le côté, avec leur nom en entier. Glisse son bord droit pour changer sa largeur.", SEE, seeSetting("general", "Onglets dans une barre à gauche")],
+    ["Onglets dans une barre à gauche", "En colonne sur le côté, avec leur nom en entier. Glisse son bord droit pour changer sa largeur.", SEE, leaveSettings(() => openDisplay("pos"))],
     ["Favoris, Récents, Les plus joués, Avec raccourci", "Les premiers onglets, toujours là. L'étoile d'un son le met dans les favoris."],
     ["Grille ou liste, tri, taille des tuiles", "À droite des onglets. La taille des tuiles est dans le « ⋯ » juste à côté."],
     ["Plusieurs sons d'un coup", "Ctrl + clic sur les sons, puis favori, couleur, volume, onglet, export ou suppression en une fois.", "Sélectionner", leaveSettings(() => $("#btn-select").click())],
@@ -3109,7 +3133,9 @@ const FEATURES = [
     ["Envoyer une vidéo depuis le téléphone", "Choisis le passage au doigt sur la barre de temps, et regarde-le avant d'envoyer."],
   ]],
   ["L'appli", [
-    ["Thème Nuit, Jour ou comme Windows", "Et la taille de l'interface (Ctrl + et Ctrl -).", SEE, seeSetting("general", "Thème")],
+    ["Changer l'affichage", "Six thèmes, ta couleur, une image de fond, la taille du texte, la forme des cartes et ce qui reste visible. Chaque changement se voit tout de suite et s'annule.", OPEN, leaveSettings(() => openDisplay())],
+    ["Plusieurs affichages", "« Normal », « Jeu », « Rangement » ou les tiens : passe de l'un à l'autre en un clic en haut de la fenêtre, exporte-les ou donne-les à un pote.", OPEN, leaveSettings(() => openDisplay())],
+    ["Taille de toute la fenêtre", "Ctrl + et Ctrl -, et Ctrl 0 pour revenir à 100 %.", SEE, leaveSettings(() => openDisplay("zoom"))],
     ["Démarrer avec Windows, rester près de l'horloge", "Les raccourcis marchent fenêtre fermée. Clic droit sur l'icône près de l'horloge pour quitter vraiment.", SEE, seeSetting("general", "Lancer au démarrage de Windows")],
     ["Sauvegarder et restaurer", "Tous tes sons et réglages dans un seul fichier, pour changer de PC.", SEE, seeSetting("general", "Sauvegarder toute ma soundboard")],
     ["Mises à jour", "Un bandeau apparaît quand une version sort. « Quoi de neuf » montre ce qui a changé.", "Quoi de neuf", () => showNews(state.version, false)],
@@ -3334,6 +3360,12 @@ $('[data-action="giphy-key"]', dlgSettings).addEventListener("click", (e) => {
   call("open_giphy_key_page");
 });
 
+/** « Écouter les paroles » coché mais pas encore enregistré : compte déjà pour la recherche lancée. */
+async function keepListenChoice() {
+  const on = formSettings.listen_for_images.checked;
+  if (on !== !!state.config.settings.listen_for_images) await saveSettings({ listen_for_images: on });
+}
+
 $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e) => {
   const button = e.currentTarget;
   if (!state.config.settings.giphy_key) {
@@ -3343,14 +3375,25 @@ $('[data-action="auto-images"]', dlgSettings).addEventListener("click", async (e
   button.disabled = true;
   button.textContent = "Recherche…";
   try {
+    await keepListenChoice();
     const n = await invoke("auto_images", { ids: null });
-    toast(n ? `${n} son${n > 1 ? "s" : ""} illustré${n > 1 ? "s" : ""}` : "Tous tes sons ont déjà une image (ou rien n'a été trouvé).");
+    toast(n ? `${n} son${n > 1 ? "s" : ""} illustré${n > 1 ? "s" : ""}` : "Tous tes sons ont déjà une image, ou aucun GIF ne leur ressemble.");
   } catch (err) {
     toast(String(err), true);
   } finally {
     button.disabled = false;
     button.textContent = "Illustrer";
   }
+});
+
+// Avancement (et premier téléchargement) sur le bouton qui a lancé la recherche.
+listen("images-status", ({ payload }) => {
+  const buttons = dlgSettings.querySelectorAll('[data-action="auto-images"], [data-action="redo-images"]');
+  const busy = [...buttons].find((b) => b.disabled);
+  if (busy) busy.textContent = payload;
+  // « Changer d'image… » attend aussi le premier téléchargement.
+  const grid = ctxMenu.hidden ? null : ctxMenu.querySelector(".ctx-images");
+  if (grid && !grid.children.length && payload.startsWith("Première fois")) grid.textContent = payload;
 });
 
 $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e) => {
@@ -3371,7 +3414,7 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
   if (unknown) {
     choice = await ask(
       "Refaire les images automatiques ?",
-      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
+      `${plural(unknown, "image")} GIPHY ${unknown > 1 ? "datent" : "date"} d'avant cette version : l'appli ne sait pas si tu ${unknown > 1 ? "les as choisies" : "l'as choisie"} toi-même. Si aucun GIF ne ressemble au son, il reprend son emoji. Les images venues de ton PC ou d'un extrait ne bougent jamais.`,
       [
         { label: "Annuler", value: "no" },
         ...(auto ? [{ label: auto > 1 ? `Seulement les ${auto} automatiques` : "Seulement l'automatique", value: "auto" }] : []),
@@ -3379,7 +3422,7 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
       ],
     );
   } else {
-    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Un son pour lequel rien de mieux n'est trouvé garde la sienne.`, [
+    choice = await ask("Refaire les images automatiques ?", `${plural(auto, "image")} trouvée${auto > 1 ? "s" : ""} toute${auto > 1 ? "s" : ""} seule${auto > 1 ? "s" : ""} ${auto > 1 ? "seront cherchées" : "sera cherchée"} à nouveau. Si aucun GIF ne ressemble au son, il reprend son emoji.`, [
       { label: "Annuler", value: "no" },
       { label: "Refaire", value: "auto" },
     ]);
@@ -3388,8 +3431,12 @@ $('[data-action="redo-images"]', dlgSettings).addEventListener("click", async (e
   button.disabled = true;
   button.textContent = "Recherche…";
   try {
-    const n = await invoke("redo_auto_images", { unknown: choice === "all" });
-    toast(n ? `${plural(n, "image")} refaite${n > 1 ? "s" : ""}` : "Rien n'a été trouvé : les images restent comme avant.");
+    await keepListenChoice();
+    const { done, cleared } = await invoke("redo_auto_images", { unknown: choice === "all" });
+    const parts = [];
+    if (done) parts.push(`${plural(done, "image")} refaite${done > 1 ? "s" : ""}`);
+    if (cleared) parts.push(`${plural(cleared, "son")} sans GIF ressemblant : emoji à la place`);
+    toast(parts.join(", ") || "Rien n'a pu être refait : les images restent comme avant.");
   } catch (err) {
     toast(String(err), true);
   } finally {
@@ -3452,6 +3499,7 @@ dlgSettings.addEventListener("close", () => {
     keys_free_in_games: f.keys_free_in_games.checked,
     arrival_sound: f.arrival_sound.value || null,
     magic_words: f.magic_words.checked,
+    listen_for_images: f.listen_for_images.checked,
     replay_enabled: f.replay_enabled.checked,
     duck_enabled: f.duck_enabled.checked,
     duck_level: Number(f.duck_level.value),
@@ -3773,62 +3821,42 @@ async function verifySetup() {
     : "✓ Tout est prêt : tes sons et ta voix partent bien dans le câble. Joue un son dans un salon Discord pour l'entendre avec tes potes.";
 }
 
-// ---------- Mode nuit ----------
+// ---------- Affichage ----------
+// Les réglages et leur page sont dans display.js et display-panel.js. Ici :
+// ce que l'appli doit redessiner quand ils changent.
 
-// ---------- Affichage : taille, contraste, animations ----------
-// Préférences gardées sur ce PC (comme le thème).
-
-const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const PREF_DEFAULTS = { zoom: "1", contrast: false, reduceMotion: false, sideTabs: false, sideTabsW: 220 };
-const ZOOMS = ["0.9", "1", "1.1", "1.25", "1.5"];
-const prefs = { ...PREF_DEFAULTS };
-try {
-  Object.assign(prefs, JSON.parse(localStorage.getItem("soundboard.display") || "{}"));
-} catch {}
-const reducedMotion = () => prefs.reduceMotion || motionQuery.matches;
-
-// Largeur de la barre des onglets à gauche, glissée à la souris.
-const SIDE_W = { min: 150, max: 380, base: 220 };
-const clampSideW = (w) => Math.round(Math.min(SIDE_W.max, Math.max(SIDE_W.min, Number(w) || SIDE_W.base)));
-function applyDisplay() {
-  const root = document.documentElement;
-  // Zoom de la fenêtre elle-même (comme Ctrl + dans un navigateur).
-  invoke("set_zoom", { scale: Number(prefs.zoom) || 1 }).catch(() => {});
-  root.classList.toggle("contrast", !!prefs.contrast);
-  root.classList.toggle("reduce-motion", reducedMotion());
-  // Onglets en colonne à gauche, pour qui préfère une barre latérale.
-  root.classList.toggle("side-tabs", !!prefs.sideTabs);
-  root.style.setProperty("--side-tabs-user", clampSideW(prefs.sideTabsW) + "px");
-  const sideLbl = document.getElementById("side-tabs-lbl");
-  if (sideLbl) sideLbl.textContent = prefs.sideTabs ? "Onglets en haut" : "Onglets à gauche";
-  for (const el of $$("[data-pref]", dlgSettings)) {
-    if (el.type === "checkbox") el.checked = !!prefs[el.dataset.pref];
-    else el.value = prefs[el.dataset.pref];
+const ZOOMS = Display.RULES.zoom;
+const reducedMotion = Display.reduced;
+const clampSideW = (w) => Math.round(Math.min(Display.RULES.side[1], Math.max(Display.RULES.side[0], Number(w) || Display.BASE.side)));
+function applyDisplay(changed = new Set()) {
+  $("#side-tabs-lbl").textContent = Display.d.pos === "gauche" ? "Onglets en haut" : "Onglets à gauche";
+  if (dlgSound.open) drawTrim();
+  if (!state) return;
+  // Image ou emoji : les tuiles gardées ne sont plus bonnes.
+  if (changed.has("pic")) {
+    padCache = new WeakMap();
+    padById.clear();
   }
-  if (state) renderPlaying();
+  const touched = (...keys) => keys.some((k) => changed.has(k));
+  if (touched("t_fav", "t_rec", "t_top", "t_key", "tabs")) renderTabs();
+  if (touched("pic", "tab", "view", "sort", "size", "tabs", "t_fav", "t_rec", "t_top", "t_key")) renderGrid();
+  if (touched("motion")) {
+    dockShown.id = null;
+    for (const img of $$("#grid img.anim")) img.remove();
+    renderPlaying();
+  }
 }
-function setPref(key, value) {
-  prefs[key] = value;
-  try {
-    localStorage.setItem("soundboard.display", JSON.stringify(prefs));
-  } catch {}
-  applyDisplay();
-}
-for (const el of $$("[data-pref]", dlgSettings)) {
-  // Appliqué tout de suite, sans attendre « Enregistrer ».
-  el.addEventListener("change", () => setPref(el.dataset.pref, el.type === "checkbox" ? el.checked : el.value));
-}
-motionQuery.addEventListener("change", applyDisplay);
+Display.onChange(applyDisplay);
 document.addEventListener("keydown", (e) => {
   if (!e.ctrlKey || e.altKey) return;
-  const i = Math.max(0, ZOOMS.indexOf(String(prefs.zoom)));
+  const i = Math.max(0, ZOOMS.indexOf(Display.d.zoom));
   let next = null;
   if (e.key === "+" || e.key === "=") next = ZOOMS[Math.min(ZOOMS.length - 1, i + 1)];
   else if (e.key === "-") next = ZOOMS[Math.max(0, i - 1)];
   else if (e.key === "0") next = "1";
   if (next == null) return;
   e.preventDefault();
-  setPref("zoom", next);
+  Display.set("zoom", next);
   toast(`Taille : ${Math.round(Number(next) * 100)} %`);
 });
 applyDisplay();
@@ -3850,8 +3878,11 @@ async function restoreBackup(path) {
   ]);
   if (ok !== "yes") return false;
   const res = await call("import_backup", { path });
-  if (res) toast(`Sauvegarde restaurée (${res.config.sounds.length} sons)`);
-  return !!res;
+  if (!res) return false;
+  // L'affichage gardé dans la sauvegarde revient aussi, avec son image de fond.
+  await Display.loadFile(true);
+  toast(`Sauvegarde restaurée (${res.config.sounds.length} sons)`);
+  return true;
 }
 
 // ---------- Clavier ----------
@@ -3906,34 +3937,6 @@ function labelIconButtons(root = document) {
 }
 labelIconButtons();
 new MutationObserver(() => labelIconButtons()).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
-
-// Nuit par défaut ; « auto » suit le thème de Windows. Le choix (Réglages >
-// Général) est gardé sur ce PC.
-const THEMES = ["dark", "light", "auto"];
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-let theme = "dark";
-try {
-  theme = THEMES.includes(localStorage.getItem("soundboard.theme")) ? localStorage.getItem("soundboard.theme") : "dark";
-} catch {}
-
-function applyTheme() {
-  const dark = theme === "dark" || (theme === "auto" && darkQuery.matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  $("#theme-select").value = theme;
-  if (dlgSound.open) drawTrim();
-}
-function setTheme(value) {
-  if (!THEMES.includes(value)) return;
-  theme = value;
-  try {
-    localStorage.setItem("soundboard.theme", theme);
-  } catch {}
-  applyTheme();
-}
-darkQuery.addEventListener("change", applyTheme);
-// Appliqué tout de suite, sans attendre « Enregistrer ».
-$("#theme-select").addEventListener("change", (e) => setTheme(e.target.value));
-applyTheme();
 
 // ---------- Diagnostic ----------
 
@@ -4703,6 +4706,8 @@ listen("mic-muted", ({ payload }) => {
   renderMic();
 });
 
+$("#top-online").addEventListener("click", () => $("#btn-online").click());
+$("#top-random").addEventListener("click", () => $("#btn-random").click());
 $("#btn-random").addEventListener("click", async () => {
   if (!state.config.sounds.some((s) => !tabCategory() || s.category === tabCategory())) {
     return toast("Aucun son dans cet onglet", true);
@@ -4748,37 +4753,38 @@ function setTabMoreMenu(open) {
 tabMoreBtn.addEventListener("click", () => setTabMoreMenu(tabMoreMenu.hidden));
 {
   const grip = $("#side-resize");
-  const root = document.documentElement;
-  const live = (w) => root.style.setProperty("--side-tabs-user", clampSideW(w) + "px");
+  const resize = (w) => Display.set("side", clampSideW(w));
   grip.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
     grip.classList.add("dragging");
-    const move = (ev) => live(ev.clientX);
+    const move = (ev) => Display.live("side", clampSideW(ev.clientX));
     const up = (ev) => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", up);
       grip.classList.remove("dragging");
-      setPref("sideTabsW", clampSideW(ev.clientX));
+      Display.live("side", clampSideW(ev.clientX));
+      Display.settle();
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up);
     grip.addEventListener("pointercancel", up);
   });
-  grip.addEventListener("dblclick", () => setPref("sideTabsW", SIDE_W.base));
+  grip.addEventListener("dblclick", () => resize(Display.BASE.side));
   grip.addEventListener("keydown", (e) => {
     const step = e.key === "ArrowRight" ? 20 : e.key === "ArrowLeft" ? -20 : 0;
     if (!step) return;
     e.preventDefault();
     e.stopPropagation();
-    setPref("sideTabsW", clampSideW(prefs.sideTabsW + step));
+    resize(Display.d.side + step);
   });
 }
+const swapTabsSide = () => Display.set("pos", Display.d.pos === "gauche" ? "haut" : "gauche");
 $("#btn-side-tabs").addEventListener("click", () => {
-  setPref("sideTabs", !prefs.sideTabs);
-  toast(prefs.sideTabs ? "Onglets à gauche. Pour les remettre en haut : ⋯" : "Onglets en haut");
+  swapTabsSide();
+  toast(Display.d.pos === "gauche" ? "Onglets à gauche. Pour les remettre en haut : ⋯" : "Onglets en haut");
 });
 // Une action choisie referme le menu.
 tabMoreMenu.addEventListener("click", (e) => e.target.closest("button") && setTabMoreMenu(false));
@@ -4865,7 +4871,8 @@ function timeLeft(p) {
   if (!p.duration_ms) return "";
   const ms = p.looping ? p.duration_ms - (p.elapsed_ms % p.duration_ms) : Math.max(0, p.duration_ms - p.elapsed_ms);
   if (ms >= 60000) return "−" + formatDuration(ms);
-  return "−" + (ms / 1000).toFixed(1).replace(".", ",");
+  // Animations coupées : les secondes seulement.
+  return "−" + (Display.d.motion === "off" ? String(Math.ceil(ms / 1000)) : (ms / 1000).toFixed(1).replace(".", ","));
 }
 
 // Barre du bas : le dernier son lancé, son temps restant, et combien d'autres
@@ -4959,15 +4966,26 @@ const SEARCH_ACTIONS = [
   ["folder", "Nouvel onglet", "onglet nouveau creer ranger", () => openTabDialog("new")],
   ["mic", "Réglages du micro", "micro bruit voix calibrer reglage", () => openSettings().then(() => showSettingsTab("mic"))],
   ["keyboard", "Raccourcis clavier", "raccourci touche clavier reglage", () => openSettings().then(() => showSettingsTab("keys"))],
-  ["folder", "Onglets à gauche ou en haut", "barre laterale gauche cote colonne onglets haut menu", () => setPref("sideTabs", !prefs.sideTabs)],
-  ["sliders", "Réglages", "reglages parametres options theme nuit jour", () => openSettings()],
-].map(([icon, label, words, run]) => ({ icon, label, run, words: fold(label + " " + words).split(/[^\p{L}\p{N}]+/u).filter(Boolean) }));
+  ["folder", "Onglets à gauche ou en haut", "barre laterale gauche cote colonne onglets haut menu", swapTabsSide],
+  ["palette", "Changer l'affichage", "affichage theme couleur fond image texte taille cartes nuit jour contraste animations apparence", () => openDisplay()],
+  ["sliders", "Réglages", "reglages parametres options", () => openSettings()],
+].map(searchAction);
+function searchAction([icon, label, words, run]) {
+  return { icon, label, run, words: fold(label + " " + words).split(/[^\p{L}\p{N}]+/u).filter(Boolean) };
+}
+// « affichage jeu » : passer à un affichage enregistré.
+let viewActions = [];
+function listViewActions() {
+  viewActions = Display.views.map((v, i) => searchAction(["palette", `Affichage « ${v.n} »`, "", () => Display.go(i)]));
+}
+listViewActions();
+Display.onChange((changed) => changed.has("views") && listViewActions());
 const searchActions = $("#search-actions");
 /** Actions qui répondent à ce qui est tapé (au plus 4), au-dessus des sons :
  *  chaque mot tapé doit commencer un mot de l'action (« mi » trouve « micro »,
  *  pas « image »). */
 function renderSearchActions(words) {
-  const hits = words.length && words.join("").length >= 2 ? SEARCH_ACTIONS.filter((a) => words.every((w) => a.words.some((p) => p.startsWith(w)))).slice(0, 4) : [];
+  const hits = words.length && words.join("").length >= 2 ? [...SEARCH_ACTIONS, ...viewActions].filter((a) => words.every((w) => a.words.some((p) => p.startsWith(w)))).slice(0, 4) : [];
   searchActions.hidden = !hits.length;
   searchActions.replaceChildren(
     ...hits.map((a) => {
@@ -5035,23 +5053,13 @@ async function removeDuplicates() {
 
 // ---------- Taille des pads ----------
 
+// Le même réglage que Réglages › Affichage › « Taille des cartes ».
 const sizeInput = $("#pad-size");
-function applyPadSize() {
-  $("#grid").style.setProperty("--pad-size", sizeInput.value + "px");
-  // Petites tuiles : pas la place pour trois boutons au survol, l'étoile
-  // passe dans le menu « ⋯ ».
-  $("#grid").classList.toggle("compact", Number(sizeInput.value) < 130);
-}
-try {
-  sizeInput.value = localStorage.getItem("soundboard.padSize") || 140;
-} catch {}
-applyPadSize();
 sizeInput.addEventListener("input", () => {
-  applyPadSize();
-  try {
-    localStorage.setItem("soundboard.padSize", sizeInput.value);
-  } catch {}
+  Display.live("size", Number(sizeInput.value));
+  $("#grid").classList.toggle("compact", Display.d.size < 130);
 });
+sizeInput.addEventListener("change", () => Display.settle());
 
 // ---------- Ajout par lien ----------
 
@@ -5541,9 +5549,16 @@ listen("magic-heard", ({ payload }) => toast(`🪄 « ${payload.word} » : ${pay
 listen("playing", (event) => {
   const before = new Set(playing.map((p) => p.id));
   playing = event.payload ?? [];
-  updatePlayhead(playing);
   playing.filter((p) => !before.has(p.id) && p.id !== PREVIEW_ID).forEach((p) => remember(p.id));
+  // Fenêtre cachée ou réduite (en jeu) : rien à redessiner 10 fois par seconde.
+  if (!document.hidden) showPlaying();
+});
+function showPlaying() {
+  updatePlayhead(playing);
   renderPlaying();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) showPlaying();
 });
 // Analyse des anciens sons terminée en arrière-plan.
 listen("state-changed", async () => render(await invoke("get_state")));
@@ -5556,7 +5571,7 @@ const dlgOnline = $("#dlg-online");
 const onlineForm = $("#online-form");
 const results = $("#online-results");
 const moreBtn = $("#online-more");
-const online = { query: "", page: 1, source: "myinstants", audio: new Audio(), playingBtn: null };
+const online = { query: "", page: 1, source: "myinstants", turn: 0, seen: new Set(), audio: new Audio(), playingBtn: null };
 const CREDITS = {
   myinstants: "Sons proposés par myinstants.com",
   freesound: "Sons proposés par freesound.org (vérifie la licence avant de les partager)",
@@ -5596,6 +5611,7 @@ function setSource(source) {
   stopOnlinePreview();
   results.replaceChildren();
   moreBtn.hidden = true;
+  online.turn += 1;
   if (source === "freesound" && !state.config.settings.freesound_key) {
     const msg = document.createElement("div");
     msg.className = "empty-msg";
@@ -5648,21 +5664,44 @@ moreBtn.addEventListener("click", () => {
   searchOnline();
 });
 
+/** Au-delà, on n'attend plus : mieux vaut proposer de réessayer. */
+const ONLINE_WAIT_MS = 20000;
+
 async function searchOnline() {
+  // Une nouvelle recherche remplace celle en cours, dont la réponse est ignorée.
+  const turn = (online.turn += 1);
+  $(".online-wait", results)?.remove();
   if (!online.query) return;
   moreBtn.hidden = true;
   const loading = document.createElement("div");
-  loading.className = "empty-msg";
+  loading.className = "empty-msg online-wait";
   loading.textContent = "Recherche…";
   results.append(loading);
   let items = [];
+  let timer = 0;
   try {
-    items = await invoke("search_online", { source: online.source, query: online.query, page: online.page });
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject("Le site met trop de temps à répondre."), ONLINE_WAIT_MS);
+    });
+    const search = invoke("search_online", { source: online.source, query: online.query, page: online.page });
+    items = await Promise.race([search, late]);
   } catch (e) {
-    loading.textContent = String(e);
+    if (turn !== online.turn) return;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Réessayer";
+    retry.addEventListener("click", searchOnline);
+    loading.replaceChildren(String(e) + " ", retry);
     return;
+  } finally {
+    clearTimeout(timer);
   }
+  if (turn !== online.turn) return;
   loading.remove();
+  if (online.page === 1) online.seen.clear();
+  // Un site qui redonne la même page ne doit pas faire une liste sans fin.
+  items = items.filter((i) => !online.seen.has(i.url));
+  items.forEach((i) => online.seen.add(i.url));
   if (items.length === 0 && online.page === 1) {
     const msg = document.createElement("div");
     msg.className = "empty-msg";
@@ -8150,6 +8189,7 @@ listen("app-share", ({ payload }) => {
 
 (async () => {
   render(await invoke("get_state"));
+  Display.loadFile().then((res) => res && toast("Le fichier de ton affichage était abîmé : retour à l'affichage d'origine. Tes sons et tes réglages n'ont pas bougé."));
   share = await invoke("app_share_status").catch(() => share);
   renderSharePill();
   if ((await invoke("take_setup_resume").catch(() => false)) === true) resumePrepare();

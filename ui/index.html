@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Soundboard</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="display.css">
+  <script src="display.js"></script>
 </head>
 <body>
   <!-- Icônes dessinées en traits fins, comme une police d'icônes. -->
@@ -52,6 +55,9 @@
       <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.2A4.8 4.8 0 0 1 21 19"/></symbol>
       <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3" y="13.5" width="4.5" height="6.5" rx="1.8"/><rect x="16.5" y="13.5" width="4.5" height="6.5" rx="1.8"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 2-.9 2-1.9 0-1.3-1-1.5-1-2.6 0-.9.7-1.5 1.7-1.5h2.3a3.5 3.5 0 0 0 3.5-3.6c0-4.2-3.8-7.4-8.5-7.4z"/><circle cx="8" cy="11" r="1" fill="currentColor"/><circle cx="11" cy="7.7" r="1" fill="currentColor"/><circle cx="15.3" cy="8.6" r="1" fill="currentColor"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14M4.5 9.5H14a5 5 0 0 1 0 10h-3"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14M19.5 9.5H10a5 5 0 0 0 0 10h3"/></symbol>
     </defs>
   </svg>
   <section id="share-pop" class="share-pop" role="dialog" aria-label="Partager une appli" tabindex="-1" hidden></section>
@@ -61,6 +67,10 @@
     <div class="brand"><button type="button" id="btn-home" title="Revenir à l'accueil : tous tes sons"><span class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-logo"/></svg></span><h1>Soundboard</h1></button></div>
     <label class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Chercher un son ou une action (tape n'importe où)" title="Chercher un son ou une action (Ctrl+F, ou tape n'importe où dans la fenêtre). Entrée joue le premier son." autocomplete="off"></label>
     <div class="sg-actions">
+      <div id="views-switch" class="view-toggle views-switch" role="group" aria-label="Tes affichages" hidden></div>
+      <select id="views-select" title="Changer d'affichage" aria-label="Changer d'affichage" hidden></select>
+      <button id="top-random" type="button" title="Jouer un son au hasard"><svg class="ico"><use href="#i-shuffle"/></svg><span class="lbl">Au hasard</span></button>
+      <button id="top-online" type="button" title="Chercher un son en ligne"><svg class="ico"><use href="#i-globe"/></svg><span class="lbl">En ligne</span></button>
       <button id="tab-send" type="button" title="Envoyer un GIF, une image ou une vidéo sur l'écran d'un pote du salon"><svg class="ico"><use href="#i-send"/></svg><span class="lbl">Envoyer</span></button>
       <button id="btn-add-menu" type="button" class="primary" aria-haspopup="menu" title="Ajouter des sons : fichiers (Ctrl+O), lien, recherche en ligne, micro, texte lu, pack"><svg class="ico"><use href="#i-plus"/></svg><span class="lbl">Ajouter</span></button>
       <button id="btn-settings" type="button" title="Réglages (Ctrl+,)"><svg class="ico"><use href="#i-sliders"/></svg><span class="lbl">Réglages</span></button>
@@ -105,7 +115,7 @@
           <button id="btn-select" type="button" role="menuitem" title="Sélectionner plusieurs sons pour les ranger d'un coup (ou Ctrl + clic sur un son)"><svg class="ico"><use href="#i-check"/></svg>Sélectionner plusieurs sons</button>
           <button id="btn-export" type="button" role="menuitem" title="Exporter : enregistrer les sons de cet onglet dans un .zip à partager"><svg class="ico"><use href="#i-upload"/></svg>Exporter en .zip</button>
           <button id="btn-publish" type="button" role="menuitem" title="Tes potes reçoivent les sons de cet onglet, et ceux que tu y ajoutes ensuite"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>Partager cet onglet par lien</button>
-          <button id="btn-side-tabs" type="button" role="menuitem" title="Range tes onglets dans une colonne à gauche (ou remets-les en haut). Aussi dans Réglages › Général."><svg class="ico"><use href="#i-folder"/></svg><span id="side-tabs-lbl">Onglets à gauche</span></button>
+          <button id="btn-side-tabs" type="button" role="menuitem" title="Range tes onglets dans une colonne à gauche (ou remets-les en haut). Aussi dans Réglages › Affichage."><svg class="ico"><use href="#i-folder"/></svg><span id="side-tabs-lbl">Onglets à gauche</span></button>
         </div>
       </div>
     </div>
@@ -372,6 +382,8 @@
   </footer>
 
   <div id="drop-overlay" class="drop-overlay" hidden><p>Lâche tes fichiers pour les ajouter</p></div>
+  <aside id="display-panel" class="display-panel" aria-label="Affichage" hidden></aside>
+
   <div id="toast" class="toast" hidden></div>
   <!-- Sons en cours : temps restant et ✕ pour en arrêter un seul, quel que soit l'onglet ouvert. -->
   <div id="now-bar" class="now-bar" role="group" aria-label="Sons en cours" hidden></div>
@@ -549,6 +561,7 @@
           <button type="button" data-tab="keys"><svg class="ico"><use href="#i-keyboard"/></svg> Raccourcis</button>
           <button type="button" data-tab="friends"><svg class="ico"><use href="#i-people"/></svg> Potes</button>
           <button type="button" data-tab="remote"><svg class="ico"><use href="#i-phone"/></svg> Téléphone</button>
+          <button type="button" data-action="display-page" title="Thèmes, couleurs, cartes, disposition : la page s'ouvre à côté de tes sons"><svg class="ico"><use href="#i-palette"/></svg> Affichage</button>
           <button type="button" data-tab="general"><svg class="ico"><use href="#i-gear"/></svg> Général</button>
           <hr class="set-nav-sep">
           <button type="button" data-tab="help"><svg class="ico"><use href="#i-help"/></svg> Aide</button>
@@ -783,16 +796,6 @@
           <label class="set-row"><span class="txt"><b>Lancer au démarrage de Windows</b><small>Discrètement, près de l'horloge.</small></span><input name="launch_at_startup" type="checkbox" class="switch"></label>
           <label class="set-row"><span class="txt"><b>Garder l'app près de l'horloge à la fermeture</b><small>Les raccourcis restent actifs.</small></span><input name="close_to_tray" type="checkbox" class="switch"></label>
           </div>
-          <h3>Affichage</h3>
-          <div class="set-card">
-          <label class="set-row"><span class="txt"><b>Taille de l'interface</b><small>Aussi avec Ctrl + et Ctrl − (Ctrl 0 pour revenir à 100 %).</small></span>
-            <select data-pref="zoom"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option></select></label>
-          <label class="set-row"><span class="txt"><b>Thème</b><small>Nuit, Jour, ou comme Windows.</small></span>
-            <select id="theme-select" data-theme-choice><option value="dark">Nuit</option><option value="light">Jour</option><option value="auto">Comme Windows</option></select></label>
-          <label class="set-row"><span class="txt"><b>Onglets dans une barre à gauche</b><small>Tes onglets en colonne sur le côté, avec leur nom en entier, au lieu d'une ligne en haut. Glisse son bord droit pour l'élargir ou la rétrécir.</small></span><input data-pref="sideTabs" type="checkbox" class="switch"></label>
-          <label class="set-row"><span class="txt"><b>Contraste renforcé</b><small>Texte plus foncé et bordures plus nettes.</small></span><input data-pref="contrast" type="checkbox" class="switch"></label>
-          <label class="set-row"><span class="txt"><b>Réduire les animations</b><small>GIF figés et pas de clignotement. Suit aussi l'option de Windows « Afficher les animations ».</small></span><input data-pref="reduceMotion" type="checkbox" class="switch"></label>
-          </div>
           <h3>Sauvegarde</h3>
           <div class="set-card">
             <div class="set-row"><span class="txt"><b>Sauvegarder toute ma soundboard</b><small>Sons, images, raccourcis et réglages dans un seul fichier, pour changer de PC ou être tranquille.</small></span><button type="button" data-action="backup-export">Sauvegarder</button></div>
@@ -811,8 +814,9 @@
             <input name="giphy_key" autocomplete="off" spellcheck="false" placeholder="Colle ta clé ici">
           </label>
           <p class="hint">Gratuite : crée un compte développeur GIPHY puis <a href="#" data-action="giphy-key">crée une clé ici</a> (type « API », copie la clé). Sans clé, chaque son reçoit un emoji choisi d'après son nom.</p>
-          <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
-          <div class="set-row"><span class="txt"><b>Refaire les images automatiques</b><small>Relance la recherche améliorée pour les images trouvées toutes seules. Celles que tu as choisies toi-même ne bougent pas.</small></span><button type="button" data-action="redo-images">Refaire</button></div>
+          <label class="set-row"><span class="txt"><b>Écouter les paroles des sons</b><small>Quand le nom ne suffit pas, l'appli écoute ce qui est dit dans le son et cherche un GIF avec ces mots (français et anglais). L'écoute se fait sur ton PC ; seuls les mots cherchés vont à GIPHY. La première fois, elle télécharge 190 Mo.</small></span><input name="listen_for_images" type="checkbox" class="switch"></label>
+          <div class="set-row"><span class="txt"><b>Illustrer les sons sans image</b><small>Cherche un GIF avec le nom de chaque son. Si aucun ne ressemble, le son garde son emoji. Tu peux en changer dans la fiche du son.</small></span><button type="button" data-action="auto-images">Illustrer</button></div>
+          <div class="set-row"><span class="txt"><b>Refaire les images automatiques</b><small>Relance la recherche pour les images trouvées toutes seules : mieux choisies, ou l'emoji si rien ne ressemble. Celles que tu as choisies toi-même ne bougent pas.</small></span><button type="button" data-action="redo-images">Refaire</button></div>
           </div>
           <h3>Mises à jour et diagnostic</h3>
           <div class="set-card">
@@ -1199,6 +1203,7 @@
   </dialog>
 
   <script src="emoji.js"></script>
+  <script src="display-panel.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

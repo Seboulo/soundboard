@@ -85,6 +85,11 @@ pub struct Voice {
 }
 
 impl Voice {
+    #[cfg(test)]
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+
     pub fn set_volume(&self, v: f32) {
         self.volume.store(v.max(0.0).to_bits(), Ordering::Relaxed);
     }

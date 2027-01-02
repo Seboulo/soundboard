@@ -111,8 +111,12 @@ const NOISE_PAIRS: &[[&str; 2]] = &[
 ];
 /// Petits mots qui ne disent rien de l'image cherchée.
 const STOP: &[&str] = &[
-    "de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "l", "d", "c", "j", "qu", "the", "a",
-    "an", "of", "and", "to", "in", "on", "son", "sons", "sound", "sounds", "effect", "effet", "bruit",
+    "de", "du", "des", "le", "la", "les", "un", "une", "et", "en", "au", "aux", "l", "d", "c", "j", "qu", "the",
+    "an", "of", "and", "to", "in", "on", "son", "sons", "sound", "sounds", "effect", "effet", "bruit", "est", "es",
+    "ce", "ca", "cette", "ces", "parce", "notre", "votre", "je", "tu", "il", "elle", "nous", "vous", "ils", "me", "te", "se", "ne", "pas", "qui",
+    "que", "quoi", "moi", "toi", "mon", "ton", "ma", "ta", "sa", "mais", "pour", "avec", "dans", "sur", "par", "ou",
+    "si", "ai", "as", "a", "i", "you", "he", "she", "it", "is", "are", "my", "your", "for", "with", "that", "this",
+    "gif",
 ];
 
 /// Minuscules sans accents, pour comparer des mots.
@@ -127,6 +131,13 @@ fn fold(word: &str) -> String {
             'ç' | 'Ç' => 'c',
             c => c.to_lowercase().next().unwrap_or(c),
         })
+        .collect()
+}
+
+/// Les mots parlants d'un texte (« C'est l'électricien » : « électricien »).
+fn telling(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 2 && !STOP.contains(&fold(w).as_str()))
         .collect()
 }
 
@@ -159,51 +170,88 @@ pub fn auto_queries(name: &str) -> (String, Option<String>) {
         return (cleaned, None);
     }
     let full = kept.join(" ");
-    let telling: Vec<&str> = kept.iter().copied().filter(|w| !STOP.contains(&fold(w).as_str())).collect();
-    let short = (telling.len() > 2).then(|| telling[..2].join(" ")).filter(|s| *s != full);
+    let words = telling(&full);
+    let short = (!words.is_empty()).then(|| words[..words.len().min(2)].join(" ")).filter(|s| *s != full);
     (full, short)
 }
 
-/// Nombre de mots parlants de la recherche qu'on retrouve dans le titre du GIF.
-fn score(query: &str, title: &str) -> usize {
-    let title: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).map(fold).filter(|w| !w.is_empty()).collect();
-    query
-        .split(' ')
-        .map(fold)
-        .filter(|w| w.chars().count() >= 2 && !STOP.contains(&w.as_str()))
-        .filter(|w| title.iter().any(|t| t == w || (w.chars().count() >= 4 && t.starts_with(w.as_str()))))
-        .count()
+/// Recherche d'après les paroles entendues dans le son : la première phrase
+/// qui dit quelque chose, entière si elle est courte, sinon ses trois
+/// premiers mots parlants. Rien si elle ne contient que des petits mots.
+pub fn speech_query(heard: &str) -> Option<String> {
+    let sentence = heard.split(['.', '!', '?', '…', '\n']).find(|s| !telling(s).is_empty())?;
+    let whole = clean_query(sentence);
+    if whole.split(' ').count() <= 4 {
+        return Some(whole);
+    }
+    let words = telling(sentence);
+    Some(clean_query(&words[..words.len().min(3)].join(" ")))
 }
 
-/// Le GIF dont le titre reprend le plus de mots de la recherche ; à égalité,
-/// celui que GIPHY met le plus haut.
-pub fn best(query: &str, results: Vec<GifResult>) -> Option<(usize, GifResult)> {
-    let mut best: Option<(usize, GifResult)> = None;
-    for r in results {
-        let s = score(query, &r.title);
-        if best.as_ref().is_none_or(|(b, _)| s > *b) {
-            best = Some((s, r));
-        }
+/// Part des mots parlants de la recherche qu'on retrouve dans le titre du GIF
+/// (0 à 1).
+fn likeness(query: &str, title: &str) -> f32 {
+    let title: Vec<String> = title.split(|c: char| !c.is_alphanumeric()).map(fold).filter(|w| !w.is_empty()).collect();
+    let mut words: Vec<String> = telling(query).into_iter().map(fold).collect();
+    words.sort();
+    words.dedup();
+    if words.is_empty() {
+        return 0.0;
     }
-    best
+    let found = words
+        .iter()
+        .filter(|w| title.iter().any(|t| t == *w || (w.chars().count() >= 4 && t.starts_with(w.as_str()))))
+        .count();
+    found as f32 / words.len() as f32
+}
+
+/// En dessous, le GIF n'a sans doute rien à voir : le son garde son emoji.
+/// GIPHY renvoie toujours quelque chose, même quand il ne connaît pas.
+const SURE: f32 = 0.5;
+
+/// Le GIF dont le titre reprend le plus de mots de la recherche (au moins la
+/// moitié) ; à égalité, celui que GIPHY met le plus haut.
+pub fn best(query: &str, results: Vec<GifResult>) -> Option<GifResult> {
+    rank(query, results, 1).into_iter().next().filter(|r| likeness(query, &r.title) >= SURE)
 }
 
 /// Classe des GIF : ceux dont le titre reprend le plus de mots d'abord, sinon
 /// dans l'ordre de GIPHY ; un même GIF n'apparaît qu'une fois.
 pub fn rank(query: &str, results: Vec<GifResult>, limit: usize) -> Vec<GifResult> {
     let mut seen = std::collections::HashSet::new();
-    let mut scored: Vec<(usize, GifResult)> =
-        results.into_iter().filter(|r| seen.insert(r.anim.clone())).map(|r| (score(query, &r.title), r)).collect();
+    let mut scored: Vec<(f32, GifResult)> =
+        results.into_iter().filter(|r| seen.insert(r.anim.clone())).map(|r| (likeness(query, &r.title), r)).collect();
     // Tri stable : à égalité, l'ordre de GIPHY reste.
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     scored.into_iter().take(limit).map(|(_, r)| r).collect()
 }
 
+/// Mélange deux listes, une image de chaque à tour de rôle, sans doublon.
+fn interleave(a: Vec<GifResult>, b: Vec<GifResult>, limit: usize) -> Vec<GifResult> {
+    let mut seen = std::collections::HashSet::new();
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    let mut out = Vec::new();
+    loop {
+        let pair = [a.next(), b.next()];
+        if pair.iter().all(Option::is_none) {
+            break;
+        }
+        out.extend(pair.into_iter().flatten().filter(|r| seen.insert(r.anim.clone())));
+    }
+    out.truncate(limit);
+    out
+}
+
 /// Quelques images pour un son, à choisir d'un clic : la recherche d'après
-/// son nom nettoyé, complétée par la version courte s'il en faut plus.
-pub async fn suggest(name: &str, key: &str, limit: usize) -> Result<Vec<GifResult>, String> {
+/// son nom nettoyé, et celle d'après ses paroles (si l'appli les a
+/// entendues), ou la version courte du nom s'il en faut plus.
+pub async fn suggest(name: &str, heard: Option<&str>, key: &str, limit: usize) -> Result<Vec<GifResult>, String> {
     let (full, short) = auto_queries(name);
     let mut results = search(&full, key, limit as u32).await?;
+    if let Some(speech) = heard.and_then(speech_query).filter(|s| fold(s) != fold(&full)) {
+        let said = search(&speech, key, limit as u32).await.unwrap_or_default();
+        return Ok(interleave(rank(&full, results, limit), rank(&speech, said, limit), limit));
+    }
     if results.len() < limit {
         if let Some(short) = &short {
             results.extend(search(short, key, limit as u32).await.unwrap_or_default());
@@ -212,21 +260,25 @@ pub async fn suggest(name: &str, key: &str, limit: usize) -> Result<Vec<GifResul
     Ok(rank(&full, results, limit))
 }
 
-/// Choisit l'image d'un son d'après son nom (une ou deux recherches).
-pub async fn auto_pick(name: &str, key: &str) -> Result<Option<GifResult>, String> {
+/// Choisit l'image d'un son d'après son nom (une ou deux recherches). Rien
+/// si aucun GIF ne lui ressemble.
+pub async fn pick_by_name(name: &str, key: &str) -> Result<Option<GifResult>, String> {
     let (full, short) = auto_queries(name);
-    let first = best(&full, search(&full, key, 10).await?);
-    if matches!(first, Some((s, _)) if s > 0) {
-        return Ok(first.map(|(_, r)| r));
+    if let Some(r) = best(&full, search(&full, key, 10).await?) {
+        return Ok(Some(r));
     }
-    if let Some(short) = short {
-        if let Some((s, r)) = best(&short, search(&short, key, 10).await.unwrap_or_default()) {
-            if s > 0 || first.is_none() {
-                return Ok(Some(r));
-            }
-        }
+    match short {
+        Some(short) => Ok(best(&short, search(&short, key, 10).await?)),
+        None => Ok(None),
     }
-    Ok(first.map(|(_, r)| r))
+}
+
+/// Choisit l'image d'un son d'après ses paroles (une recherche).
+pub async fn pick_by_speech(heard: &str, key: &str) -> Result<Option<GifResult>, String> {
+    match speech_query(heard) {
+        Some(q) => Ok(best(&q, search(&q, key, 10).await?)),
+        None => Ok(None),
+    }
 }
 
 pub async fn search(query: &str, key: &str, limit: u32) -> Result<Vec<GifResult>, String> {
@@ -340,7 +392,7 @@ mod tests {
         assert_eq!(auto_queries("Bruh Sound Effect #2 (HD)"), ("Bruh".into(), None));
         assert_eq!(auto_queries("Vine Boom Sound Effect").0, "Vine Boom");
         assert_eq!(auto_queries("Effet sonore de la chèvre qui crie").0, "de la chèvre qui crie");
-        assert_eq!(auto_queries("Effet sonore de la chèvre qui crie").1.as_deref(), Some("chèvre qui"));
+        assert_eq!(auto_queries("Effet sonore de la chèvre qui crie").1.as_deref(), Some("chèvre crie"));
         assert_eq!(auto_queries("Sound Effect"), ("Sound Effect".into(), None));
         assert_eq!(auto_queries("Non non non"), ("Non non non".into(), Some("Non non".into())));
         assert_eq!(auto_queries("Le Dîner de cons - Juste Leblanc").0, "Le Dîner de cons Juste Leblanc");
@@ -353,10 +405,29 @@ mod tests {
     #[test]
     fn best_prefers_matching_titles() {
         let pick = best("chèvre qui crie", vec![gif("Speaker GIF"), gif("Screaming Goat GIF"), gif("Chevre Crie GIF by Ferme")]);
-        assert_eq!(pick.map(|(s, r)| (s, r.title)), Some((2, "Chevre Crie GIF by Ferme".into())));
-        // Rien ne ressemble : le premier de GIPHY.
-        assert_eq!(best("bruh", vec![gif("A"), gif("B")]).map(|(s, r)| (s, r.title)), Some((0, "A".into())));
+        assert_eq!(pick.map(|r| r.title), Some("Chevre Crie GIF by Ferme".into()));
+        assert_eq!(best("Zidane Félicitations", vec![gif("Happy Dog"), gif("Zidane GIF")]).map(|r| r.title), Some("Zidane GIF".into()));
+        // Rien ne ressemble, ou un mot sur trois seulement : pas d'image.
+        assert!(best("bruh", vec![gif("A"), gif("B")]).is_none());
+        assert!(best("purée pleine face", vec![gif("Funny Face GIF")]).is_none());
+        // Que des petits mots : rien ne peut le prouver.
+        assert!(best("C'est moi", vec![gif("C'est Moi GIF")]).is_none());
         assert!(best("bruh", vec![]).is_none());
+    }
+
+    #[test]
+    fn searches_what_is_said() {
+        assert_eq!(speech_query("Combien ?").as_deref(), Some("Combien"));
+        assert_eq!(speech_query("Moi, je. Parce que c'est notre projet !").as_deref(), Some("projet"));
+        assert_eq!(speech_query("C'est l'électricien !").as_deref(), Some("C'est l'électricien"));
+        assert_eq!(speech_query("C'est moi."), None);
+        assert_eq!(speech_query(""), None);
+    }
+
+    #[test]
+    fn mixes_name_and_speech() {
+        let r = interleave(vec![gif("a"), gif("b"), gif("c")], vec![gif("x"), gif("a")], 4);
+        assert_eq!(r.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["a", "x", "b", "c"]);
     }
 
     #[test]

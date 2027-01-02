@@ -85,8 +85,8 @@ pub fn save(window: &WebviewWindow) {
     if load(app) == Some(g) {
         return;
     }
-    if let (Some(path), Ok(json)) = (file(app), serde_json::to_vec(&g)) {
-        let _ = std::fs::write(path, json);
+    if let (Some(path), Ok(json)) = (file(app), serde_json::to_string(&g)) {
+        let _ = crate::config::write_atomic(&path, &json);
     }
 }
 
